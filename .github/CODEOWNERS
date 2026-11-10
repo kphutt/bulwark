@@ -1,0 +1,42 @@
+# Who owns each surface. This file records ownership. It is not a merge gate by itself, since a
+# sole owner cannot approve their own pull request. The gate for the paths below is branch
+# protection plus a required path guard, set up when the GitHub remote exists.
+#
+# Every path below runs code without a person starting it, or changes what checks run.
+# Changes to them are reviewed and merged by a person, never auto-merged.
+
+*                           @kphutt
+
+# Checks, hooks and secret scanning
+/.pre-commit-config.yaml    @kphutt
+/.gitleaks.toml             @kphutt
+/.github/                   @kphutt
+
+# Toolchain pins
+/mise.toml                  @kphutt
+/mise.lock                  @kphutt
+/.python-version            @kphutt
+
+# Agent instructions
+/AGENTS.md                  @kphutt
+/CLAUDE.md                  @kphutt
+
+# Game bridges and plugins run inside a game process
+/games/*/bridge/            @kphutt
+/games/*/plugin/            @kphutt
+
+# Game adapters: the code the run loop calls on every step
+/games/*/adapter/           @kphutt
+
+# Future scripts and build files
+/scripts/                   @kphutt
+**/build.gradle*            @kphutt
+**/settings.gradle*         @kphutt
+**/gradle/wrapper/          @kphutt
+**/pyproject.toml           @kphutt
+**/uv.lock                  @kphutt
+
+# Licensing
+/LICENSE                    @kphutt
+/LICENSES/                  @kphutt
+/REUSE.toml                 @kphutt

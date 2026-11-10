@@ -1,0 +1,16 @@
+# Licensing for every file, by folder (https://reuse.software).
+# The last matching annotation wins, so the game packs come after the default.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 kphutt"
+SPDX-License-Identifier = "MIT"
+
+# The Mindustry pack links Mindustry, which is GPL-3.0, so the whole pack is GPL-3.0-or-later.
+[[annotations]]
+path = "games/mindustry/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 kphutt"
+SPDX-License-Identifier = "GPL-3.0-or-later"

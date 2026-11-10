@@ -1,0 +1,6 @@
+# Store and check out text as LF on every OS, so diffs, hashes and secret scans match across machines.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jar binary
+*.msav binary

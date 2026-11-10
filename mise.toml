@@ -1,0 +1,5 @@
+# Toolchain pin (https://mise.jdx.dev). Run `mise install` once in this folder.
+# Java only: uv owns Python, and reads `.python-version`.
+# Mindustry builds and runs on JDK 17. Other versions are not supported upstream.
+[tools]
+java = "temurin-17.0.21+9"

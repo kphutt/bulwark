@@ -1,0 +1,55 @@
+# Secrets. They go through `op run`, never a file in the tree.
+.env
+.env.*
+*.pem
+*.key
+
+# Agent config stays at user level, never in the repo.
+.claude/
+.mcp.json
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.iml
+
+# Logs
+debug.log
+*.log
+
+# Java and Gradle
+.gradle/
+build/
+out/
+*.class
+!gradle/wrapper/gradle-wrapper.jar
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Mindustry headless server. Run it from games/mindustry/server/, which stays untracked.
+games/mindustry/server/
+server-release.jar
+# The server writes a config/ folder beside its jar: saves, mods, logs, crash dumps, settings.
+# Maps that belong to the Mindustry pack live in games/mindustry/maps/ and stay tracked.
+**/config/saves/
+**/config/mods/
+**/config/logs/
+**/config/crashes/
+**/config/*.bin
+**/config/*.log
+
+# Run output from the agent
+runs/

@@ -1,0 +1,4 @@
+# Secret-scan config. Extends the built-in gitleaks rules. Add only scoped, deliberate allowlist
+# entries below, each with a reason.
+[extend]
+useDefault = true
