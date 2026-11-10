@@ -1,6 +1,7 @@
 # Secrets. They go through `op run`, never a file in the tree.
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 

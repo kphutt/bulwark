@@ -24,9 +24,9 @@ The goal is a clear line between the parts every game can reuse and the parts th
 
 ### Option B: a generic core with one pack per game
 
-- The core holds the run loop, the adapter interface, run records, the event log, scoring and storage.
-- Each game pack holds its adapter, its bridge into the game, its maps and its game knowledge.
-- The interface every game implements follows the reset, observe, act and step shape that agent environments commonly use.
+- The core contains the run loop, the adapter interface, run records, the event log, scoring and storage.
+- Each game pack contains its adapter, its bridge into the game, its maps and its game knowledge.
+- The interface every game provides follows the reset, observe, act and step shape that agent environments commonly use.
 - A pack reports its game's capabilities. Examples: whether it can pause, whether it can skip the frame wait, and whether it shows full state.
 - The cost is an interface to design before a second game exists to test it.
 
@@ -47,4 +47,4 @@ To keep the cost of Option B down, the interface starts as a sketch in `docs/des
 - The core never imports a pack, and never names a game's things, such as turrets or waves.
 - The run loop supports games that cannot pause as well as games that can.
 - The first version of the core interface will change once a second game is added. That is expected, not a failure.
-- Licence terms follow from the split. The core and each pack can carry different licences, as [decision 0001](0001-license-by-folder-mit-core-and-per-game-packs.md) records.
+- License terms follow from the split. The core and each pack can use different licenses, as [decision 0001](0001-license-by-folder-mit-core-and-per-game-packs.md) records.

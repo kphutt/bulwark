@@ -27,9 +27,9 @@ bulwark has one core and one pack per game.
    +--------------------------+            +--------------------------+
 ```
 
-The core never imports a pack. A pack imports the core and implements its adapter interface. The run loop finds the pack's adapter through configuration.
+The core never imports a pack. A pack imports the core and provides its adapter interface. The run loop finds the pack's adapter through configuration.
 
-The split is also a licence line. The core is MIT, and each pack carries the licence its game requires. The Mindustry pack is GPL-3.0-or-later. Because the core never imports a pack, no pack's licence reaches into the core. [Decision 0001](../decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) has the details.
+The split is also a license line. The core is MIT, and each pack uses the license its game requires. The Mindustry pack is GPL-3.0-or-later. Because the core never imports a pack, no pack's license reaches into the core. [Decision 0001](../decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) has the details.
 
 ## The test for where a thing goes
 
@@ -45,8 +45,8 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 
 | Piece | What it does | Example |
 |---|---|---|
-| Run loop | Asks the adapter for an observation, asks the agent for actions, sends them, and advances the game | One loop drives a Mindustry run and any later game the same way |
-| Adapter interface | The methods every game implements, plus the capabilities it reports | `reset`, `observe`, `act`, `step`, `capabilities` |
+| Run loop | Asks the adapter for an observation, asks the agent for actions, sends them, and advances the game | One loop runs a Mindustry game and any later game the same way |
+| Adapter interface | The methods every game provides, plus the capabilities it reports | `reset`, `observe`, `act`, `step`, `capabilities` |
 | Agent interface | How a policy receives an observation and returns actions | A scripted agent and a model-driven agent plug in the same way |
 | Run records | One record per run: game, pack version, map, seed, settings, code commit | Two runs can be compared because both record the same fields |
 | Event log | An append-only list of what happened at each step | Step 120: observation received, two actions sent, one refused |
@@ -57,7 +57,7 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 
 | Piece | What it does | Mindustry example |
 |---|---|---|
-| Adapter | Implements the core interface for one game | Turns a core `step` into "run N ticks, then pause" |
+| Adapter | Provides the core interface for one game | Turns a core `step` into "run N ticks, then pause" |
 | Bridge or plugin | The code that reaches into the game itself | A Java plugin on the headless server, talking over a local socket |
 | Wire protocol | How the adapter and the bridge exchange messages | Length-prefixed JSON, with an optional compact map grid |
 | Observation schema | What the agent can see | Units, enemy waves and their paths, buildings, resources, core health |
@@ -68,9 +68,9 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 
 ## The adapter interface
 
-This is a sketch. The first Mindustry bridge proof tests it, and the interface is fixed in code after that.
+The first Mindustry bridge proof tests this sketch, and the interface is fixed in code after that.
 
-| Method | Planned behaviour |
+| Method | Planned behavior |
 |---|---|
 | `reset` | Start a new episode from a map, a seed and settings. Return the first observation |
 | `observe` | Return the current observation, in the pack's schema |
@@ -92,7 +92,7 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 | Observation kind | Full game state, or screen pixels only | Full state |
 | Seeded | The same seed and actions give the same run | To be measured by the bridge proof |
 
-A game that can pause runs in lockstep: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core supports both, so it never assumes a game can pause.
+A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core supports both, so it never assumes a game can pause.
 
 ## Grey areas, and where they sit for now
 

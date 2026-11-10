@@ -44,8 +44,9 @@ There is no Python project yet. When there is, uv reads its Python version from 
 
 Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
-- On commit: a secret scan of the staged change, a licence check, and file hygiene such as line endings and valid YAML.
-- On push: a secret scan of the full history, every branch included.
+- On commit: a secret scan of the staged change, a license check, and file hygiene such as line endings and valid YAML.
+- On push: the same checks again, plus a secret scan of the full history, every branch included.
+- On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
 To run every commit-stage check across the repo:
 
@@ -57,31 +58,38 @@ When you add the first tests, add a test hook to `.pre-commit-config.yaml` in th
 
 ## Conventions
 
+- Every change lands through a reviewed pull request, and a person merges it.
 - Keep the core free of game terms. If code names a turret, a wave or an ore, it belongs in a game pack.
 - Start shared code in a pack. Move it to `core/` only when a second pack needs it.
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
-- Keep secrets out of files. Pass them at run time with the `op run` command of the 1Password CLI. Never commit a `.env` file.
+- Pass secrets at run time from your secret manager or environment. Never commit a `.env` file.
 - Keep agent settings in your user-level configuration. Never commit a repo-level `.claude/` folder or `.mcp.json` file.
 - Write a decision record in `docs/decisions/` when you choose between real alternatives. To change a decision, write a new record that supersedes the old one.
 
+## Docs
+
+- [ROADMAP.md](ROADMAP.md) lists the large pieces of work, in order.
+- [BACKLOG.md](BACKLOG.md) lists open work. The first "In progress" entry is the next step.
+- [docs/decisions/](docs/decisions/) holds one record per settled decision.
+
 ## Paths a person must review
 
-`.github/CODEOWNERS` lists paths whose files run without a person starting them, or change what the checks do. They include the hooks, the toolchain pins, the agent instructions and the game bridges. A person reviews and merges every pull request that touches them. Never set such a pull request to auto-merge. Branch protection, still to be set up on GitHub, will enforce the review.
+`.github/CODEOWNERS` lists paths with files that run automatically, or that change what the checks do. They include the hooks, the toolchain pins, the agent instructions and the game bridges. A person reviews and merges every pull request that touches them. Never set such a pull request to auto-merge. Branch protection and a required path guard, still to be set up on GitHub, will enforce the review.
 
-## Licence for contributors
+## License for contributors
 
-Each folder has its own licence, and a contribution takes the licence of the folder it lands in.
+Each folder has its own license, and a contribution takes the license of the folder it lands in.
 
 - Everything outside `games/`, including `core/`, is MIT.
 - `games/mindustry/` is GPL-3.0-or-later, because its planned plugin links Mindustry, which is GPL-3.0.
 
-Only contribute code you have the right to release under that folder's licence. Never copy code from a game pack into `core/`, because pack code can carry a licence the core cannot.
+Only contribute code you have the right to release under that folder's license. Never copy code from a game pack into `core/`, because pack code can have a license the core cannot use.
 
-`REUSE.toml` records every folder's licence, and a commit check fails if any file has no licence. To add a game pack, set up its licence in three steps:
+`REUSE.toml` records every folder's license, with MIT as the default for any path not listed. A commit check fails if any file has no license. To add a game pack, set up its license in three steps:
 
-1. Read the game's code licence and its asset licences: art, sound and maps.
-2. Pick the pack's licence. Code linked into the game takes a licence compatible with the game's. A pack that only exchanges plain messages with the game, out of process, may take any licence.
-3. Add an annotation for the pack's folder to `REUSE.toml`, with its copyright and licence. Add the licence text to `LICENSES/`.
+1. Read the game's code license and its asset licenses: art, sound and maps.
+2. Pick the pack's license. Code linked into the game takes a license compatible with the game's. A pack that only exchanges plain messages with the game, out of process, may take any license.
+3. Add an annotation for the pack's folder to `REUSE.toml`, with its copyright and license. Add the license text to `LICENSES/`.
 
 Do not skip step 3. Without it, the pack falls under the MIT default for the whole repo, and the check still passes.
 

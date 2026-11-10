@@ -15,20 +15,22 @@ archive/done-YYYY-MM.md (one file per month). -->
 
 <!-- Waiting on something outside the repo. Name what it waits on. -->
 
-- Create the GitHub repository and make it public. Waits on the maintainer's go-ahead. Before it: run the full-history secret scan and review every doc and commit for anything private.
+- Create the GitHub repository and make it public. Waits on the maintainer's go-ahead. First run the full-history secret scan and review every doc and commit for private content.
+- Add the GitHub Actions check. Waits on the remote. Use one job that runs the local hooks, with actions pinned to commit hashes.
+- Add Dependabot. Waits on the remote. Cover GitHub Actions and the pre-commit hooks with a 7-day cooldown, then Gradle and uv when their files exist.
+- Protect the main branch. Waits on the remote. Require a pull request, passing checks and a path guard for the CODEOWNERS paths, enforced for admins too. Block force-push and direct push. Set the default Actions token to read-only, allow only the actions in use, and give fork pull requests no secrets. Turn on secret scanning with push protection.
+- Set up the pre-merge reviewer. Waits on the remote. Add its configuration for this repo, which is kept outside this repo, then confirm the first pull request shows under the routine's Webhook filter.
 
 ## In progress
 
 <!-- Open work and next steps, most important first. -->
 
-- Prove the Mindustry bridge end to end: one wave's full state out, one turret placed and built, and a ticks-per-second measurement. The next step is a minimal plugin that answers one observe request.
-- Write the core adapter interface in code. Start by revising the sketch in the architecture doc with what the bridge proof finds.
+- Prove the Mindustry bridge: one wave's full state out, one turret placed and built, and a ticks-per-second measurement. Start with a minimal plugin that answers one observe request.
+- Write the core adapter interface in code. Start from the sketch in the architecture doc, revised with what the bridge proof finds.
 - Pin Gradle with the Gradle wrapper. Add it with the plugin's first build file, which also pins the Mindustry dependency.
+- Add a Python project file with the Python code. Make uv refuse releases under 7 days old and source builds, commit the lock file, and add ruff, mypy, pytest and pip-audit as hooks.
 - Add a test hook to the local checks, in the same change as the first tests.
-- Add the GitHub Actions check once the remote exists. Use one job that runs the same hooks as the local checks, with actions pinned to commit hashes.
-- Add Dependabot once the remote exists. Cover GitHub Actions and the pre-commit hooks, each with a 7-day cooldown. Add Gradle and uv when their files are added.
-- Protect the main branch once the remote exists. Require a pull request and passing checks, and turn on secret scanning with push protection. Add a required path guard for the paths in CODEOWNERS.
-- Set up the pre-merge reviewer once the remote exists. Its configuration for this repo is kept outside this repo.
+- Remove the "no code yet" wording from the docs. Do it in the first change that adds code.
 
 ## Done
 

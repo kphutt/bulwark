@@ -2,9 +2,13 @@
 #
 #     pre-commit install --hook-type pre-commit --hook-type pre-push
 #
-# The repo has no code yet, so the checks are secret scanning, licensing and file hygiene. Add a test
-# hook in the same change that adds the first tests. When GitHub Actions is added, its job
-# runs these same hooks, so the local and cloud checks cannot drift apart.
+# The repo has no code yet, so the checks are secret scanning, licensing and file hygiene.
+# Add a test hook in the same change that adds the first tests. Every check except the history
+# scan runs at both commit and push, so a commit made with --no-verify is still checked before
+# it leaves the machine. When GitHub Actions is added, its job runs these same hooks, so the
+# local and cloud checks cannot drift apart.
+
+default_install_hook_types: [pre-commit, pre-push]
 
 repos:
   - repo: https://github.com/gitleaks/gitleaks
@@ -26,35 +30,46 @@ repos:
         always_run: true
         pass_filenames: false
 
-  # Licensing: every file must have a licence and copyright under the REUSE standard.
-  # REUSE.toml sets them by folder, and LICENSES/ holds each licence text.
+  # Licensing: every file must have a license and copyright under the REUSE standard.
+  # REUSE.toml sets them by folder, and LICENSES/ holds each license text.
   - repo: https://github.com/fsfe/reuse-tool
     rev: v6.3.0
     hooks:
       - id: reuse
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: check-case-conflict
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: check-merge-conflict
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: check-yaml
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: check-toml
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: end-of-file-fixer
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
         exclude: ^(LICENSE|LICENSES/.*)$
       - id: trailing-whitespace
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
         exclude: ^(LICENSE|LICENSES/.*)$
       - id: mixed-line-ending
         args: [--fix=lf]
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
       - id: detect-private-key
-        stages: [pre-commit]
+        stages: [pre-commit, pre-push]
+
+  # Agent config stays at user level. .gitignore keeps it out, but `git add -f` gets past
+  # .gitignore, so this blocks the commit too.
+  - repo: local
+    hooks:
+      - id: no-agent-config
+        name: no committed agent config
+        language: fail
+        entry: Agent config stays at user level. Remove it from the commit.
+        files: ^(\.claude/|\.mcp\.json$)
+        stages: [pre-commit, pre-push]

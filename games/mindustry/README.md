@@ -6,12 +6,12 @@ created: 2026-11-10
 
 # Mindustry pack
 
-The game pack for Mindustry, Anuke's open-source tower-defence and factory game. It holds no code yet.
+The game pack for Mindustry, Anuke's open-source tower-defense and factory game. It has no code yet.
 
-| Planned folder | What it will hold |
+| Planned folder | What it will contain |
 |---|---|
 | `plugin/` | The Java plugin that runs on the headless Mindustry server |
-| `adapter/` | The Python adapter that implements the core interface |
+| `adapter/` | The Python adapter that provides the core interface |
 | `maps/` | Maps for repeatable runs |
 | `knowledge/` | Game facts an agent can use, such as block costs and enemy types |
 

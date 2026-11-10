@@ -13,9 +13,9 @@ This is the planned bridge for the Mindustry game pack. Nothing here is built ye
 The bridge lets a Python agent play Mindustry through the core's adapter interface. It has two parts:
 
 - A server plugin, written in Java, that runs inside the headless Mindustry server. It reads game state and applies commands.
-- A Python adapter in the Mindustry pack. It implements the core interface and talks to the plugin over a local socket.
+- A Python adapter in the Mindustry pack. It provides the core interface and talks to the plugin over a local socket.
 
-The plugin links Mindustry's classes, so the whole Mindustry pack is under GPL-3.0-or-later. [Decision 0001](../decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) covers the licence.
+The plugin links Mindustry's classes, so the whole Mindustry pack is under GPL-3.0-or-later. [Decision 0001](../decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) covers the license.
 
 ## Where the plugin runs
 
@@ -38,7 +38,7 @@ The fixed timestep makes a tick the same length of game time on every machine. R
 
 - Each message is a length prefix, then a JSON body in UTF-8.
 - Requests and replies pair one to one, in order.
-- An observation can carry an optional compact map grid. It sends the tile map as one packed array instead of one JSON object per tile.
+- An observation can include an optional compact map grid. It sends the tile map as one packed array instead of one JSON object per tile.
 
 The framing is a pack choice, not a core one. The [architecture doc](architecture.md) explains that line.
 
@@ -53,7 +53,7 @@ Mindustry's game state is safe to touch only on the game thread. The plugin keep
 
 The listener thread never reads or changes game state.
 
-## What an observation holds
+## Observation contents
 
 The observation is rich from the first version, because an agent defending against waves needs to see them coming.
 
@@ -93,7 +93,7 @@ The first milestone proves the bridge end to end, before anything else is built 
 
 ## Open questions
 
-- How a build happens with no player on a headless server: which unit builds it, or whether the plugin starts construction directly.
+- Which unit builds a structure on a headless server with no player, or whether the plugin starts construction directly.
 - The width and byte order of the length prefix.
 - Whether the same seed and the same actions give the same run.
 - How fast the server runs with the frame wait removed, on an ordinary machine.
