@@ -34,7 +34,7 @@ Next ID: BW-18
 
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
-| BW-3 | Set up the pre-merge reviewer | maintainer | S | Add the reviewer's configuration for this repo, which is kept outside this repo. It is being armed now. | Confirm the first pull request shows under the routine's Webhook filter | The first pull request shows under the routine's Webhook filter |
+| | Nothing in progress | | | | | |
 
 ## Blocked
 
