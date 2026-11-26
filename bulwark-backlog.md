@@ -28,26 +28,27 @@ Open work for bulwark. Closed work is in [bulwark-archive.md](bulwark-archive.md
 - **Public.** This file is public. It never holds an unfixed security issue, a private link, personal data or a local path. People appear only by @handle.
 - **Asking for work.** Open a GitHub issue. Accepted issues become rows that cite the issue number.
 
-Next ID: BW-12
+Next ID: BW-14
 
 ## In progress
 
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
 | BW-1 | Add the verify workflow and Dependabot | agent | S | One job that runs the local hooks, with actions pinned to commit hashes, and Dependabot for GitHub Actions and the pre-commit hooks with a 7-day cooldown. Open as PR #1. | Merge PR #1 | The verify check passes on `main` and Dependabot is enabled |
+| BW-3 | Set up the pre-merge reviewer | maintainer | S | Add the reviewer's configuration for this repo, which is kept outside this repo. It is being armed now. | Confirm the first pull request shows under the routine's Webhook filter | The first pull request shows under the routine's Webhook filter |
 
 ## Blocked
 
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
-| BW-2 | Protect the main branch | maintainer | S | Require a pull request, passing checks and a path guard for the CODEOWNERS paths, enforced for admins too. Block force-push and direct push. Set the default Actions token to read-only, allow only the actions in use, and give fork pull requests no secrets. Turn on secret scanning with push protection. | Waiting on: the first run of the verify check on `main` (BW-1) | Every setting listed is on, and a direct push to `main` is refused |
-| BW-3 | Set up the pre-merge reviewer | maintainer | S | Add the reviewer's configuration for this repo, which is kept outside this repo. | Waiting on: the maintainer to arm the reviewer | The first pull request shows under the routine's Webhook filter |
 | BW-4 | Make the repository public | maintainer | S | Before that, run the full-history secret scan again and review every doc and commit for private content. | Waiting on: the maintainer's go-ahead | The maintainer has approved, the scan is clean and the repo is public |
+| BW-12 | Turn on secret scanning and push protection | maintainer | S | GitHub does not offer them on a private repo. They turn on with the public flip. | Waiting on: BW-4, making the repository public | Secret scanning and push protection are on |
 
 ## Ready to build
 
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
+| BW-2 | Add a required path guard for the CODEOWNERS paths | agent | M | A required check that flags a pull request touching a path in CODEOWNERS, so a person reviews it before merge. Branch protection is already on (see BW-13). Code-owner review stays off, because a sole owner cannot approve their own pull request. | Write the check as a job in the verify workflow, then add it to the required checks | The check is required on `main` and flags a test pull request that touches a CODEOWNERS path |
 | BW-5 | Prove the Mindustry bridge | agent | L | One wave's full state out, one turret placed and built, and a ticks-per-second measurement. | Start with a minimal plugin that answers one observe request | The three results are written up, with the measured ticks per second |
 | BW-6 | Write the core adapter interface in code | agent | M | Start from the sketch in the architecture doc, revised with what the bridge proof finds. | Wait for the BW-5 findings, then revise the sketch | The interface is in `core/` with tests, and the architecture doc matches it |
 | BW-7 | Pin Gradle with the Gradle wrapper | agent | S | Add it with the plugin's first build file, which also pins the Mindustry dependency. Add a Gradle entry to Dependabot with a 7-day cooldown. | Do it in the change that adds the plugin's first build file | The wrapper and the Mindustry dependency are pinned, and Dependabot covers Gradle |
