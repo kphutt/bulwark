@@ -18,7 +18,9 @@ This guide explains how people and coding agents set up, check and change this r
 | `docs/design/` | Design docs, written as plans until the code exists |
 | `docs/decisions/` | Decision records, one per file, never edited after they are accepted |
 | `ROADMAP.md` | The large pieces of work, in order |
-| `BACKLOG.md` | Open work, with the next step at the top of the "In progress" section |
+| `bulwark-backlog.md` | Open work, as tables by status. The next step is the top row of "In progress", else of "Ready to build" |
+| `bulwark-archive.md` | Closed work, newest first |
+| `bulwark-notes.md` | Facts git can't show |
 
 The line between `core/` and a game pack is in [the architecture doc](docs/design/architecture.md). Read it before adding code to either.
 
@@ -64,12 +66,13 @@ When you add the first tests, add a test hook to `.pre-commit-config.yaml` in th
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
 - Pass secrets at run time from your secret manager or environment. Never commit a `.env` file.
 - Keep agent settings in your user-level configuration. Never commit a repo-level `.claude/` folder or `.mcp.json` file.
+- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the backlog step, a small PR run from `main` after merges, writes them. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`.
 - Write a decision record in `docs/decisions/` when you choose between real alternatives. To change a decision, write a new record that supersedes the old one.
 
 ## Docs
 
 - [ROADMAP.md](ROADMAP.md) lists the large pieces of work, in order.
-- [BACKLOG.md](BACKLOG.md) lists open work. The first "In progress" entry is the next step.
+- [bulwark-backlog.md](bulwark-backlog.md) lists open work. The next step is the top row of "In progress", else of "Ready to build". Closed work is in [bulwark-archive.md](bulwark-archive.md), and facts git can't show are in [bulwark-notes.md](bulwark-notes.md).
 - [docs/decisions/](docs/decisions/) holds one record per settled decision.
 
 ## Paths a person must review

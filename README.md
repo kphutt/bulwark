@@ -29,7 +29,7 @@ The game waits while the agent decides. Then it runs a set number of ticks, each
 | [Mindustry bridge](docs/design/mindustry-bridge.md) | The planned plugin and socket protocol for the Mindustry pack |
 | [Decisions](docs/decisions/) | One record per settled decision, such as how each folder is licensed |
 | [Roadmap](ROADMAP.md) | The large pieces of work, in order |
-| [Backlog](BACKLOG.md) | Open work and the next step |
+| [Backlog](bulwark-backlog.md) | Open work and the next step. Closed work is in the [archive](bulwark-archive.md), and facts git can't show are in the [notes](bulwark-notes.md) |
 | [Contributor guide](AGENTS.md) | Setup, checks and conventions for people and coding agents |
 
 ## Licensing
