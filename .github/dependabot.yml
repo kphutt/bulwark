@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Keeps the commit-pinned actions in the workflows current.
+  # Every release-age delay is 7 days. Security updates skip the cooldown.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  # Keeps the hook versions in .pre-commit-config.yaml current. Dependabot has no security
+  # updates for pre-commit, so every hook bump waits the full cooldown.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
