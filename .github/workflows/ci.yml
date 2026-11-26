@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -29,8 +29,9 @@ jobs:
         with:
           python-version-file: .python-version
 
+      # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old.
       - name: Install pre-commit (wheels only)
-        run: python -m pip install --only-binary ":all:" pre-commit==4.6.1
+        run: python -m pip install --only-binary ":all:" pre-commit==4.7.0
 
       - name: Run the push-stage hooks on every file
         run: pre-commit run --all-files --hook-stage pre-push --show-diff-on-failure
