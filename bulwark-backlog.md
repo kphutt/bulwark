@@ -28,13 +28,12 @@ Open work for bulwark. Closed work is in [bulwark-archive.md](bulwark-archive.md
 - **Public.** This file is public. It never holds an unfixed security issue, a private link, personal data or a local path. People appear only by @handle.
 - **Asking for work.** Open a GitHub issue. Accepted issues become rows that cite the issue number.
 
-Next ID: BW-16
+Next ID: BW-18
 
 ## In progress
 
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
-| BW-1 | Add the verify workflow and Dependabot | agent | S | One job that runs the local hooks, with actions pinned to commit hashes, and Dependabot for GitHub Actions and the pre-commit hooks with a 7-day cooldown. Open as PR #1. | Merge PR #1 | The verify check passes on `main` and Dependabot is enabled |
 | BW-3 | Set up the pre-merge reviewer | maintainer | S | Add the reviewer's configuration for this repo, which is kept outside this repo. It is being armed now. | Confirm the first pull request shows under the routine's Webhook filter | The first pull request shows under the routine's Webhook filter |
 
 ## Blocked
@@ -50,6 +49,8 @@ Next ID: BW-16
 | # | Item | Who | Effort | Description | Next step | Done when |
 |---|---|---|---|---|---|---|
 | BW-2 | Add a required path guard for the CODEOWNERS paths | agent | M | A required check that flags a pull request touching a path in CODEOWNERS, so a person reviews it before merge. Branch protection is already on (see BW-13). Code-owner review stays off, because a sole owner cannot approve their own pull request. | Write the check as a job in the verify workflow, then add it to the required checks | The check is required on `main` and flags a test pull request that touches a CODEOWNERS path |
+| BW-16 | Put the workflow name back in the CI concurrency group | agent | S | Start the group in `.github/workflows/ci.yml` with `${{ github.workflow }}`, so a copied workflow cannot share groups with `verify`. | Edit the group expression | The group starts with the workflow name, and `verify` still passes |
+| BW-17 | Say CI runs the push-stage hooks in the hook config header and the contributor guide | agent | S | Update the header comment in `.pre-commit-config.yaml` ("When GitHub Actions is added…") and the Checks section of `AGENTS.md`, so both say CI runs the pre-push stage on every pull request and every push to main. | Reword both | Both say CI runs the pre-push stage on every pull request and every push to main |
 | BW-14 | Narrow the Actions allowlist to the two actions in use | maintainer | S | The allowlist names `actions/checkout` and `actions/setup-python`, but it also allows every action owned by GitHub. Turn that off, so only the two named actions run. | Change the setting, then re-run the verify check | Only the two named actions are allowed and the verify check still passes |
 | BW-5 | Prove the Mindustry bridge | agent | L | One wave's full state out, one turret placed and built, and a ticks-per-second measurement. | Start with a minimal plugin that answers one observe request | The three results are written up, with the measured ticks per second |
 | BW-6 | Write the core adapter interface in code | agent | M | Start from the sketch in the architecture doc, revised with what the bridge proof finds. | Wait for the BW-5 findings, then revise the sketch | The interface is in `core/` with tests, and the architecture doc matches it |
