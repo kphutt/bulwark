@@ -10,8 +10,8 @@ Closed work, newest first. Open work is in [bulwark-backlog.md](bulwark-backlog.
 
 | # | Closed | Item | What wrapped up | Shipped in |
 |---|---|---|---|---|
-| <a id="bw-48"></a>BW-48 | 2026-11-26 | Add a code of conduct | Not needed: solo repo, no house rule. | Dropped in the backlog step, no pull request |
-| <a id="bw-20"></a>BW-20 | 2026-11-26 | Add issue forms | Not needed: solo repo, no house rule. | Dropped in the backlog step, no pull request |
+| <a id="bw-48"></a>BW-48 | 2026-11-26 | Add a code of conduct | Not needed: the repo has one maintainer and takes no outside issues or pull requests yet. | Dropped in the backlog step, no pull request |
+| <a id="bw-20"></a>BW-20 | 2026-11-26 | Add issue forms | Not needed: the repo has one maintainer and takes no outside issues or pull requests yet. | Dropped in the backlog step, no pull request |
 | <a id="bw-18"></a>BW-18 | 2026-11-26 | Add a security policy | Folded into BW-37, because at the public flip `SECURITY.md` only points at private vulnerability reporting. | Merged into BW-37 in the backlog step, no pull request |
 | <a id="bw-3"></a>BW-3 | 2026-11-26 | Set up the pre-merge reviewer | The reviewer runs when the maintainer or Dependabot opens a pull request, and it reviewed PR #1 and PR #2. Its settings live outside this repo. | Repository setup outside this repo, confirmed on [#2](https://github.com/kphutt/bulwark/pull/2) |
 | <a id="bw-1"></a>BW-1 | 2026-11-26 | Add the verify workflow and Dependabot | One job runs the local push-stage hooks on every pull request and every push to main, and Dependabot covers GitHub Actions and the pre-commit hooks with a 7-day cooldown. | [#1](https://github.com/kphutt/bulwark/pull/1) ([c0b500a](https://github.com/kphutt/bulwark/commit/c0b500a0f3b80214bc7d37171a4c819297b92426)) |
