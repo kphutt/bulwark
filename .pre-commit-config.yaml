@@ -3,9 +3,9 @@
 #     pre-commit install --hook-type pre-commit --hook-type pre-push
 #
 # The checks are secret scanning, licensing, file hygiene and the Python checks: ruff, mypy, the
-# tests and pip-audit. Every check except the history scan runs at both commit and push, so a commit made with --no-verify is still checked before
-# it leaves the machine. When GitHub Actions is added, its job runs these same hooks, so the
-# local and cloud checks cannot drift apart.
+# tests and pip-audit. Every check except the history scan runs at both commit and push, so a
+# commit made with --no-verify is still checked before it leaves the machine. When GitHub Actions
+# is added, its job runs these same hooks, so the local and cloud checks cannot drift apart.
 
 default_install_hook_types: [pre-commit, pre-push]
 
@@ -84,14 +84,18 @@ repos:
         entry: uv run --frozen python -m ruff check
         language: python
         additional_dependencies: ["uv==0.13.9"]
-        types: [python]
+        # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
+        types_or: [python, toml]
+        pass_filenames: false
         stages: [pre-commit, pre-push]
       - id: ruff-format
         name: ruff format
         entry: uv run --frozen python -m ruff format --check
         language: python
         additional_dependencies: ["uv==0.13.9"]
-        types: [python]
+        # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
+        types_or: [python, toml]
+        pass_filenames: false
         stages: [pre-commit, pre-push]
       - id: mypy
         name: mypy (strict)

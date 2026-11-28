@@ -42,7 +42,7 @@ SERVER_JAR_URL = (
 )
 
 PLUGIN_LOAD_LINE = "bulwark plugin loaded"
-"""The line the plugin logs once the server loads it. It matches BulwarkPlugin.LOAD_LINE."""
+"""The line the plugin logs once the server loads it. It must match BulwarkPlugin.LOAD_LINE."""
 
 DEFAULT_MAP = "Fork"
 """A map that ships inside the server jar, so the launcher needs no map file."""
@@ -116,7 +116,10 @@ def ensure_server_jar(
     server_dir.mkdir(parents=True, exist_ok=True)
     jar = server_dir / f"server-{version}.jar"
     if jar.exists():
-        check_jar(jar, sha256)
+        try:
+            check_jar(jar, sha256)
+        except ServerJarMismatchError as error:
+            raise ServerJarMismatchError(f"{error} Delete {jar} to download it again.") from None
         return jar
 
     partial = jar.with_name(jar.name + ".part")

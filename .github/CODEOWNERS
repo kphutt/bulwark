@@ -28,7 +28,7 @@
 # Game adapters: the code the run loop calls on every step
 /games/*/adapter/           @kphutt
 
-# Future scripts and build files
+# Scripts and build files
 /scripts/                   @kphutt
 **/build.gradle*            @kphutt
 **/settings.gradle*         @kphutt

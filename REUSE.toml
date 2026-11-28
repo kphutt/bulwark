@@ -24,8 +24,13 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 
 # The Gradle wrapper files are Gradle's, under Apache-2.0, as their own headers say.
 [[annotations]]
+path = "games/mindustry/plugin/gradlew"
+precedence = "override"
+SPDX-FileCopyrightText = "2015 the original authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
 path = [
-    "games/mindustry/plugin/gradlew",
     "games/mindustry/plugin/gradlew.bat",
     "games/mindustry/plugin/gradle/wrapper/gradle-wrapper.jar",
 ]

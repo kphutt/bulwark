@@ -52,7 +52,7 @@ def test_refuses_a_cached_jar_whose_hash_does_not_match(tmp_path: Path) -> None:
     cached = tmp_path / "server-v1.jar"
     cached.write_bytes(b"a jar changed after it was downloaded")
     fetch = FakeFetch(GOOD_BYTES)
-    with pytest.raises(server.ServerJarMismatchError):
+    with pytest.raises(server.ServerJarMismatchError, match=r"Delete .* to download it again"):
         server.ensure_server_jar(
             tmp_path,
             version="v1",
@@ -96,7 +96,7 @@ def test_launcher_and_plugin_pin_the_same_mindustry_version() -> None:
     assert server.MINDUSTRY_VERSION in server.SERVER_JAR_URL
 
 
-def test_launcher_looks_for_the_line_the_plugin_logs() -> None:
+def test_launcher_and_plugin_agree_on_the_load_line() -> None:
     plugin_source = server.PLUGIN_DIR / "src/main/java/bulwark/mindustry/BulwarkPlugin.java"
     assert f'LOAD_LINE = "{server.PLUGIN_LOAD_LINE}"' in plugin_source.read_text(encoding="utf-8")
 
