@@ -1,0 +1,70 @@
+# The uv workspace root (decision 0003). It has no [project] table, so it builds nothing. Every uv
+# setting lives here, because uv reads settings from the workspace root only.
+
+[tool.uv.workspace]
+# Listed by path, not by pattern. Adding a pack adds one line here and one in no-binary-package.
+members = [
+    "core",
+    "games/mindustry/adapter",
+]
+
+[tool.uv]
+# Refuse any release less than 7 days old.
+exclude-newer = "7 days"
+# Wheels only: never build a source distribution...
+no-build = true
+# ...except the workspace's own members, which have no wheel to download.
+no-binary-package = [
+    "bulwark-core",
+    "bulwark-mindustry",
+]
+default-groups = ["dev"]
+
+[dependency-groups]
+# The shared development tools. uv.lock pins their dependencies too.
+dev = [
+    "mypy==2.4.1",
+    "pip-audit==2.10.1",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+# A copy of the backlogs kit's script, updated by copying the newer file over it.
+extend-exclude = ["scripts/check_backlog.py"]
+# Exclude it even when a hook passes its name on the command line.
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bulwark_core", "bulwark_mindustry"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use plain assert, which is how pytest checks things.
+"**/tests/**" = ["S101"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+files = [
+    "core/src",
+    "core/tests",
+    "games/mindustry/adapter/src",
+    "games/mindustry/adapter/tests",
+    "scripts/python_checks.py",
+]
+# Every member's tests sit in a folder named tests, so mypy must not read them as one package.
+explicit_package_bases = true
+mypy_path = ["core/src", "games/mindustry/adapter/src"]
+
+[tool.pytest.ini_options]
+# importlib mode, because every member's tests sit in a folder named tests (decision 0003).
+addopts = ["--import-mode=importlib", "--strict-markers"]
+testpaths = [
+    "core/tests",
+    "games/mindustry/adapter/tests",
+]

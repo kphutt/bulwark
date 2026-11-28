@@ -1,0 +1,10 @@
+{
+  "name": "bulwark",
+  "displayName": "bulwark",
+  "author": "kphutt",
+  "main": "bulwark.mindustry.BulwarkPlugin",
+  "description": "Lets a bulwark agent read game state and send commands over a local socket.",
+  "version": "0.1.0",
+  "minGameVersion": "160",
+  "hidden": true
+}

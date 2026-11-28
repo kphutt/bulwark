@@ -1,0 +1,14 @@
+[project]
+name = "bulwark-mindustry"
+version = "0.1.0"
+description = "The Mindustry pack for bulwark: the adapter, and a launcher for the headless server."
+license = "GPL-3.0-or-later"
+requires-python = ">=3.13"
+dependencies = ["bulwark-core"]
+
+[tool.uv.sources]
+bulwark-core = { workspace = true }
+
+[build-system]
+requires = ["uv_build==0.13.9"]
+build-backend = "uv_build"

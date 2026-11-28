@@ -2,7 +2,7 @@
 
 A framework for AI agents that play games, starting with Mindustry.
 
-bulwark is at the design stage. The docs below describe the plan. There is no code yet.
+bulwark is in early development. The Mindustry pack has a server plugin skeleton and a launcher that starts a headless Mindustry server with it. Most of what the docs below describe is still a plan.
 
 ## What it is
 
@@ -41,7 +41,7 @@ bulwark is licensed by folder. Each game pack has its own license, set by how it
 | Everything outside `games/`, including `core/` | [MIT](LICENSES/MIT.txt) |
 | `games/mindustry/` | [GPL-3.0-or-later](LICENSES/GPL-3.0-or-later.txt) |
 
-The Mindustry pack is GPL because its planned server plugin links Mindustry, which is GPL-3.0. The reasons for licensing by folder are in [decision 0001](docs/decisions/0001-license-by-folder-mit-core-and-per-game-packs.md). [`REUSE.toml`](REUSE.toml) records the license of every file, following the [REUSE](https://reuse.software) standard.
+The Mindustry pack is GPL because its server plugin links Mindustry, which is GPL-3.0. The reasons for licensing by folder are in [decision 0001](docs/decisions/0001-license-by-folder-mit-core-and-per-game-packs.md). [`REUSE.toml`](REUSE.toml) records the license of every file, following the [REUSE](https://reuse.software) standard.
 
 Copyright (C) 2026 kphutt.
 

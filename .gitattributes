@@ -1,5 +1,7 @@
 # Store and check out text as LF on every OS, so diffs, hashes and secret scans match across machines.
 * text=auto eol=lf
+# cmd.exe can misread a label in a batch file with LF endings.
+*.bat text eol=crlf
 *.png binary
 *.jpg binary
 *.jar binary

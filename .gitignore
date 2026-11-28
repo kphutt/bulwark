@@ -32,6 +32,8 @@ out/
 __pycache__/
 *.pyc
 .venv/
+# The core-only test environment, which holds no game pack.
+.venv-core/
 dist/
 *.egg-info/
 .pytest_cache/

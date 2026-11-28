@@ -12,11 +12,13 @@ This guide explains how people and coding agents set up, check and change this r
 
 | Path | What it holds |
 |---|---|
-| `core/` | Planned home of the game-agnostic core: run loop, adapter interface, run records, event log, scoring, storage |
+| `core/` | The game-agnostic core, the Python package `bulwark_core`: run loop, adapter interface, run records, event log, scoring, storage. Only its skeleton exists so far |
 | `games/` | One folder per game pack |
-| `games/mindustry/` | Planned home of the Mindustry pack: adapter, server plugin bridge, maps, game knowledge |
-| `docs/design/` | Design docs, written as plans until the code exists |
+| `games/mindustry/` | The Mindustry pack: the server plugin in `plugin/`, the Python package `bulwark_mindustry` in `adapter/`, and later its maps and game knowledge |
+| `docs/design/` | Design docs. Each says which parts are built and which are still a plan |
 | `docs/decisions/` | Decision records, one per file, never edited after they are accepted |
+| `scripts/` | Helper scripts the checks run |
+| `pyproject.toml`, `uv.lock` | The uv workspace root and its one lock file, laid out as [decision 0003](docs/decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) sets |
 | `ROADMAP.md` | The large pieces of work, in order |
 | `bulwark-backlog.md` | Open work, as tables by status. The next step is the top row of "In progress", else of "Ready to build" |
 | `bulwark-archive.md` | Closed work, newest first |
@@ -40,14 +42,24 @@ The line between `core/` and a game pack is in [the architecture doc](docs/desig
    pre-commit install --hook-type pre-commit --hook-type pre-push
    ```
 
-There is no Python project yet. When there is, uv reads its Python version from `.python-version`. Run Python with the plain `python` command. On Windows, the `python3` command can open the Microsoft Store instead of running anything.
+4. Install the Python workspace, with the dev tools, from the lock file:
+
+   ```sh
+   uv sync --locked
+   ```
+
+uv reads its Python version from `.python-version`. Run Python with the plain `python` command. On Windows, the `python3` command can open the Microsoft Store instead of running anything.
+
+uv refuses any release less than 7 days old, and installs wheels only: it never builds a source distribution, except the workspace's own members. Those settings live in the root `pyproject.toml`, because uv reads settings from the workspace root only. After you change a dependency, run `uv lock` and commit `uv.lock`.
+
+The Java plugin builds with the Gradle wrapper in `games/mindustry/plugin/`, which downloads the pinned Gradle and checks its SHA-256. Run Java and Gradle with the JDK that mise pins: in a mise-activated shell, or through `mise exec --`. To start a headless server with the plugin, see the [Mindustry pack](games/mindustry/README.md).
 
 ## Checks
 
 Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
-- On commit: a secret scan of the staged change, a license check, and file hygiene such as line endings and valid YAML.
-- On push: the same checks again, plus a secret scan of the full history, every branch included, and `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files.
+- On commit: a secret scan of the staged change, a license check, file hygiene such as line endings and valid YAML, and the Python checks. Those are a check that `uv.lock` matches the `pyproject.toml` files, ruff, mypy in strict mode, the unit tests, and the core's tests run with no game pack installed. pip-audit runs on commit only when `uv.lock` changes.
+- On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, and `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files.
 - On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
 To run every commit-stage check across the repo:
@@ -56,7 +68,7 @@ To run every commit-stage check across the repo:
 pre-commit run --all-files
 ```
 
-When you add the first tests, add a test hook to `.pre-commit-config.yaml` in the same change.
+The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep them fast. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
 
 ## Conventions
 
@@ -85,7 +97,7 @@ When you add the first tests, add a test hook to `.pre-commit-config.yaml` in th
 Each folder has its own license, and a contribution takes the license of the folder it lands in.
 
 - Everything outside `games/`, including `core/`, is MIT.
-- `games/mindustry/` is GPL-3.0-or-later, because its planned plugin links Mindustry, which is GPL-3.0.
+- `games/mindustry/` is GPL-3.0-or-later, because its plugin links Mindustry, which is GPL-3.0.
 
 Only contribute code you have the right to release under that folder's license. Never copy code from a game pack into `core/`, because pack code can have a license the core cannot use.
 

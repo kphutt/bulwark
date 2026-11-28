@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. Nothing here is built yet. Where this doc says "the bridge does", read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far only the plugin skeleton is built: the server loads it and it logs one line. Where this doc says "the bridge does", read "the bridge is planned to do".
 
 ## What the bridge is for
 

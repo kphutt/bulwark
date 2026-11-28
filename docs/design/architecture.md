@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Nothing here is built yet. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 

@@ -2,11 +2,10 @@
 #
 #     pre-commit install --hook-type pre-commit --hook-type pre-push
 #
-# The repo has no code yet, so the checks are secret scanning, licensing and file hygiene.
-# Add a test hook in the same change that adds the first tests. Every check except the history
-# scan runs at both commit and push, so a commit made with --no-verify is still checked before
-# it leaves the machine. When GitHub Actions is added, its job runs these same hooks, so the
-# local and cloud checks cannot drift apart.
+# The checks are secret scanning, licensing, file hygiene and the Python checks: ruff, mypy, the
+# tests and pip-audit. Every check except the history scan runs at both commit and push, so a
+# commit made with --no-verify is still checked before it leaves the machine. When GitHub Actions
+# is added, its job runs these same hooks, so the local and cloud checks cannot drift apart.
 
 default_install_hook_types: [pre-commit, pre-push]
 
@@ -60,8 +59,89 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
         stages: [pre-commit, pre-push]
+        # Batch files keep CRLF, as .gitattributes sets, because cmd.exe can misread a label in
+        # a batch file with LF endings.
+        exclude: \.bat$
       - id: detect-private-key
         stages: [pre-commit, pre-push]
+
+  # Python checks. Each runs through uv, pinned here as the hook's one dependency, so the hook
+  # installs it and nothing depends on a uv found on PATH. `--frozen` runs against uv.lock exactly
+  # as committed and never rewrites it. Keep these fast: a test that starts a real Mindustry
+  # server is an integration test and stays out of these hooks.
+  - repo: local
+    hooks:
+      - id: uv-lock-check
+        name: uv.lock matches the pyproject files
+        entry: uv lock --check
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        files: (^|/)(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen python -m ruff check
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
+        types_or: [python, toml]
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen python -m ruff format --check
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
+        types_or: [python, toml]
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      - id: mypy
+        name: mypy (strict)
+        entry: uv run --frozen python -m mypy
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        types_or: [python, toml]
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      - id: pytest
+        name: pytest (unit tests, whole workspace)
+        entry: uv run --frozen python -m pytest -q
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        types_or: [python, toml]
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      # The core's tests with no pack installed, so a core import of a pack fails (decision 0003).
+      - id: pytest-core-alone
+        name: pytest (core alone)
+        entry: python scripts/python_checks.py core-alone
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        types_or: [python, toml]
+        pass_filenames: false
+        stages: [pre-commit, pre-push]
+      # Looks up every locked dependency in the vulnerability database, so it needs the network.
+      # On commit it runs only when uv.lock changes. On push it always runs, because a new
+      # advisory can land for a version that has not changed.
+      - id: pip-audit
+        name: pip-audit (commit, when uv.lock changes)
+        entry: python scripts/python_checks.py audit
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        files: ^uv\.lock$
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: pip-audit
+        alias: pip-audit-push
+        name: pip-audit
+        entry: python scripts/python_checks.py audit
+        language: python
+        additional_dependencies: ["uv==0.13.9"]
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
 
   # Structure check on the three backlog files. scripts/check_backlog.py is a copy of the
   # backlogs kit's check_backlog.py, backlog format 3 (`--help` prints the kit version). To
