@@ -47,7 +47,7 @@ There is no Python project yet. When there is, uv reads its Python version from 
 Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
 - On commit: a secret scan of the staged change, a license check, and file hygiene such as line endings and valid YAML.
-- On push: the same checks again, plus a secret scan of the full history, every branch included.
+- On push: the same checks again, plus a secret scan of the full history, every branch included, and `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files.
 - On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
 To run every commit-stage check across the repo:

@@ -63,6 +63,20 @@ repos:
       - id: detect-private-key
         stages: [pre-commit, pre-push]
 
+  # Structure check on the three backlog files. scripts/check_backlog.py is a copy of the
+  # backlogs kit's script in kphutt/skills at commit 05a5c5f (skills/backlogs/scripts/). To
+  # update it, copy the newer file over it and change the commit here. It uses only the Python
+  # standard library, so it runs with the `python` on PATH. No private-pattern file is passed.
+  - repo: local
+    hooks:
+      - id: backlog-check
+        name: backlog check
+        entry: python scripts/check_backlog.py bulwark BW
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
   # Agent config stays at user level. .gitignore keeps it out, but `git add -f` gets past
   # .gitignore, so this blocks the commit too.
   - repo: local
