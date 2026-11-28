@@ -8,7 +8,7 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 kphutt"
 SPDX-License-Identifier = "MIT"
 
-# The backlog checker is a copy of a script from kphutt/skills, which is MIT-licensed.
+# The backlog checker is a copy of the backlogs kit's script, which is MIT-licensed.
 [[annotations]]
 path = "scripts/check_backlog.py"
 precedence = "aggregate"
