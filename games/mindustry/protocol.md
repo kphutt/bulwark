@@ -55,9 +55,11 @@ The largest body allows for the biggest observation the plan describes: every un
 
 A receiver checks each prefix before it reads the body.
 
-- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it closes the connection. The plugin first sends an error reply with code `-32600` and an `id` of `null`, if it can.
+- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it stops reading and closes the connection. Before it closes, the plugin sends the replies to every request it had already read, then an error reply with code `-32600` and an `id` of `null`, if it can.
 - A stream that ends part way through a prefix or a body ends the connection. Neither end retries a partial frame.
 - A body that is not valid UTF-8, or not valid JSON, is an error in that message only. The frame was read in full, so the stream is still in step. The plugin replies with code `-32700` and an `id` of `null`, and the connection stays open.
+
+An error reply with an `id` of `null` takes its place in the reply order like any other reply. It goes out only after the replies to every earlier request, so the adapter can tell from the order which request it answers.
 
 ### Sending a frame
 
@@ -71,14 +73,14 @@ out.flush();
 ```
 
 ```python
-body = json.dumps(message, ensure_ascii=False).encode("utf-8")
+body = json.dumps(message, ensure_ascii=False, allow_nan=False).encode("utf-8")
 writer.write(struct.pack(">i", len(body)) + body)
 await writer.drain()
 ```
 
 ## The envelope
 
-Every body is a JSON-RPC 2.0 request or response object, using a subset of that standard. JSON-RPC 2.0 already defines a request, a reply and an error reply, and the Language Server Protocol uses it over a length-prefixed stream the same way. Reusing it means the bridge does not invent its own shapes.
+Every body is a JSON-RPC 2.0 request or response object, using a subset of that standard. JSON-RPC 2.0 already defines a request, a reply and an error reply, and the Language Server Protocol also carries it over a byte stream, framed by a text header instead of a binary prefix. Reusing it means the bridge does not invent its own shapes.
 
 The subset:
 
