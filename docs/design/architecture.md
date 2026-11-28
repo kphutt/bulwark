@@ -48,8 +48,8 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 | Run loop | Asks the adapter for an observation, asks the agent for actions, sends them, and advances the game | One loop runs a Mindustry game and any later game the same way |
 | Adapter interface | The methods every game provides, plus the capabilities it reports | `reset`, `observe`, `act`, `step`, `capabilities` |
 | Agent interface | How a policy receives an observation and returns actions | A scripted agent and a model-driven agent plug in the same way |
-| Run records | One record per run: game, pack version, map, seed, settings, code commit | Two runs can be compared because both record the same fields |
-| Event log | An append-only list of what happened at each step | Step 120: observation received, two actions sent, one refused |
+| [Run records](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | One record per run: game, pack version, map, seed, settings, code commit | Two runs can be compared because both record the same fields |
+| [Event log](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | An append-only list of what happened at each step | Step 120: observation received, two actions sent, one refused |
 | Scoring and outcome | The shape of a result and how two results compare | Outcome is win, loss or stopped, plus named scores |
 | Storage | Where run records and logs are written, and their file layout | Every run gets its own folder under `runs/` |
 
@@ -106,3 +106,4 @@ A game that can pause runs in turns: observe, decide, act, step. A game that can
 - [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's planned bridge.
 - [Decision 0002](../decisions/0002-build-a-generic-core-with-per-game-packs.md) records why bulwark is split this way.
 - [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records where each Python project file lives and how the run loop finds an adapter.
+- [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) records the files each run writes under `runs/`: the run record, the event log, and their formats.
