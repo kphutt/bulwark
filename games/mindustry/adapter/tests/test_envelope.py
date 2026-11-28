@@ -24,6 +24,10 @@ def test_encode_request_with_params() -> None:
     }
 
 
+def test_encode_request_keeps_empty_params() -> None:
+    assert json.loads(envelope.encode_request(0, "hello", {}))["params"] == {}
+
+
 def test_encode_request_writes_utf8_not_escapes() -> None:
     body = envelope.encode_request(1, "example", {"name": "café"})
     assert "café".encode() in body

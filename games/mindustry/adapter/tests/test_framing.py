@@ -95,9 +95,10 @@ def test_read_frame_refuses_a_bad_prefix_before_reading_the_body() -> None:
     assert stream.read() == b"rest"
 
 
-def test_read_frame_reports_a_stream_that_ends_inside_the_prefix() -> None:
+@pytest.mark.parametrize("partial", [b"\x00", b"\x00\x00", b"\x00\x00\x00"])
+def test_read_frame_reports_a_stream_that_ends_inside_the_prefix(partial: bytes) -> None:
     with pytest.raises(framing.StreamEndedError, match="length prefix"):
-        framing.read_frame(reader(b"\x00\x00"))
+        framing.read_frame(reader(partial))
 
 
 def test_read_frame_reports_a_stream_that_ends_inside_the_body() -> None:

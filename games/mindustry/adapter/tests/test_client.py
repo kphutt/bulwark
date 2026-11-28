@@ -110,6 +110,16 @@ def test_read_reply_reports_a_closed_connection(pair: tuple[BridgeClient, socket
         bridge.read_reply()
 
 
+def test_read_reply_reports_a_stream_that_ends_inside_a_reply(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    plugin.sendall(b"\x00\x00")
+    plugin.close()
+    with pytest.raises(framing.StreamEndedError, match="length prefix"):
+        bridge.read_reply()
+
+
 def test_read_reply_reads_a_body_split_across_sends(
     pair: tuple[BridgeClient, socket.socket],
 ) -> None:
