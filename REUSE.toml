@@ -8,6 +8,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 kphutt"
 SPDX-License-Identifier = "MIT"
 
+# The backlog checker is a copy of the backlogs kit's script, which is MIT-licensed.
+[[annotations]]
+path = "scripts/check_backlog.py"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Karsten Huttelmaier"
+SPDX-License-Identifier = "MIT"
+
 # The Mindustry pack links Mindustry, which is GPL-3.0, so the whole pack is GPL-3.0-or-later.
 [[annotations]]
 path = "games/mindustry/**"
