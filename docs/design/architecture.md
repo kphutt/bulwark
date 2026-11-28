@@ -27,7 +27,7 @@ bulwark has one core and one pack per game.
    +--------------------------+            +--------------------------+
 ```
 
-The core never imports a pack. A pack imports the core and provides its adapter interface. The run loop finds the pack's adapter through configuration.
+The core never imports a pack. A pack imports the core and provides its adapter interface. The run loop finds the pack's adapter by entry point: the pack's package declares its adapter under a game name, and the run settings name the game. [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records the Python project layout and this lookup.
 
 The split is also a license line. The core is MIT, and each pack uses the license its game requires. The Mindustry pack is GPL-3.0-or-later. Because the core never imports a pack, no pack's license reaches into the core. [Decision 0001](../decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) has the details.
 
@@ -105,3 +105,4 @@ A game that can pause runs in turns: observe, decide, act, step. A game that can
 
 - [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's planned bridge.
 - [Decision 0002](../decisions/0002-build-a-generic-core-with-per-game-packs.md) records why bulwark is split this way.
+- [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records where each Python project file lives and how the run loop finds an adapter.
