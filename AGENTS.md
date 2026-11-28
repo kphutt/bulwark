@@ -72,7 +72,7 @@ The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, agai
 
 ## Conventions
 
-- Every change lands through a reviewed pull request, and a person merges it.
+- Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.
 - Keep the core free of game terms. If code names a turret, a wave or an ore, it belongs in a game pack.
 - Start shared code in a pack. Move it to `core/` only when a second pack needs it.
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
@@ -88,9 +88,20 @@ The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, agai
 - [bulwark-backlog.md](bulwark-backlog.md) lists open work. The next step is the top row of "In progress", else of "Ready to build". Closed work is in [bulwark-archive.md](bulwark-archive.md), and facts git can't show are in [bulwark-notes.md](bulwark-notes.md).
 - [docs/decisions/](docs/decisions/) holds one record per settled decision.
 
-## Paths a person must review
+## Who merges a pull request
 
-`.github/CODEOWNERS` lists paths with files that run automatically, or that change what the checks do. They include the hooks, the toolchain pins, the agent instructions and the game bridges. A person reviews and merges every pull request that touches them. Never set such a pull request to auto-merge. Branch protection and a required path guard, still to be set up on GitHub, will enforce the review.
+Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2. [Decision 0005](docs/decisions/0005-the-agent-merges-on-recorded-evidence.md) has the reasons.
+
+1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
+2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
+   - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
+   - The names of the checks that are green on that SHA.
+   - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
+   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new logic, the mutation-test numbers.
+
+   If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
+3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
+4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. It also covers any change to this section, or to the rules that send a change to a person.
 
 ## License for contributors
 
