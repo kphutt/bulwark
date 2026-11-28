@@ -92,7 +92,7 @@ The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, agai
 
 Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2.
 
-1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe --match-head-commit <sha>`. All of these must hold: the automated review (Litmus) is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
+1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
 2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
    - The names of the checks that are green on that SHA.
@@ -101,7 +101,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 
    If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
-4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check.
+4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. It also covers any change to this section, or to the rules that send a change to a person.
 
 ## License for contributors
 
