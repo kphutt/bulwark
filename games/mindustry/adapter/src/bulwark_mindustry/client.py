@@ -128,7 +128,11 @@ class BridgeClient:
         return reply.result
 
     def hello(self) -> Hello:
-        """Ask the plugin for its protocol version and its Mindustry version."""
+        """Ask the plugin for its protocol version and its Mindustry version.
+
+        Raises ProtocolError if the plugin speaks another protocol version than the adapter, so
+        no caller can forget to check.
+        """
         result = self.call("hello")
         if not isinstance(result, dict):
             raise envelope.ProtocolError(f"the hello result must be an object, got {result!r}")
@@ -138,6 +142,11 @@ class BridgeClient:
             raise envelope.ProtocolError("the hello result's protocol_version must be an integer")
         if not isinstance(mindustry_version, str):
             raise envelope.ProtocolError("the hello result's mindustry_version must be a string")
+        if protocol_version != envelope.PROTOCOL_VERSION:
+            raise envelope.ProtocolError(
+                f"the plugin speaks protocol version {protocol_version}, "
+                f"but the adapter speaks version {envelope.PROTOCOL_VERSION}"
+            )
         return Hello(protocol_version=protocol_version, mindustry_version=mindustry_version)
 
     def _read_exactly(self, count: int) -> bytes:

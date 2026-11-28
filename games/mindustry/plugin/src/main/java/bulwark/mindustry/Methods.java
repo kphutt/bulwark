@@ -26,7 +26,7 @@ final class Methods {
         return switch (call.method()) {
             case "hello" -> hello(call.params());
             default -> throw new CallError(Protocol.METHOD_NOT_FOUND,
-                    "The plugin has no message named \"" + call.method() + "\".");
+                    "The plugin has no message named \"" + Protocol.echo(call.method()) + "\".");
         };
     }
 

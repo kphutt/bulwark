@@ -155,6 +155,14 @@ def test_an_unknown_method_gets_method_not_found(bridge: BridgeClient) -> None:
     assert caught.value.request_id == 0
 
 
+def test_an_error_message_repeats_only_the_start_of_a_long_name(bridge: BridgeClient) -> None:
+    long_name = "m" * (framing.MAX_BODY_BYTES - 100)
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.call(long_name)
+    assert caught.value.code == envelope.METHOD_NOT_FOUND
+    assert len(str(caught.value)) < 200
+
+
 def test_hello_refuses_params(bridge: BridgeClient) -> None:
     with pytest.raises(client.RemoteError) as caught:
         bridge.call("hello", {"x": 1})
@@ -189,6 +197,20 @@ def test_a_bad_prefix_gets_earlier_replies_then_an_error_then_a_close(
     bridge.send_body(hello_body(0))
     bridge.send_body(hello_body(1))
     bridge.send_raw(struct.pack(">i", size) + b"anything after it is never read")
+    assert_hello(bridge.read_reply(), 0)
+    assert_hello(bridge.read_reply(), 1)
+    assert_error(bridge.read_reply(), None, envelope.INVALID_REQUEST)
+    assert_closed(bridge)
+
+
+def test_earlier_replies_survive_a_bad_prefix_with_much_unread_data_after_it(
+    bridge: BridgeClient,
+) -> None:
+    # The plugin stops reading at the bad prefix, so most of these bytes are never read. Closing a
+    # socket with unread input can reset the connection and drop replies not yet delivered.
+    bridge.send_body(hello_body(0))
+    bridge.send_body(hello_body(1))
+    bridge.send_raw(struct.pack(">i", 0) + b"x" * (4 * 1024 * 1024))
     assert_hello(bridge.read_reply(), 0)
     assert_hello(bridge.read_reply(), 1)
     assert_error(bridge.read_reply(), None, envelope.INVALID_REQUEST)

@@ -129,16 +129,16 @@ final class Bridge implements ApplicationListener {
         } catch (Methods.CallError e) {
             reply = Protocol.errorReply(call.id(), e.code, e.getMessage());
         } catch (RuntimeException e) {
-            Log.err("bulwark bridge: " + call.method() + " failed", e);
+            Log.err("bulwark bridge: " + Protocol.echo(call.method()) + " failed", e);
             reply = Protocol.errorReply(call.id(), Protocol.INTERNAL_ERROR,
-                    "The plugin failed while running " + call.method() + ".");
+                    "The plugin failed while running " + Protocol.echo(call.method()) + ".");
         }
         byte[] frame;
         try {
             frame = Protocol.frame(reply);
         } catch (IllegalArgumentException e) {
             frame = Protocol.frame(Protocol.errorReply(call.id(), Protocol.INTERNAL_ERROR,
-                    "The reply to " + call.method() + " is larger than the largest body."));
+                    "The reply to " + Protocol.echo(call.method()) + " is larger than the largest body."));
         }
         return new Outbound(pending.connection(), frame, false);
     }
@@ -200,6 +200,10 @@ final class Bridge implements ApplicationListener {
                 connection.flush();
             }
         } catch (IOException e) {
+            connection.close();
+        } catch (RuntimeException e) {
+            // A bug here ends this connection only, never the listener thread and every connection.
+            Log.err("bulwark bridge: closing a connection after an unexpected error", e);
             connection.close();
         }
     }

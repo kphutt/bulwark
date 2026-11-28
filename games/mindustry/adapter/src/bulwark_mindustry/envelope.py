@@ -93,8 +93,12 @@ def decode_reply(body: bytes) -> Reply:
         value = json.loads(
             text, object_pairs_hook=_no_duplicate_members, parse_constant=_no_constants
         )
-    except json.JSONDecodeError as error:
-        raise ProtocolError(f"the reply is not valid JSON: {error}") from None
+    except (ValueError, RecursionError) as error:
+        # JSONDecodeError is a ValueError. So is the error Python raises for an integer too long
+        # to convert, and nesting too deep for the parser raises RecursionError.
+        raise ProtocolError(
+            f"the reply is not valid JSON or is too deep to read: {error}"
+        ) from None
     if not isinstance(value, dict):
         raise ProtocolError(f"a reply must be a JSON object, got {type(value).__name__}")
     unknown = sorted(set(value) - _REPLY_MEMBERS)

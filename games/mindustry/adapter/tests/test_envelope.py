@@ -125,5 +125,17 @@ def test_decode_reply_refuses_a_reply_that_breaks_the_envelope(body: bytes, reas
         envelope.decode_reply(body)
 
 
+def test_decode_reply_refuses_nesting_too_deep_to_read() -> None:
+    body = b'{"jsonrpc":"2.0","id":0,"result":' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    with pytest.raises(ProtocolError, match="too deep"):
+        envelope.decode_reply(body)
+
+
+def test_decode_reply_refuses_an_integer_too_long_to_convert() -> None:
+    body = b'{"jsonrpc":"2.0","id":0,"result":' + b"1" * 5000 + b"}"
+    with pytest.raises(ProtocolError, match="not valid JSON"):
+        envelope.decode_reply(body)
+
+
 def test_decode_reply_accepts_the_largest_id() -> None:
     assert envelope.decode_reply(b'{"jsonrpc":"2.0","id":2147483647,"result":1}').id == 2**31 - 1

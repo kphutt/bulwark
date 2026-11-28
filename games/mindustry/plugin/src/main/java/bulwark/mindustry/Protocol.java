@@ -53,6 +53,20 @@ final class Protocol {
 
     private Protocol() {}
 
+    /** The longest piece of a request that an error message repeats back. */
+    static final int MAX_ECHO_CHARS = 64;
+
+    /**
+     * A name from a request, shortened for an error message, so the reply can never outgrow the
+     * largest body however long the name is.
+     */
+    static String echo(String name) {
+        if (name.length() <= MAX_ECHO_CHARS) {
+            return name;
+        }
+        return name.substring(0, MAX_ECHO_CHARS) + "...";
+    }
+
     /** Whether a length prefix is in range. Anything else is a framing error. */
     static boolean isValidBodySize(int size) {
         return size >= MIN_BODY_BYTES && size <= MAX_BODY_BYTES;
@@ -94,7 +108,7 @@ final class Protocol {
         }
         for (String name : request.keySet()) {
             if (!REQUEST_MEMBERS.contains(name)) {
-                throw new RequestError(id, INVALID_REQUEST, "The request has an unknown member \"" + name + "\".");
+                throw new RequestError(id, INVALID_REQUEST, "The request has an unknown member \"" + echo(name) + "\".");
             }
         }
         if (!"2.0".equals(request.get("jsonrpc"))) {

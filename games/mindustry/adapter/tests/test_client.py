@@ -103,6 +103,14 @@ def test_hello_refuses_a_bad_result(
         bridge.hello()
 
 
+def test_hello_refuses_another_protocol_version(pair: tuple[BridgeClient, socket.socket]) -> None:
+    bridge, plugin = pair
+    result = {"protocol_version": envelope.PROTOCOL_VERSION + 1, "mindustry_version": "160.8"}
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": result})
+    with pytest.raises(envelope.ProtocolError, match="speaks protocol version 2"):
+        bridge.hello()
+
+
 def test_read_reply_reports_a_closed_connection(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     plugin.close()
