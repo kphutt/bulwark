@@ -1,0 +1,31 @@
+plugins {
+    id "java"
+}
+
+// The Mindustry and Arc classes come from the dependencies.jar file attached to each Mindustry
+// release on GitHub, the way Anuke's plugin template gets them. gradle/verification-metadata.xml
+// pins its SHA-256, so a changed file fails the build.
+repositories {
+    ivy {
+        url = "https://github.com/"
+        patternLayout {
+            artifact "/[organisation]/[module]/releases/download/[revision]/dependencies.jar"
+        }
+        metadataSources { artifact() }
+        content { includeGroup "Anuken" }
+    }
+}
+
+dependencies {
+    // compileOnly: the server supplies these classes at run time, so the jar must not hold them.
+    compileOnly "Anuken:Mindustry:${providers.gradleProperty("mindustryVersion").get()}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 17
+}
+
+tasks.named("jar") {
+    archiveFileName = "bulwark-plugin.jar"
+}

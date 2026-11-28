@@ -17,3 +17,20 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+
+  # Keeps the Gradle wrapper in games/mindustry/plugin/ current. The Mindustry dependency is not a
+  # Maven package, so Dependabot cannot see it. Bump it by hand, as gradle.properties explains.
+  - package-ecosystem: "gradle"
+    directory: "/games/mindustry/plugin"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  # Keeps uv.lock and the pinned dev tools current. The workspace has one lock file, at the root.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

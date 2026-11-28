@@ -1,0 +1,2 @@
+// The Mindustry server plugin. Build it with the wrapper in this folder: ./gradlew jar
+rootProject.name = "bulwark-plugin"

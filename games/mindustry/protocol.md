@@ -8,7 +8,7 @@ created: 2026-11-28
 
 This page is the wire contract between the Java plugin on the Mindustry server and the Python adapter. It covers the framing and the envelope that every message shares. Each message gets its own section under [Messages](#messages), added with the code that handles it. The [bridge doc](../../docs/design/mindustry-bridge.md) explains why the bridge exists and how it is built.
 
-Nothing here is built yet. The plugin and the adapter are written to this page, so a change here means changing both ends.
+No part of this protocol is built yet. The plugin and the adapter are written to this page, so a change here means changing both ends.
 
 ## Connection
 

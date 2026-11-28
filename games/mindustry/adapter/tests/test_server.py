@@ -1,0 +1,135 @@
+"""Unit tests for the server launcher. None of them downloads anything or starts a server."""
+
+import hashlib
+import re
+from pathlib import Path
+
+import pytest
+
+from bulwark_mindustry import server
+
+GOOD_BYTES = b"the pinned server jar"
+GOOD_SHA256 = hashlib.sha256(GOOD_BYTES).hexdigest()
+
+
+class FakeFetch:
+    """A stand-in download that writes set bytes and records each URL it was asked for."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.calls: list[str] = []
+
+    def __call__(self, url: str, dest: Path) -> None:
+        self.calls.append(url)
+        dest.write_bytes(self.data)
+
+
+def test_downloads_and_keeps_a_matching_jar(tmp_path: Path) -> None:
+    fetch = FakeFetch(GOOD_BYTES)
+    jar = server.ensure_server_jar(
+        tmp_path, version="v1", url="https://example.test/s.jar", sha256=GOOD_SHA256, fetch=fetch
+    )
+    assert jar == tmp_path / "server-v1.jar"
+    assert jar.read_bytes() == GOOD_BYTES
+    assert fetch.calls == ["https://example.test/s.jar"]
+    assert [path.name for path in tmp_path.iterdir()] == ["server-v1.jar"]
+
+
+def test_refuses_a_downloaded_jar_whose_hash_does_not_match(tmp_path: Path) -> None:
+    with pytest.raises(server.ServerJarMismatchError, match="Refusing to run it"):
+        server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=FakeFetch(b"a tampered server jar"),
+        )
+    # Neither the bad download nor its partial file is left for a later start to pick up.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_refuses_a_cached_jar_whose_hash_does_not_match(tmp_path: Path) -> None:
+    cached = tmp_path / "server-v1.jar"
+    cached.write_bytes(b"a jar changed after it was downloaded")
+    fetch = FakeFetch(GOOD_BYTES)
+    with pytest.raises(server.ServerJarMismatchError):
+        server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=fetch,
+        )
+    assert fetch.calls == []
+
+
+def test_reuses_a_cached_jar_that_matches(tmp_path: Path) -> None:
+    (tmp_path / "server-v1.jar").write_bytes(GOOD_BYTES)
+    fetch = FakeFetch(b"never written")
+    jar = server.ensure_server_jar(
+        tmp_path, version="v1", url="https://example.test/s.jar", sha256=GOOD_SHA256, fetch=fetch
+    )
+    assert jar.read_bytes() == GOOD_BYTES
+    assert fetch.calls == []
+
+
+def test_check_jar_accepts_an_uppercase_pin(tmp_path: Path) -> None:
+    jar = tmp_path / "s.jar"
+    jar.write_bytes(GOOD_BYTES)
+    server.check_jar(jar, GOOD_SHA256.upper())
+
+
+def test_download_refuses_a_plain_http_url(tmp_path: Path) -> None:
+    with pytest.raises(server.LauncherError, match="only https"):
+        server.download("http://example.test/s.jar", tmp_path / "s.jar")
+
+
+def test_pinned_hash_is_a_sha256() -> None:
+    assert re.fullmatch(r"[0-9a-f]{64}", server.SERVER_JAR_SHA256)
+
+
+def test_launcher_and_plugin_pin_the_same_mindustry_version() -> None:
+    properties = (server.PLUGIN_DIR / "gradle.properties").read_text(encoding="utf-8")
+    match = re.search(r"^mindustryVersion=(\S+)$", properties, re.MULTILINE)
+    assert match is not None, "gradle.properties has no mindustryVersion line"
+    assert match.group(1) == server.MINDUSTRY_VERSION
+    assert server.MINDUSTRY_VERSION in server.SERVER_JAR_URL
+
+
+def test_launcher_looks_for_the_line_the_plugin_logs() -> None:
+    plugin_source = server.PLUGIN_DIR / "src/main/java/bulwark/mindustry/BulwarkPlugin.java"
+    assert f'LOAD_LINE = "{server.PLUGIN_LOAD_LINE}"' in plugin_source.read_text(encoding="utf-8")
+
+
+def test_install_plugin_copies_into_config_mods(tmp_path: Path) -> None:
+    plugin_jar = tmp_path / "bulwark-plugin.jar"
+    plugin_jar.write_bytes(b"plugin")
+    installed = server.install_plugin(plugin_jar, tmp_path / "server")
+    assert installed == tmp_path / "server" / "config" / "mods" / "bulwark-plugin.jar"
+    assert installed.read_bytes() == b"plugin"
+
+
+def test_server_command_hosts_the_map_with_underscores() -> None:
+    command = server.server_command("java", Path("s.jar"), "Ancient Caldera", "survival")
+    assert command == ["java", "-jar", "s.jar", "host Ancient_Caldera survival"]
+
+
+def test_find_java_explains_a_missing_jdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    with pytest.raises(server.LauncherError, match="mise install"):
+        server.find_java()
+
+
+def test_main_reports_a_refused_jar_without_starting_a_server(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(map_name: str, mode: str) -> list[str]:
+        raise server.ServerJarMismatchError("bad hash. Refusing to run it.")
+
+    def no_server(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the server must not start")
+
+    monkeypatch.setattr(server, "prepare", refuse)
+    monkeypatch.setattr("subprocess.Popen", no_server)
+    assert server.main([]) == 1
+    assert "Refusing to run it" in capsys.readouterr().err
