@@ -5,6 +5,8 @@ Closed work, newest first. Open work is in [bulwark-backlog.md](bulwark-backlog.
 
 | # | Closed | Item | What wrapped up | Shipped in |
 |---|---|---|---|---|
+| <a id="bw-21"></a>BW-21 | 2026-11-28 | Decide the Python project layout | Decision 0003 picks a uv workspace with one member per license folder, and the run loop finds an adapter by the `bulwark.adapters` entry point. The architecture doc links it. | [#10](https://github.com/kphutt/bulwark/pull/10) ([0eae68d](https://github.com/kphutt/bulwark/commit/0eae68dfbf43ba1239ccfaa84c624cc1ae017704)) |
+| <a id="bw-24"></a>BW-24 | 2026-11-28 | Write the bridge protocol reference | `games/mindustry/protocol.md` sets the framing, the envelope every message shares and the error reply, and the bridge doc links it. | [#9](https://github.com/kphutt/bulwark/pull/9) ([b1185f9](https://github.com/kphutt/bulwark/commit/b1185f936442d2373b4f8cd40086640e2b72facb)) |
 | <a id="bw-48"></a>BW-48 | 2026-11-26 | Add a code of conduct | Not needed: the repo has one maintainer and takes no outside issues or pull requests yet. | Dropped in the backlog step, no pull request |
 | <a id="bw-20"></a>BW-20 | 2026-11-26 | Add issue forms | Not needed: the repo has one maintainer and takes no outside issues or pull requests yet. | Dropped in the backlog step, no pull request |
 | <a id="bw-18"></a>BW-18 | 2026-11-26 | Add a security policy | Folded into BW-37, because at the public flip `SECURITY.md` only points at private vulnerability reporting. | Merged into BW-37 in the backlog step, no pull request |
