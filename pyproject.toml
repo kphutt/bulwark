@@ -63,7 +63,12 @@ mypy_path = ["core/src", "games/mindustry/adapter/src"]
 
 [tool.pytest.ini_options]
 # importlib mode, because every member's tests sit in a folder named tests (decision 0003).
-addopts = ["--import-mode=importlib", "--strict-markers"]
+# Tests marked integration start a real Mindustry server, so a plain run leaves them out. Run them
+# with `mise exec -- uv run python -m pytest -m integration`; a later -m replaces this one.
+addopts = ["--import-mode=importlib", "--strict-markers", "-m", "not integration"]
+markers = [
+    "integration: starts a real Mindustry server with the plugin; needs the pinned JDK",
+]
 testpaths = [
     "core/tests",
     "games/mindustry/adapter/tests",

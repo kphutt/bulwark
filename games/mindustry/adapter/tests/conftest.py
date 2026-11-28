@@ -1,0 +1,109 @@
+"""Fixtures for the integration tests, which start a real Mindustry server with the plugin.
+
+The integration tests carry the `integration` mark and are left out of a plain pytest run, so the
+hooks never start a server. Run them with the pinned JDK on PATH:
+
+    mise exec -- uv run python -m pytest -m integration
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+import pytest
+
+from bulwark_mindustry import client, server
+from bulwark_mindustry.client import BridgeClient
+
+START_TIMEOUT_SECONDS = 180
+"""Long enough for a first run, which downloads the server jar and builds the plugin."""
+
+STOP_TIMEOUT_SECONDS = 30
+
+LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"(\S+):(\d+)")
+
+
+@dataclass
+class RunningServer:
+    """A server started for the test session, and the port its bridge got."""
+
+    process: subprocess.Popen[str]
+    host: str
+    port: int
+    log: list[str] = field(default_factory=list)
+
+
+def _wait_for_listening(process: subprocess.Popen[str], log: list[str]) -> tuple[str, int]:
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    seen = 0
+    while time.monotonic() < deadline:
+        for line in log[seen:]:
+            match = LISTENING.search(line)
+            if match is not None:
+                return match.group(1), int(match.group(2))
+        seen = len(log)
+        if process.poll() is not None:
+            break
+        time.sleep(0.1)
+    tail = "".join(log[-40:])
+    pytest.fail(f"the server's bridge did not start. Last lines of its log:\n{tail}")
+
+
+def _stop(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        assert process.stdin is not None
+        process.stdin.write("exit\n")
+        process.stdin.flush()
+        process.wait(STOP_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        process.kill()
+        process.wait(STOP_TIMEOUT_SECONDS)
+
+
+@pytest.fixture(scope="session")
+def mindustry_server() -> Iterator[RunningServer]:
+    """Start one server for the session through the launcher, on a port the OS picks."""
+    try:
+        command = server.prepare()
+    except server.LauncherError as error:
+        pytest.fail(f"the launcher could not prepare the server: {error}")
+    env = dict(os.environ, **{client.PORT_VARIABLE: "0"})
+    process = subprocess.Popen(  # noqa: S603
+        command,
+        cwd=server.SERVER_DIR,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    log: list[str] = []
+
+    def pump() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            log.append(line)
+
+    threading.Thread(target=pump, name="mindustry-log", daemon=True).start()
+    try:
+        host, port = _wait_for_listening(process, log)
+        yield RunningServer(process=process, host=host, port=port, log=log)
+    finally:
+        _stop(process)
+
+
+@pytest.fixture
+def bridge(mindustry_server: RunningServer) -> Iterator[BridgeClient]:
+    """A fresh connection to the session's server, closed after the test."""
+    with BridgeClient.connect(mindustry_server.port) as connection:
+        yield connection

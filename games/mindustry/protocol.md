@@ -8,11 +8,12 @@ created: 2026-11-28
 
 This page is the wire contract between the Java plugin on the Mindustry server and the Python adapter. It covers the framing and the envelope that every message shares. Each message gets its own section under [Messages](#messages), added with the code that handles it. The [bridge doc](../../docs/design/mindustry-bridge.md) explains why the bridge exists and how it is built.
 
-No part of this protocol is built yet. The plugin and the adapter are written to this page, so a change here means changing both ends.
+This page describes protocol version 1. The plugin and the adapter are written to this page, so a change here means changing both ends. The plugin's code is in `plugin/`, and the adapter's framing, envelope and client modules are in `adapter/src/bulwark_mindustry/`.
 
 ## Connection
 
 - The adapter connects to the plugin over TCP on the loopback address. The plugin accepts no connection on any other address.
+- The plugin listens on port 6870, unless the environment variable `BULWARK_BRIDGE_PORT` names another. A value of `0` lets the operating system pick a free port. Once it listens, the plugin logs the line `bulwark bridge listening on 127.0.0.1:<port>` with the port it got.
 - One connection carries one client. Both ends send frames on it, and nothing else.
 - The adapter sends requests. The plugin sends only replies, one per request, in the order the requests came. The plugin never sends a message nobody asked for.
 - The adapter may send a request before the previous reply has come back. The replies still come back in request order.
@@ -55,9 +56,9 @@ The largest body allows for the biggest observation the plan describes: every un
 
 A receiver checks each prefix before it reads the body.
 
-- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it stops reading and closes the connection. Before it closes, the plugin sends the replies to every request it had already read, then an error reply with code `-32600` and an `id` of `null`, if it can.
+- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it stops reading and closes the connection. Before it closes, the plugin sends the replies to every request it had already read, then an error reply with code `-32600` and an `id` of `null`, if it can. It then ends its side of the stream, and reads and drops whatever the adapter still sends, for up to 5 seconds or until the adapter closes. Closing with unread input would make the operating system reset the connection, and a reset can destroy replies the adapter has not read yet.
 - A stream that ends part way through a prefix or a body ends the connection. Neither end retries a partial frame.
-- A body that is not valid UTF-8, or not valid JSON, is an error in that message only. The frame was read in full, so the stream is still in step. The plugin replies with code `-32700` and an `id` of `null`, and the connection stays open.
+- A body that is not valid UTF-8, or not valid JSON, is an error in that message only. The frame was read in full, so the stream is still in step. The plugin replies with code `-32700` and an `id` of `null`, and the connection stays open. The plugin also treats as invalid JSON an object that repeats a member name, and objects and arrays nested more than 512 levels deep.
 
 An error reply with an `id` of `null` takes its place in the reply order like any other reply. It goes out only after the replies to every earlier request, so the adapter can tell from the order which request it answers.
 
@@ -157,4 +158,27 @@ The grid's layers and encoding are not settled. When they are, they get their ow
 
 Each message gets a section below, added with the code that handles it. A section gives the `method` name, its `params`, the shape of its `result`, and any bridge-specific error codes it adds.
 
-No messages are defined yet.
+### hello
+
+Asks the plugin which protocol version it speaks and which Mindustry version it runs on. The adapter sends it first on a new connection, to check that both ends speak the same version before it sends anything else. It reads no game state, so it works before a map is loaded.
+
+`method`: `"hello"`
+
+`params`: none. Leave it out, or send an empty object. Any member in it gets a `-32602` error reply.
+
+`result`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `protocol_version` | integer | The version of this page the plugin speaks. This page is version `1` |
+| `mindustry_version` | string | The Mindustry build the server runs, without the leading `v`, such as `"160.8"` |
+
+```json
+{"jsonrpc": "2.0", "id": 0, "method": "hello"}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 0, "result": {"protocol_version": 1, "mindustry_version": "160.8"}}
+```
+
+`hello` adds no bridge-specific error codes.
