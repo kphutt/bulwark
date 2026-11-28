@@ -56,7 +56,7 @@ The largest body allows for the biggest observation the plan describes: every un
 
 A receiver checks each prefix before it reads the body.
 
-- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it stops reading and closes the connection. Before it closes, the plugin sends the replies to every request it had already read, then an error reply with code `-32600` and an `id` of `null`, if it can.
+- A prefix below 1 or above the largest body is a framing error. The receiver cannot trust the rest of the stream, so it stops reading and closes the connection. Before it closes, the plugin sends the replies to every request it had already read, then an error reply with code `-32600` and an `id` of `null`, if it can. It then ends its side of the stream, and reads and drops whatever the adapter still sends, for up to 5 seconds or until the adapter closes. Closing with unread input would make the operating system reset the connection, and a reset can destroy replies the adapter has not read yet.
 - A stream that ends part way through a prefix or a body ends the connection. Neither end retries a partial frame.
 - A body that is not valid UTF-8, or not valid JSON, is an error in that message only. The frame was read in full, so the stream is still in step. The plugin replies with code `-32700` and an `id` of `null`, and the connection stays open. The plugin also treats as invalid JSON an object that repeats a member name, and objects and arrays nested more than 512 levels deep.
 

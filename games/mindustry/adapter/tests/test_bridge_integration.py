@@ -6,9 +6,11 @@ for the command that runs them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import struct
+import threading
 
 import pytest
 
@@ -210,11 +212,24 @@ def test_earlier_replies_survive_a_bad_prefix_with_much_unread_data_after_it(
     # socket with unread input can reset the connection and drop replies not yet delivered.
     bridge.send_body(hello_body(0))
     bridge.send_body(hello_body(1))
-    bridge.send_raw(struct.pack(">i", 0) + b"x" * (4 * 1024 * 1024))
-    assert_hello(bridge.read_reply(), 0)
-    assert_hello(bridge.read_reply(), 1)
-    assert_error(bridge.read_reply(), None, envelope.INVALID_REQUEST)
-    assert_closed(bridge)
+
+    def send_the_rest() -> None:
+        # The plugin may close before every byte has gone out, which breaks the send. That is
+        # allowed. What matters is that the replies below still arrive.
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            bridge.send_raw(struct.pack(">i", 0) + b"x" * (4 * 1024 * 1024))
+
+    # Send from a thread, so the replies are read while the send is still going.
+    sender = threading.Thread(target=send_the_rest, name="unread-data-sender")
+    sender.start()
+    try:
+        assert_hello(bridge.read_reply(), 0)
+        assert_hello(bridge.read_reply(), 1)
+        assert_error(bridge.read_reply(), None, envelope.INVALID_REQUEST)
+        assert_closed(bridge)
+    finally:
+        sender.join(timeout=30)
+    assert not sender.is_alive()
 
 
 def test_a_partial_frame_then_a_close_leaves_the_bridge_working(

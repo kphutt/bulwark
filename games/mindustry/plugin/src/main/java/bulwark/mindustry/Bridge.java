@@ -57,6 +57,16 @@ final class Bridge implements ApplicationListener {
 
     private static final int READ_BUFFER_BYTES = 64 * 1024;
 
+    /**
+     * How long a connection closing after a framing error keeps reading and dropping input. Closing
+     * a socket that still holds unread input makes the OS reset it, and a reset can destroy replies
+     * the client has not read yet. Draining first lets the close go out as a normal end of stream.
+     */
+    private static final long DRAIN_MILLIS = 5000;
+
+    /** The longest the listener waits in select, so it notices a drain that ran out of time. */
+    private static final long SELECT_MILLIS = 500;
+
     private final ConcurrentLinkedQueue<Inbound> requests = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Outbound> replies = new ConcurrentLinkedQueue<>();
     private final Set<Connection> connections = new HashSet<>();
@@ -158,7 +168,7 @@ final class Bridge implements ApplicationListener {
     private void listen() {
         try {
             while (running) {
-                selector.select();
+                selector.select(SELECT_MILLIS);
                 Outbound out;
                 while ((out = replies.poll()) != null) {
                     out.connection().deliver(out);
@@ -168,6 +178,10 @@ final class Bridge implements ApplicationListener {
                     SelectionKey key = keys.next();
                     keys.remove();
                     handleKey(key);
+                }
+                long now = System.currentTimeMillis();
+                for (Connection connection : new ArrayList<>(connections)) {
+                    connection.closeIfDrainExpired(now);
                 }
             }
         } catch (IOException | ClosedSelectorException e) {
@@ -259,6 +273,9 @@ final class Bridge implements ApplicationListener {
         private boolean inputDone;
         /** Close once every queued write has gone out. Set by a framing error's reply. */
         private boolean closeWhenFlushed;
+        /** Every reply is out and the output is shut. Input is read and dropped until it ends. */
+        private boolean draining;
+        private long drainDeadline;
         private boolean closed;
 
         Connection(SocketChannel channel, SelectionKey key) {
@@ -267,6 +284,14 @@ final class Bridge implements ApplicationListener {
         }
 
         void onReadable() throws IOException {
+            if (draining) {
+                int dropped = channel.read(readBuffer);
+                readBuffer.clear();
+                if (dropped < 0) {
+                    close();
+                }
+                return;
+            }
             int read = channel.read(readBuffer);
             if (read < 0) {
                 if (prefix.position() > 0 || body != null) {
@@ -370,7 +395,35 @@ final class Bridge implements ApplicationListener {
         }
 
         private void closeIfDone() {
-            if (writes.isEmpty() && (closeWhenFlushed || (inputDone && outstanding == 0))) {
+            if (!writes.isEmpty() || draining || closed) {
+                return;
+            }
+            if (closeWhenFlushed) {
+                startDraining();
+            } else if (inputDone && outstanding == 0) {
+                // The client ended its stream, so nothing is left unread. A plain close is clean.
+                close();
+            }
+        }
+
+        /** Send the end of stream after the last reply, then drop input until the client closes. */
+        private void startDraining() {
+            draining = true;
+            drainDeadline = System.currentTimeMillis() + DRAIN_MILLIS;
+            try {
+                channel.shutdownOutput();
+            } catch (IOException e) {
+                close();
+                return;
+            }
+            readBuffer.clear();
+            if (key.isValid()) {
+                key.interestOps(SelectionKey.OP_READ);
+            }
+        }
+
+        void closeIfDrainExpired(long now) {
+            if (draining && now >= drainDeadline) {
                 close();
             }
         }
