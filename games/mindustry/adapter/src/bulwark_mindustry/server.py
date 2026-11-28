@@ -189,6 +189,11 @@ def prepare(
     The command must run with server_dir as its working folder, since the server keeps its
     config/ folder beside the working folder.
     """
+    if not (plugin_dir / "settings.gradle").is_file():
+        raise LauncherError(
+            f"the plugin's build is not at {plugin_dir}. Run the launcher from a clone of the "
+            "repo, with the workspace installed by `uv sync`."
+        )
     java = find_java()
     server_jar = ensure_server_jar(server_dir)
     install_plugin(build_plugin(java, plugin_dir), server_dir)

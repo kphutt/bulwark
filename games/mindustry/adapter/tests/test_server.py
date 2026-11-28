@@ -133,3 +133,13 @@ def test_main_reports_a_refused_jar_without_starting_a_server(
     monkeypatch.setattr("subprocess.Popen", no_server)
     assert server.main([]) == 1
     assert "Refusing to run it" in capsys.readouterr().err
+
+
+def test_prepare_stops_when_the_plugin_build_is_missing(tmp_path: Path) -> None:
+    with pytest.raises(server.LauncherError, match="plugin's build is not at"):
+        server.prepare(server_dir=tmp_path / "server", plugin_dir=tmp_path / "plugin")
+    assert not (tmp_path / "server").exists()
+
+
+def test_plugin_dir_points_at_the_plugin_build() -> None:
+    assert (server.PLUGIN_DIR / "settings.gradle").is_file()
