@@ -66,7 +66,8 @@ When you add the first tests, add a test hook to `.pre-commit-config.yaml` in th
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
 - Pass secrets at run time from your secret manager or environment. Never commit a `.env` file.
 - Keep agent settings in your user-level configuration. Never commit a repo-level `.claude/` folder or `.mcp.json` file.
-- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the backlog step, a small PR run from `main` after merges, writes them. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`.
+- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the maintainer's backlog step writes them: a small PR titled `chore(backlog):`, run from `main` after merges, whose In progress rows come from our own open PRs only. An outside PR never edits a row while it is open. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`.
+- Review a `chore(backlog):` PR for facts and structure: IDs, links, PR states, the Done when lines and the row bar. Do not review it for prose style.
 - Write a decision record in `docs/decisions/` when you choose between real alternatives. To change a decision, write a new record that supersedes the old one.
 
 ## Docs

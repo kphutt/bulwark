@@ -1,9 +1,4 @@
----
-type: record
-status: active
-created: 2026-11-26
----
-
+<!-- backlog-format: 3 -->
 # bulwark archive
 
 Closed work, newest first. Open work is in [bulwark-backlog.md](bulwark-backlog.md). Written only by the backlog step.

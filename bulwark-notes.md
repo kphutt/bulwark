@@ -1,9 +1,4 @@
----
-type: record
-status: active
-created: 2026-11-26
----
-
+<!-- backlog-format: 3 -->
 # bulwark notes
 
 What git can't show: facts that are neither a decision (those go in `docs/decisions/`) nor a how-to (those go in AGENTS.md). Written only by the backlog step.
