@@ -195,7 +195,7 @@ When the patch is not empty, the entry writes it to `code.diff`. An empty patch 
 3. Check that the installed core and pack have the names and versions in the record. A mismatch stops the run.
 4. Start a run with the record's `game`, `map`, `seed` and `settings`.
 
-This gives the same inputs. It gives the same outcome only when the game reports the seeded capability and the agent is deterministic. A model behind a remote service is usually not. The old run's event log is then the record of what happened, and a new run is compared against it. A comparison ignores `t`, which differs between any two runs.
+This gives the same inputs. It gives the same outcome only when the game reports the seeded capability and the agent is deterministic. A model behind a remote service is usually not. The old run's event log is then the record of what happened, and a new run is compared against it. A comparison ignores the header's `run` id and every entry's `t`, because both differ between any two runs.
 
 ### `events.jsonl`: the event log
 
