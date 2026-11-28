@@ -90,7 +90,7 @@ The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, agai
 
 ## Who merges a pull request
 
-Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2.
+Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2. [Decision 0005](docs/decisions/0005-the-agent-merges-on-recorded-evidence.md) has the reasons.
 
 1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
 2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
