@@ -36,9 +36,11 @@ The fixed timestep makes a tick the same length of game time on every machine. R
 
 ## Messages
 
-- Each message is a length prefix, then a JSON body in UTF-8.
+- Each message is a 4-byte, big-endian length prefix, then a JSON body in UTF-8.
 - Requests and replies pair one to one, in order.
 - An observation can include an optional compact map grid. It sends the tile map as one packed array instead of one JSON object per tile.
+
+The [protocol reference](../../games/mindustry/protocol.md) is the wire contract: the framing, the request and reply envelope, the error reply, and a section for each message.
 
 The framing is a pack choice, not a core one. The [architecture doc](architecture.md) explains that line.
 
@@ -94,6 +96,5 @@ The first milestone proves the bridge end to end, before anything else is built 
 ## Open questions
 
 - Which unit builds a structure on a headless server with no player, or whether the plugin starts construction directly.
-- The width and byte order of the length prefix.
 - Whether the same seed and the same actions give the same run.
 - How fast the server runs with the frame wait removed, on an ordinary machine.
