@@ -85,9 +85,9 @@ We use a uv workspace with one member per license folder (Option B). The run loo
 | `games/mindustry/adapter/pyproject.toml` | The Mindustry pack's Python code, in `games/mindustry/adapter/src/bulwark_mindustry/`, with tests in `games/mindustry/adapter/tests/` | `bulwark-mindustry` | `bulwark_mindustry` | GPL-3.0-or-later |
 
 - `uv.lock` sits at the root, next to the root `pyproject.toml`.
-- The root holds every uv setting: the member list, `exclude-newer = "7 days"`, `no-build = true`, and the members in `no-binary-package`. It also holds the shared development tools as a dependency group, and the ruff, mypy and pytest settings.
+- The root holds every uv setting: the member list, `exclude-newer = "7 days"`, `no-build = true`, and the members in `no-binary-package`. It also holds the shared development tools as a dependency group, and the ruff, mypy and pytest settings. Pytest uses `--import-mode=importlib`, because every member's tests sit in a folder named `tests`, and the default mode refuses two test files with the same name.
 - The root lists members by path, not by a pattern such as `games/*`. Adding a pack adds one line.
-- All of a pack's Python code lives in its one member, under `games/<game>/adapter/src/bulwark_<game>/`, with tests in `games/<game>/adapter/tests/`. That includes helper programs, such as the Mindustry server launcher BW-25 adds. It is the module `bulwark_mindustry.server`, run with `python -m bulwark_mindustry.server`, not a script in a separate `scripts/` folder. No pack keeps Python outside its member, so the existing `/games/*/adapter/` line in CODEOWNERS covers all of it. The Java plugin, maps and game knowledge stay beside the member, outside the Python project.
+- All of a pack's Python code lives in its one member, under `games/<game>/adapter/src/bulwark_<game>/`, with tests in `games/<game>/adapter/tests/`. That includes helper programs, such as the Mindustry server launcher. The launcher is the module `bulwark_mindustry.server`, run with `python -m bulwark_mindustry.server`, not a script in a separate `scripts/` folder. No pack keeps Python outside its member, so the existing `/games/*/adapter/` line in CODEOWNERS covers all of it. The Java plugin, maps and game knowledge stay beside the member, outside the Python project.
 - Each member's `license` field is a single SPDX expression that matches its folder's line in `REUSE.toml`.
 - A pack's distribution is named `bulwark-<game>`. The core's is `bulwark-core`, because a different, unrelated package already uses the name `bulwark` on PyPI.
 
@@ -101,15 +101,14 @@ We use a uv workspace with one member per license folder (Option B). The run loo
 
 ## Consequences
 
-- The first Python change (BW-8) writes the root `pyproject.toml` as above, along with `core/pyproject.toml` and the pack's. It adds a hook that runs the core's tests with only the core installed, using `uv run --package bulwark-core --exact`. That turns the "core never imports a pack" rule into a check.
-- BW-25 plans its launcher at `games/mindustry/scripts/server.py` and a `/games/*/scripts/` line in CODEOWNERS. Under this record the launcher is the module `bulwark_mindustry.server` instead, and no `scripts/` line is needed.
+- The first Python change writes the root `pyproject.toml` as above, along with `core/pyproject.toml` and the pack's. It adds a hook that runs the core's tests with only the core installed, using `uv run --package bulwark-core --exact`. That turns the "core never imports a pack" rule into a check.
 - The root's `no-binary-package` list must name every member. A member left off it fails `uv sync` with the `--no-build` error above, so the mistake shows at once.
 - Dependabot needs one uv entry, at the root, where the one lock file lives.
 - Adding a pack adds: its member line in the root `pyproject.toml`, its name in `no-binary-package`, its own `pyproject.toml` with its license and its `bulwark.adapters` entry, and the `REUSE.toml` steps in the contributor guide.
 - An editable install records entry points when uv syncs. A changed entry point takes effect only after the next `uv sync`. `uv run` syncs first, so this is visible only when someone calls Python directly.
 - Packs still share one environment when the whole workspace is synced. The core-only test run is what catches a stray import, not the environment itself.
 - If a pack's dependencies ever conflict with the workspace, that pack moves out to its own project and lock file. That changes this record, so it needs a new one.
-- Nothing is released yet. If BW-47 decides to publish a distribution, each member must ship its own license text. PEP 639 does not let `license-files` point outside the member's folder, so the root `LICENSES/` folder cannot serve them.
+- Nothing is released yet. If a later decision publishes a distribution, each member must ship its own license text. PEP 639 does not let `license-files` point outside the member's folder, so the root `LICENSES/` folder cannot serve them.
 
 ## Sources
 
