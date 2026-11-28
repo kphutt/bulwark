@@ -7,6 +7,7 @@ here yet.
 
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -199,8 +200,36 @@ def _validate(record: RunRecord) -> None:
         raise RunRecordError(f"diff must name {DIFF_FILE} and a SHA-256 of 64 hex digits")
 
 
+def _check_json(value: object, label: str) -> None:
+    """Refuse what would not read back the same: non-string keys, non-finite numbers, bad text."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise RunRecordError(f"{label} has a key that is not a string: {key!r}")
+            _check_json(key, label)
+            _check_json(item, label)
+    elif isinstance(value, list):
+        for item in value:
+            _check_json(item, label)
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise RunRecordError(f"{label} holds a number that is not finite")
+    elif isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise RunRecordError(f"{label} holds text that is not valid Unicode") from None
+    elif value is not None and not isinstance(value, bool | int):
+        raise RunRecordError(f"{label} holds a {type(value).__name__}, which JSON cannot hold")
+
+
 def _encode(record: RunRecord) -> str:
     _validate(record)
+    for label, text in (("game", record.game), ("map", record.map)):
+        _check_json(text, label)
+    for dist in (record.pack, record.core):
+        _check_json([dist.name, dist.version], "pack or core")
+    _check_json(record.settings, "settings")
     diff = record.code.diff
     body = {
         "format": RUN_FORMAT,
@@ -224,6 +253,22 @@ def _encode(record: RunRecord) -> str:
 
 def _reject_constant(name: str) -> Any:
     raise ValueError(f"{name} is not valid JSON")
+
+
+def _parse_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError(f"{text} is too large to read back")
+    return number
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
 
 
 def _object(value: object, keys: set[str], label: str, path: Path) -> dict[str, Any]:
@@ -260,7 +305,12 @@ def _check_format(value: object, path: Path) -> None:
 
 def _decode(raw: bytes, path: Path) -> RunRecord:
     try:
-        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+        data = json.loads(
+            raw.decode("utf-8"),
+            parse_constant=_reject_constant,
+            parse_float=_parse_float,
+            object_pairs_hook=_no_duplicates,
+        )
     except ValueError as error:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
         raise RunRecordError(f"{path}: not valid JSON: {error}") from None
     if not isinstance(data, dict):
