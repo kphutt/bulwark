@@ -40,7 +40,7 @@ Five edges need a firm answer, because each one is hard to change once runs exis
 
 Two checks ran on git 2.42 and Python 3.13.
 
-- **A dirty working tree, captured as one patch.** A scratch repo had a staged change, an unstaged change, a new untracked file, a binary file and an ignored `runs/` folder. A temporary index seeded from `HEAD` (`GIT_INDEX_FILE=<tmp> git read-tree HEAD`, then `git add -A`, then `git diff --cached --binary HEAD`) produced one patch with the three changed files and not the ignored folder. The real index was unchanged afterwards. A fresh clone checked out at the same commit, then `git apply --binary` of that patch, gave byte-identical files, the binary one included.
+- **A dirty working tree, captured as one patch.** A scratch repo had a staged change, an unstaged change, a new untracked file, a binary file and an ignored `runs/` folder. A temporary index seeded from `HEAD` (`GIT_INDEX_FILE=<tmp> git read-tree HEAD`, then `git add -A`, then `git diff-index --cached --binary -p HEAD`) produced one patch with the changed files and not the ignored folder. The real index was unchanged afterwards. A fresh clone checked out at the same commit, then `git apply --binary` of that patch, gave byte-identical files, the binary one included. The same check, with `diff.external`, `diff.noprefix` and a `textconv` driver all set, showed why the command must be the plumbing one: `git diff --cached` wrote an empty patch, while `git diff-index` still wrote one that applied.
 - **Text inside a JSON string.** A UTF-8 body holding quotes, a backslash, a tab, a newline, an accented letter, an emoji and the character U+2028 was stored as a JSON string and read back. Encoding the string to UTF-8 again gave the original bytes. The written line held no raw newline byte, because JSON escapes control characters. Python's `str.splitlines()` split that line in two at U+2028, but splitting the raw bytes on `\n` did not.
 
 ### The event log: options
@@ -170,7 +170,7 @@ The settings shown are only an illustration. The settings themselves belong to l
 Rules for the fields:
 
 - **Settings are resolved.** The record holds the value each setting had, not only the ones a person typed. A changed default then cannot change what an old record means. `game`, `map` and `seed` sit at the top level and are not repeated inside `settings`. The agent's configuration, such as which policy or model it uses, is a setting.
-- **No secrets.** A run record must be safe to share. A setting may name the environment variable that holds a key, never the key itself.
+- **No secrets.** A run record must be safe to share. A setting may name the environment variable that holds a key, never the key itself. This covers `run.json` only. `code.diff` holds every file git does not ignore, new untracked files included, so check it before sharing a run folder.
 - **The seed fits 53 bits.** RFC 8259 warns that JSON numbers outside ±(2^53 − 1) may not read back the same in every tool. A pack that needs a wider seed derives it from this one.
 - **The commit comes from the run's entry.** The command that starts a run reads the checkout's state. The core's writer takes the values it is given, so tests can pass their own. A run started outside a git checkout stops before it starts, because it would not be repeatable.
 
@@ -181,8 +181,10 @@ The run's entry builds one binary git patch of every change since `HEAD`, using 
 ```sh
 GIT_INDEX_FILE=<tmp> git read-tree HEAD
 GIT_INDEX_FILE=<tmp> git add -A
-GIT_INDEX_FILE=<tmp> git diff --cached --binary HEAD
+GIT_INDEX_FILE=<tmp> git diff-index --cached --binary -p HEAD
 ```
+
+The last command is `git diff-index`, a plumbing command, not `git diff`. `git diff` follows the user's diff settings. With an external diff tool set it writes an empty patch, which would mark a dirty tree as clean, and with `diff.noprefix` or a `textconv` driver it writes a patch that does not apply. `git diff-index` ignores those settings.
 
 When the patch is not empty, the entry writes it to `code.diff`. An empty patch is the one test for a clean tree: there is no separate flag, so the record cannot say a tree was dirty and hold no patch. The patch holds staged changes, unstaged changes and new files git does not track yet. Files the repo ignores, such as `runs/`, stay out. The record stores the patch's SHA-256, so a reader can check it was not changed. The entry runs these commands through Python's `subprocess`, with `GIT_INDEX_FILE` set in the child's environment.
 
@@ -193,7 +195,7 @@ When the patch is not empty, the entry writes it to `code.diff`. An empty patch 
 3. Check that the installed core and pack have the names and versions in the record. A mismatch stops the run.
 4. Start a run with the record's `game`, `map`, `seed` and `settings`.
 
-This gives the same inputs. It gives the same outcome only when the game reports the seeded capability and the agent is deterministic. A model behind a remote service is usually not. The old run's event log is then the record of what happened, and a new run is compared against it.
+This gives the same inputs. It gives the same outcome only when the game reports the seeded capability and the agent is deterministic. A model behind a remote service is usually not. The old run's event log is then the record of what happened, and a new run is compared against it. A comparison ignores `t`, which differs between any two runs.
 
 ### `events.jsonl`: the event log
 
@@ -211,7 +213,7 @@ Every entry has these fields:
 |---|---|---|
 | `seq` | integer | The entry's place in the log. The first entry is 0, and each next one adds 1 |
 | `step` | integer | How many steps the run had advanced when the entry was written |
-| `t` | number | Seconds since the run started, from a monotonic clock. It is for reading the log only, and never an input to a repeat |
+| `t` | number | Seconds since the run started, from the host's monotonic clock. It is for people reading the log, and never an input to a repeat. It is not a game-time unit, so it does not break the architecture doc's rule that the core counts steps and never seconds |
 | `kind` | string | One of the kinds below |
 
 The kinds, and the fields each one adds:
