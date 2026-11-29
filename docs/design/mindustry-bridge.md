@@ -236,6 +236,8 @@ The first milestone proves the bridge end to end, before anything else is built 
 
 With the frame wait removed, the headless server ran about 46,000 game ticks per second of wall-clock time. That is the median of 9 runs of 10,000 ticks each, on the built-in map Fork, after a 2,000-tick warm-up step. The nine runs ranged from 27,000 to 49,000. The machine had an AMD Ryzen 7 7800X3D 8-Core Processor with 16 logical cores, and ran Windows 11 (10.0.26300). One tick is 1/60 of a second of game time, so this is about 770 times real time. Reproduce it with `mise exec -- uv run python -m bulwark_mindustry.benchmark`. The run added no units or buildings, and the map ran in survival mode with its default wave timer, so enemy waves may have spawned during a run. A busier map will probably be slower.
 
+The benchmark now turns the map's wave timer off after its warm-up step. A step stops at a game over, and on Fork the waves take the core within the 92,000 ticks a benchmark steps, so the later steps would run short. The benchmark refuses a step that runs short, rather than report a wrong rate. With no enemies on the map, the same machine ran a median of 86,912 ticks per second, from 66,808 to 89,936, on 2026-11-29. The figure of 46,000 above is from runs with the wave timer on.
+
 ## Proof results
 
 The proof has three results. Each rests on a test or a measurement in this repo, and each has a status.

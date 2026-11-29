@@ -9,6 +9,10 @@ It starts the server through the launcher, steps TICKS ticks several times on a 
 prints the rate of each run, the median, and the machine's CPU and OS. A first step runs before the
 timed ones, so the JVM's warm-up is not counted. Only the step itself is timed, not the start-up.
 Type nothing: the benchmark stops the server when it ends.
+
+A step stops at a game over, so after the warm-up the benchmark turns the map's wave timer off
+from the server's console: no wave can take the core during the timed steps. A step that still
+runs fewer ticks than it asked for is refused, since its rate would be wrong.
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from bulwark_mindustry import client, envelope, framing, server
 from bulwark_mindustry.client import BridgeClient
@@ -37,6 +41,15 @@ WARMUP_TICKS = 2_000
 START_TIMEOUT_SECONDS = 180
 STEP_TIMEOUT_SECONDS = 300.0
 STOP_TIMEOUT_SECONDS = 30
+SCRIPT_TIMEOUT_SECONDS = 30
+
+WAVES_OFF_SCRIPT = "Vars.state.rules.waveTimer = false"
+"""Stops the wave countdown, so no enemies spawn while the benchmark steps."""
+
+
+class StepCutShortError(Exception):
+    """A step ran fewer ticks than it asked for, so its rate would not be the server's speed."""
+
 
 _LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"\S+:(\d+)")
 
@@ -150,17 +163,81 @@ def _stop(process: subprocess.Popen[str]) -> None:
         process.wait(STOP_TIMEOUT_SECONDS)
 
 
-def measure(port: int, runs: int, ticks: int = TICKS) -> list[float]:
-    """Step `ticks` ticks `runs` times on a running bridge, and return each run's rate."""
+def check_step(reply: client.StepReply, start: int, ticks: int) -> int:
+    """Return the tick a step ended at, or raise StepCutShortError if it ran short.
+
+    `start` is the tick the step started at, and `ticks` the ticks it asked for.
+    """
+    if reply.game_over:
+        raise StepCutShortError(
+            f"the game ended at tick {reply.tick:,}, won by {reply.winner}, so a step of "
+            f"{ticks:,} ticks from tick {start:,} did not run in full"
+        )
+    if reply.tick - start != ticks:
+        raise StepCutShortError(
+            f"a step of {ticks:,} ticks from tick {start:,} ended at tick {reply.tick:,}"
+        )
+    return reply.tick
+
+
+def measure_on(
+    bridge: BridgeClient,
+    runs: int,
+    ticks: int = TICKS,
+    after_warmup: Callable[[], None] | None = None,
+) -> list[float]:
+    """Step `ticks` ticks `runs` times on a connected bridge, and return each run's rate.
+
+    `after_warmup` runs once, after the warm-up step and before the timed ones. A step that runs
+    short of its ticks, such as at a game over, raises StepCutShortError.
+    """
+    warmup = bridge.step(WARMUP_TICKS)
+    if warmup.game_over:
+        raise StepCutShortError(f"the game ended at tick {warmup.tick:,}, during the warm-up")
+    if after_warmup is not None:
+        after_warmup()
+    tick = warmup.tick
     rates: list[float] = []
+    for _ in range(runs):
+        start = time.perf_counter()
+        reply = bridge.step(ticks)
+        elapsed = time.perf_counter() - start
+        tick = check_step(reply, tick, ticks)
+        rates.append(ticks_per_second(ticks, elapsed))
+    return rates
+
+
+def measure(
+    port: int,
+    runs: int,
+    ticks: int = TICKS,
+    after_warmup: Callable[[], None] | None = None,
+) -> list[float]:
+    """Connect to a running bridge, and step it as measure_on does."""
     with BridgeClient.connect(port, timeout=STEP_TIMEOUT_SECONDS) as bridge:
         bridge.hello()
-        bridge.step(WARMUP_TICKS)
-        for _ in range(runs):
-            start = time.perf_counter()
-            bridge.step(ticks)
-            rates.append(ticks_per_second(ticks, time.perf_counter() - start))
-    return rates
+        return measure_on(bridge, runs, ticks, after_warmup)
+
+
+def run_console_script(process: subprocess.Popen[str], log: list[str], script: str) -> None:
+    """Run JavaScript in the server's console, and wait until the server logs that it ran.
+
+    The console runs it on the game thread, between frames, so the next request sees what it did.
+    """
+    marker = "bulwark-benchmark-script-done"
+    seen = len(log)
+    if process.stdin is None:
+        raise server.LauncherError("the server has no console to send a script to")
+    process.stdin.write(f'js {script}; "{marker}"\n')
+    process.stdin.flush()
+    deadline = time.monotonic() + SCRIPT_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if any(marker in line for line in log[seen:]):
+            return
+        time.sleep(0.05)
+    raise server.LauncherError(
+        "the server never ran the console script. Last log lines:\n" + "".join(log[-40:])
+    )
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -184,8 +261,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     try:
-        rates = measure(_wait_for_port(process, log), args.runs)
+        rates = measure(
+            _wait_for_port(process, log),
+            args.runs,
+            after_warmup=lambda: run_console_script(process, log, WAVES_OFF_SCRIPT),
+        )
     except (
+        StepCutShortError,
         server.LauncherError,
         OSError,
         client.RemoteError,
