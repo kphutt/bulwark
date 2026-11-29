@@ -14,6 +14,7 @@ import mindustry.Vars;
 import mindustry.core.GameState;
 import mindustry.core.GameState.State;
 import mindustry.game.EventType.ResetEvent;
+import mindustry.game.EventType.Trigger;
 
 /**
  * The game's clock under the bridge. The game stays paused, and {@code step} runs a set number of
@@ -35,8 +36,11 @@ import mindustry.game.EventType.ResetEvent;
  * <p>So the clock does three things. It swaps {@code Core.graphics} for one whose delta time is
  * always 1/60 s, so every tick is the same length of game time, however long the frame took. It
  * runs first in every frame, before {@code AsyncCore.begin} and {@code Logic.update}, and sets the
- * state to {@code playing} when a step has a tick left to run and to {@code paused} otherwise. And
- * while a step runs, it sets the frame wait to zero, so the ticks run back to back.
+ * state to {@code playing} when a step has a tick left to run and to {@code paused} otherwise. It
+ * sets the same state again from a {@code Trigger.update} handler, which {@code Logic.update} fires
+ * before it checks the pause, so a handler registered before it, such as {@code ServerControl}'s
+ * auto-pause, cannot unpause the frame. And while a step runs, it sets the frame wait to zero, so
+ * the ticks run back to back.
  *
  * <p>Everything here runs on the game thread.
  */
@@ -69,6 +73,8 @@ final class Clock implements ApplicationListener {
     private int asked;
     /** The map ended while the step was running. */
     private boolean interrupted;
+    /** Whether this frame runs one of a step's ticks. Set by {@link #update()}. */
+    private boolean ticking;
 
     private Clock(Field renderInterval, long normalInterval) {
         this.renderInterval = renderInterval;
@@ -100,22 +106,32 @@ final class Clock implements ApplicationListener {
     void install() {
         Core.graphics = new FixedStepGraphics(Core.graphics);
         Events.on(ResetEvent.class, event -> onReset());
+        // Arc fires handlers in the order they were added, so this one runs after those that
+        // Mindustry added at start-up, such as ServerControl's auto-pause.
+        Events.run(Trigger.update, this::holdState);
         Core.app.post(() -> Core.app.getListeners().insert(0, this));
     }
 
     /** Runs first in each frame. Only a step's ticks leave the game unpaused. */
     @Override
     public void update() {
-        GameState state = Vars.state;
-        if (!state.isGame()) {
+        ticking = false;
+        if (!Vars.state.isGame()) {
             return;
         }
         if (remaining > 0) {
             remaining--;
             ran++;
-            state.set(State.playing);
-        } else {
-            state.set(State.paused);
+            ticking = true;
+        }
+        holdState();
+    }
+
+    /** Set the state this frame should have: playing for a step's tick, and paused otherwise. */
+    private void holdState() {
+        GameState state = Vars.state;
+        if (state.isGame()) {
+            state.set(ticking ? State.playing : State.paused);
         }
     }
 
@@ -148,7 +164,8 @@ final class Clock implements ApplicationListener {
 
     /** The step's result once its ticks have run, or null while it is still running. */
     private Object poll() throws Methods.CallError {
-        if (interrupted) {
+        // The console's stop command leaves the map without a reset, so check for that too.
+        if (interrupted || !Vars.state.isGame()) {
             int done = ran;
             int total = asked;
             finish();
@@ -175,7 +192,7 @@ final class Clock implements ApplicationListener {
         setFrameWait(true);
     }
 
-    /** Logic.reset fires this when a map ends or before another one loads. */
+    /** Logic.reset fires this when it unloads a map, as the host command does before loading one. */
     private void onReset() {
         if (asked > 0) {
             interrupted = true;

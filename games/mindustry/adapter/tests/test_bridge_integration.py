@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import socket
 import struct
 import threading
@@ -400,10 +401,8 @@ def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> No
     assert client.parse_step_result(second.result) == before + 1001
 
 
-def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
-    mindustry_server: RunningServer, bridge: BridgeClient
-) -> None:
-    console(mindustry_server, "stop")
+def wait_for_no_game(bridge: BridgeClient) -> None:
+    """Step until the plugin answers no game, as it does once the map has stopped."""
     deadline = time.monotonic() + 30
     while True:
         try:
@@ -411,20 +410,50 @@ def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
         except client.RemoteError as error:
             assert error.code == client.NO_GAME
             assert "No map is loaded" in str(error)
-            break
+            return
         assert time.monotonic() < deadline, "the server never stopped its map"
         time.sleep(0.1)
 
+
+def host_again(mindustry_server: RunningServer, bridge: BridgeClient) -> int:
+    """Host the launcher's map again, and return the tick after its first step of 1."""
     console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
     deadline = time.monotonic() + 60
     while True:
         try:
-            tick = bridge.step(1)
-            break
+            return bridge.step(1)
         except client.RemoteError as error:
             assert error.code == client.NO_GAME
         assert time.monotonic() < deadline, "the server never loaded the map again"
         time.sleep(0.1)
+
+
+def test_a_stop_during_a_step_ends_the_step(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    # The console's stop command leaves the map without a reset. The step must still end, with
+    # the map-ended error, and the bridge must go on serving other connections.
+    bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
+    time.sleep(0.2)
+    console(mindustry_server, "stop")
+    reply = bridge.read_reply()
+    assert_error(reply, 0, client.MAP_ENDED)
+    assert reply.error is not None
+    assert re.fullmatch(
+        rf"The map ended after \d+ of the {client.MAX_STEP_TICKS} ticks, so the step stopped\.",
+        reply.error.message,
+    ), reply.error.message
+    with BridgeClient.connect(mindustry_server.port) as other:
+        assert other.hello().protocol_version == envelope.PROTOCOL_VERSION
+    wait_for_no_game(bridge)
+    assert host_again(mindustry_server, bridge) == 1
+
+
+def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    console(mindustry_server, "stop")
+    wait_for_no_game(bridge)
     # The new map starts at tick 0, and the plugin pauses it before it runs a tick, so the step's
     # one tick is the map's first.
-    assert tick == 1
+    assert host_again(mindustry_server, bridge) == 1
