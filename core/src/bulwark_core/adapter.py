@@ -20,6 +20,7 @@ After a step that ended the episode, the caller calls only `capabilities` or `re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from bulwark_core.events import ActionResult
@@ -56,7 +57,8 @@ def _check_bool(value: object, label: str) -> None:
 class Capabilities:
     """What the game supports, so the caller picks the right way to run it.
 
-    `can_pause`: the game waits between calls, so a step runs exactly its count and then holds.
+    `can_pause`: the game waits between calls, so a step runs its count and then holds, unless
+    the episode ends first.
     `fixed_step`: every step is the same length of game time.
     `seeded`: whether a seeded run repeats, as measured.
     """
@@ -77,18 +79,21 @@ class ResetResult:
     """What `reset` returns: the settings with every default filled in, and the first observation.
 
     The settings go into the run record as they are, so they must be a JSON object. The run
-    record's writer checks their values.
+    record's writer checks their values. The result keeps a read-only copy of the settings it is
+    given, so a later change to the pack's own mapping cannot change what the run records. The
+    copy is shallow: a nested value is still the pack's.
     """
 
-    settings: dict[str, Any]
+    settings: Mapping[str, Any]
     observation: bytes
 
     def __post_init__(self) -> None:
-        if not isinstance(self.settings, dict):
-            raise TypeError(f"settings must be a dict, got {type(self.settings).__name__}")
+        if not isinstance(self.settings, Mapping):
+            raise TypeError(f"settings must be a mapping, got {type(self.settings).__name__}")
         for name in self.settings:
             if not isinstance(name, str):
                 raise TypeError(f"every setting name must be a string, got {name!r}")
+        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
         if not isinstance(self.observation, bytes):
             raise TypeError(f"observation must be bytes, got {type(self.observation).__name__}")
 

@@ -101,7 +101,7 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 
 | Capability | What it means | Mindustry |
 |---|---|---|
-| Can pause | The game waits between calls, so a step runs exactly its count of steps and then holds | Yes |
+| Can pause | The game waits between calls, so a step runs its count of steps and then holds, unless the episode ends first | Yes |
 | Fixed step | Each step is the same length of game time | Yes, one step is one tick at 1/60 of a second |
 | Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because Mindustry's ground pathfinder runs on wall-clock time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurement |
 
