@@ -436,17 +436,39 @@ def wait_for_no_game(bridge: BridgeClient) -> None:
         time.sleep(0.1)
 
 
-def host_again(mindustry_server: RunningServer, bridge: BridgeClient) -> int:
-    """Host the launcher's map again, and return the tick after its first step of 1."""
-    console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
-    deadline = time.monotonic() + 60
+def wait_for_a_step(bridge: BridgeClient, wait_seconds: float = 60) -> int:
+    """Step 1 tick, again and again, until a map is loaded and the step runs on it. Return its tick.
+
+    While a map loads, the game already counts as running, so a step can start and then see the
+    load's reset end the map under it (the map-ended error). Before the map exists, a step finds no
+    map (the no-game error). Both mean the map is not ready yet, so both are waited through.
+    """
+    deadline = time.monotonic() + wait_seconds
     while True:
         try:
             return bridge.step(1)
         except client.RemoteError as error:
-            assert error.code == client.NO_GAME
-        assert time.monotonic() < deadline, "the server never loaded the map again"
+            assert error.code in (client.NO_GAME, client.MAP_ENDED), error
+        assert time.monotonic() < deadline, "the server never loaded the map"
         time.sleep(0.1)
+
+
+def host_again(mindustry_server: RunningServer, bridge: BridgeClient) -> int:
+    """Host the launcher's map again, and return the tick after its first step of 1."""
+    console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
+    return wait_for_a_step(bridge)
+
+
+def wait_for_ticks_to_run(mindustry_server: RunningServer, after_tick: int) -> None:
+    """Wait until the game's tick is past `after_tick`, so a step sent earlier has begun.
+
+    A fixed sleep after sending the step is not enough on a loaded machine: the stop can reach the
+    game before the step does, and the step then finds no map instead of ending with the map.
+    """
+    deadline = time.monotonic() + 30
+    while float(run_script(mindustry_server, "Vars.state.tick")) <= after_tick:
+        assert time.monotonic() < deadline, "the step never started running ticks"
+        time.sleep(0.05)
 
 
 def test_a_stop_during_a_step_ends_the_step(
@@ -454,11 +476,12 @@ def test_a_stop_during_a_step_ends_the_step(
 ) -> None:
     # The console's stop command leaves the map without a reset. The step must still end, with
     # the map-ended error, and the bridge must go on serving other connections.
-    bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
-    time.sleep(0.2)
+    before = bridge.step(1)
+    request_id = bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
+    wait_for_ticks_to_run(mindustry_server, before)
     console(mindustry_server, "stop")
     reply = bridge.read_reply()
-    assert_error(reply, 0, client.MAP_ENDED)
+    assert_error(reply, request_id, client.MAP_ENDED)
     assert reply.error is not None
     assert re.fullmatch(
         rf"The map ended after \d+ of the {client.MAX_STEP_TICKS} ticks, so the step stopped\.",
@@ -559,15 +582,7 @@ def host(mindustry_server: RunningServer, bridge: BridgeClient, map_name: str) -
     console(mindustry_server, "stop")
     wait_for_no_game(bridge)
     console(mindustry_server, f"host {map_name} {server.DEFAULT_MODE}")
-    deadline = time.monotonic() + 60
-    while True:
-        try:
-            bridge.step(1)
-            return
-        except client.RemoteError as error:
-            assert error.code == client.NO_GAME
-        assert time.monotonic() < deadline, f"the server never loaded {map_name}"
-        time.sleep(0.1)
+    wait_for_a_step(bridge)
 
 
 def test_buildings_of_every_team_come_in_tile_order(

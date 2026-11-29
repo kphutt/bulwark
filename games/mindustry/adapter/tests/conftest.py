@@ -43,11 +43,12 @@ def _wait_for_listening(process: subprocess.Popen[str], log: list[str]) -> tuple
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     seen = 0
     while time.monotonic() < deadline:
-        for line in log[seen:]:
-            match = LISTENING.search(line)
+        # Read by index, so a line the pump thread appends mid-scan is never skipped.
+        while seen < len(log):
+            match = LISTENING.search(log[seen])
+            seen += 1
             if match is not None:
                 return match.group(1), int(match.group(2))
-        seen = len(log)
         if process.poll() is not None:
             break
         time.sleep(0.1)

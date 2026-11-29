@@ -17,7 +17,13 @@ from bulwark_mindustry import client, envelope, server
 from bulwark_mindustry.client import BridgeClient, Building, Observation
 
 from .conftest import RunningServer
-from .test_bridge_integration import console, host_again, run_script, wait_for_no_game
+from .test_bridge_integration import (
+    console,
+    host_again,
+    run_script,
+    wait_for_a_step,
+    wait_for_no_game,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -53,20 +59,6 @@ def restart(mindustry_server: RunningServer, bridge: BridgeClient) -> None:
     wait_for_no_game(bridge)
     console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
     wait_for_a_step(bridge)
-
-
-def wait_for_a_step(bridge: BridgeClient) -> None:
-    """Step 1 tick, again and again, until a map is loaded and the step runs on it."""
-    deadline = time.monotonic() + 60
-    while True:
-        try:
-            bridge.step(1)
-            return
-        except client.RemoteError as error:
-            # While a map loads, a step can find no map, or see the map reset under it.
-            assert error.code in (client.NO_GAME, client.MAP_ENDED), error
-        assert time.monotonic() < deadline, "the server never loaded the map"
-        time.sleep(0.1)
 
 
 _js_runs = 0
