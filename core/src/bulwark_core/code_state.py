@@ -62,7 +62,7 @@ def _scan_status(out: bytes, top: Path) -> tuple[list[str], list[str]]:
     Git writes paths as raw bytes, so the output stays bytes and each path is decoded alone, with
     the file system's own rules. A name that is not UTF-8 is then kept, not a crash. A rename
     entry (`2 `) is followed by its original path as a field of its own, which is skipped. An
-    untracked entry that holds a `.git` is a git repository that is not a registered submodule.
+    untracked folder that holds a `.git` is a git repository that is not a registered submodule.
     """
     dirty: list[str] = []
     nested: list[str] = []
@@ -77,7 +77,9 @@ def _scan_status(out: bytes, top: Path) -> tuple[list[str], list[str]]:
                 next(entries, None)  # the original path of a rename, not an entry of its own
         elif entry[:2] == b"? ":
             name = _decode_path(entry[2:])
-            if (top / name / ".git").exists():
+            # Git marks an untracked folder with a trailing slash. A symlink has none, and `git
+            # add -A` stores it as a link, so a link to a repository outside the tree loses nothing.
+            if name.endswith("/") and (top / name / ".git").exists():
                 nested.append(name.rstrip("/"))
     return dirty, nested
 

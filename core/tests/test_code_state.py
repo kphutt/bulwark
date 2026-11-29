@@ -329,3 +329,20 @@ def test_stray_byte_in_a_name_is_kept_exactly_on_posix() -> None:
 
 def test_stray_byte_in_a_name_never_raises() -> None:
     assert "caf" in _decode_path(b"caf\xe9")
+
+
+def test_untracked_entry_without_a_trailing_slash_is_not_a_nested_repo(tmp_path: Path) -> None:
+    (tmp_path / "link" / ".git").mkdir(parents=True)  # what a symlink to a repository shows
+    assert _scan_status(b"? link\x00", tmp_path) == ([], [])
+    assert _scan_status(b"? link/\x00", tmp_path) == ([], ["link"])
+
+
+def test_untracked_symlink_to_a_repo_outside_the_tree_is_captured(
+    repo: Path, tmp_path: Path
+) -> None:
+    other = make_nested_repo(tmp_path, "other")
+    try:
+        os.symlink(other, repo / "link", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this system does not allow a symlink")
+    assert b"link" in capture_code_state(repo).diff
