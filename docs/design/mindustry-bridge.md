@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. So far the socket, its threads and the `hello` message are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message and the time control behind `step` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
 
 ## What the bridge is for
 
@@ -30,9 +30,23 @@ The agent decides while the game waits, so a slow decision never costs the agent
 1. The game is paused between decisions.
 2. A step command runs exactly N ticks, then pauses the game again.
 3. The game uses a fixed timestep of 1/60 of a second per tick.
-4. The headless server's wait between frames is removed, so ticks run as fast as the machine allows.
+4. The headless server's wait between frames is removed while a step runs, so ticks run as fast as the machine allows.
 
 The fixed timestep makes a tick the same length of game time on every machine. Removing the frame wait lets ticks run back to back. The bridge proof measures how many ticks run per second of wall-clock time.
+
+This part is built, in the plugin's `Clock` class, and the [protocol reference](../../games/mindustry/protocol.md#step) has the `step` message. It rests on how Mindustry v160.8 and the Arc build it pins run a headless server:
+
+- Arc's `HeadlessApplication.mainLoop` runs one frame at a time. It runs the posted tasks, then calls `update()` on every listener in order, then `MockGraphics.updateTime`, which sets the frame's delta time from the wall clock. Then it sleeps until the next 1/60 s mark, which its `renderInterval` field sets.
+- `ServerLauncher.init` adds the listeners in this order: `AsyncCore.begin`, `Logic`, `NetServer`, `ServerControl`, `AsyncCore.end`. Plugins add theirs after.
+- `Logic.update` advances the game only when the state is not `paused`. It adds `Core.graphics.getDeltaTime() * 60` to `GameState.tick`, and it runs `Time.update`, whose `Time.delta` comes from the same delta through the provider `ServerControl` sets.
+
+So the clock does three things.
+
+1. It replaces `Core.graphics` with a `MockGraphics` whose delta time is always 1/60 s. Every tick adds exactly 1 to `GameState.tick`, and `Time.delta` is exactly 1, however long the frame took. The frame count and frame rate still come from the app's own graphics, because `EntityGroup` and the server's `status` command read them.
+2. It is the first listener of every frame, ahead of `AsyncCore.begin` and `Logic`. When a step has a tick left to run, it sets the state to `playing`, and otherwise to `paused`, whenever a map is loaded. It sets the same state again from a `Trigger.update` handler, because `Logic.update` fires that trigger before it checks the pause and `ServerControl`'s auto-pause sets the state there. So the game never runs a tick outside a step, whatever else unpaused it.
+3. While a step runs, it sets `renderInterval` to 0, so the main loop runs frames back to back. It puts the 1/60 s wait back when the step ends, so a paused server does not spin a CPU core.
+
+The bridge serves the step's reply at the end of the frame whose update ran the last tick, and pauses the game there, before any other code sees it running.
 
 ## Messages
 
@@ -56,6 +70,22 @@ Mindustry's game state is safe to touch only on the game thread. The plugin keep
 The listener thread never reads or changes game state.
 
 This part is built. The listener thread owns every socket and is the only thread that writes to one. When it can answer a frame by itself, such as a body that is not JSON, it still puts an item on the request queue, with the reply already made. The game thread passes that item straight on to the reply queue. So every reply leaves in the order its frame came, whichever thread made it. The game thread drains the queue from an update hook that runs once per frame, so requests are served whether or not a map is loaded.
+
+A request can take more than one frame. A `step` starts its ticks and returns work that the game thread checks once per frame until the last tick has run. Until then, the game thread serves no later request, from any connection. So replies still leave in order, and a request sent during a step sees the game as the step left it.
+
+### When a handler fails
+
+A handler runs on the game thread, inside the frame's update. If anything it throws got out of the bridge's update, Arc's main loop would pass it to Mindustry's crash handler and the server would stop. The request's reply, and every request still queued, would be lost. So the bridge catches what a handler throws, sorted like this:
+
+| Thrown | What the bridge does |
+|---|---|
+| The handler's own refusal, such as bad params | Sends the error reply the handler chose |
+| Any other exception, or any `Error` except the fatal ones below, such as a `StackOverflowError`, an `AssertionError` or a `LinkageError` from a mismatched game version | Logs it with its stack trace and sends a `-32603` internal error reply. If the request had started work that runs over several frames, such as a step, the bridge stops that work first |
+| A `VirtualMachineError` other than `StackOverflowError`, such as `OutOfMemoryError` or `InternalError` | Rethrows it, so Mindustry's crash handler ends the server |
+
+A `StackOverflowError` is a failure of that one request, not of the JVM. By the time the bridge catches it, the stack has unwound, so the game thread can go on. The other virtual machine errors say the JVM itself may be broken, and serving more requests on it would risk wrong answers, so the server stops. A handler that fails part way may have changed some game state before it threw, and the internal error reply does not undo that.
+
+The listener thread follows the same rule for its own code: an unexpected exception while reading from, or writing to, one connection closes that connection only, and every other connection keeps working.
 
 ## Observation contents
 
