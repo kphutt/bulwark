@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. So far only the plugin skeleton is built: the server loads it and it logs one line. Where this doc says "the bridge does", read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far the socket, its threads and the `hello` message are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
 
 ## What the bridge is for
 
@@ -54,6 +54,8 @@ Mindustry's game state is safe to touch only on the game thread. The plugin keep
 4. The listener thread sends replies back over the socket.
 
 The listener thread never reads or changes game state.
+
+This part is built. The listener thread owns every socket and is the only thread that writes to one. When it can answer a frame by itself, such as a body that is not JSON, it still puts an item on the request queue, with the reply already made. The game thread passes that item straight on to the reply queue. So every reply leaves in the order its frame came, whichever thread made it. The game thread drains the queue from an update hook that runs once per frame, so requests are served whether or not a map is loaded.
 
 ## Observation contents
 

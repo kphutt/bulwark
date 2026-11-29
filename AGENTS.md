@@ -70,6 +70,12 @@ pre-commit run --all-files
 
 The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep them fast. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
 
+A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. Run them by hand before you open a pull request that touches the plugin or the adapter's client:
+
+```sh
+mise exec -- uv run python -m pytest -m integration
+```
+
 ## Conventions
 
 - Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.
