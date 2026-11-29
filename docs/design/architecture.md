@@ -90,7 +90,7 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 | Unthrottled | The game can run ticks back to back, with no wait for the next frame | Yes, on the headless server |
 | Fixed step | Each step is the same length of game time | Yes, one step is one tick at 1/60 of a second |
 | Observation kind | Full game state, or screen pixels only | Full state |
-| Seeded | The same seed and actions give the same run | To be measured by the bridge proof |
+| Seeded | The same seed and actions give the same run | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because Mindustry's ground pathfinder runs on wall-clock time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurement |
 
 A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core supports both, so it never assumes a game can pause.
 
