@@ -145,7 +145,6 @@ final class Reset {
                 control.inGameOverWait = false;
             }
         }
-        clock.restart();
         Vars.logic.reset();
         seeds.beforeLoad(params.seed());
         try {
@@ -154,6 +153,9 @@ final class Reset {
             throw invalid("The map " + map.plainName() + " cannot be loaded: " + e.getMessage()
                     + " No map is loaded now.");
         }
+        // On a headless server, loadMap logs a failed load and returns without throwing. This is
+        // the only sign of it. No test reaches it: a map file the server cannot read never gets
+        // into its map list, so a reset can never name one.
         if (Vars.state.map != map) {
             throw new Methods.CallError(Protocol.INTERNAL_ERROR,
                     "The map " + map.plainName() + " failed to load, so no map is loaded now.");
@@ -162,6 +164,8 @@ final class Reset {
         arc.Events.fire(new RulesLoadEvent(Vars.state.rules));
         Vars.logic.play();
         seeds.afterLoad(params.seed());
+        // Logic.play left the game playing. The clock's hold would pause it before the next tick
+        // anyway. Pausing it here as well means nothing later in this frame sees it running.
         clock.restart();
 
         Map<String, Object> settings = new LinkedHashMap<>();
@@ -243,8 +247,8 @@ final class Reset {
             try {
                 Object worlds = physicsWorlds.get(Vars.unitPhysics);
                 if (worlds == null) {
-                    // The world-load event makes them. If it did not, make them now, as the first
-                    // physics unit would, so none starts with a seed from the clock.
+                    // The world-load event makes them, through AsyncCore. If it did not, make
+                    // them now, as init does, so the physics step does not skip every unit.
                     Vars.unitPhysics.init();
                     worlds = physicsWorlds.get(Vars.unitPhysics);
                 }

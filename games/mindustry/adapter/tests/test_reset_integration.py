@@ -60,9 +60,14 @@ def test_the_same_map_and_seed_twice_give_tick_zero_and_the_same_first_observati
     assert parsed.observation.core is not None
 
 
-def test_a_reset_leaves_the_game_paused_at_tick_zero(bridge: BridgeClient) -> None:
+def test_a_reset_leaves_the_game_paused_at_tick_zero(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
     bridge.step(300)
     result = bridge.reset(MAP, 1)
+    # A console script runs as a posted task, at the start of the next frame, before the clock's
+    # own update. It already sees the game paused.
+    assert run_script(mindustry_server, "Vars.state.isPaused()") == "true"
     # No tick runs between the reset and the next request: observe still sees tick 0, and a
     # step of 1 tick ends at tick 1.
     assert bridge.observe() == result.observation
@@ -108,6 +113,10 @@ def test_a_built_in_map_whose_name_has_a_space_loads(bridge: BridgeClient) -> No
         ({"map": MAP, "seed": -1}, "seed must be at least 0, got -1."),
         ({"map": MAP, "seed": 2**53}, f"seed must be at most {client.MAX_SEED}, got {2**53}."),
         ({"map": MAP, "seed": 10**20}, f"seed must be at most {client.MAX_SEED}, got {10**20}."),
+        (
+            {"map": MAP, "seed": 9 * 10**19},
+            f"seed must be at most {client.MAX_SEED}, got {9 * 10**19}.",
+        ),
         ({"map": MAP, "seed": 1.5}, "seed must be an integer."),
         ({"map": MAP, "seed": "1"}, "seed must be an integer."),
         ({"map": MAP, "seed": 1, "extra": 0}, 'reset has an unknown param "extra".'),
@@ -175,7 +184,14 @@ def test_a_reset_cancels_the_next_map_a_game_over_scheduled(
         assert bridge.step(100) == 100
         time.sleep(2.5)
         assert bridge.step(1) == 101
+        # The reset also ends the server's wait for that next map, so a later game over is
+        # handled again: the server logs it and schedules a map.
+        seen = len(mindustry_server.log)
+        run_script(mindustry_server, "Events.fire(new EventType.GameOverEvent(Team.crux)); 1")
+        assert any("Game over!" in line for line in mindustry_server.log[seen:])
     finally:
+        # Cancel that map, and leave the launcher's map loaded.
+        bridge.reset(MAP, 0)
         console(mindustry_server, "config roundExtraTime 12")
 
 
@@ -184,9 +200,14 @@ def test_a_reset_cancels_the_next_map_a_game_over_scheduled(
 PROBE = (
     "var field = function(c, n) { var f = java.lang.Class.forName(c).getDeclaredField(n)"
     "; f.setAccessible(true); return f.getInt(null) }; "
+    "var physics = function() { var w = java.lang.Class.forName('mindustry.async.PhysicsProcess')"
+    ".getDeclaredField('physics'); w.setAccessible(true); var r = java.lang.Class"
+    ".forName('mindustry.async.PhysicsProcess$PhysicsWorld').getDeclaredField('rand')"
+    "; r.setAccessible(true); var worlds = w.get(Vars.unitPhysics); var out = []"
+    "; for (var i = 0; i < worlds.length; i++) out.push(r.get(worlds[i]).nextInt()); return out }; "
     "[Mathf.rand.nextInt(), Packages.mindustry.logic.GlobalVars.rand.nextInt(), Time.time, "
     "field('mindustry.entities.EntityGroup', 'lastId'), "
-    "field('mindustry.entities.Lightning', 'lastSeed')].join(' ')"
+    "field('mindustry.entities.Lightning', 'lastSeed')].concat(physics()).join(' ')"
 )
 """A script that reads each random source and counter a reset sets, without running a tick."""
 
@@ -214,12 +235,25 @@ def test_every_source_starts_the_same_for_the_same_seed(
     second = probe_after_reset(mindustry_server, bridge, 9)
     other = probe_after_reset(mindustry_server, bridge, 10)
     assert first == second
-    mathf, logic, time, entity_id, lightning = first
+    _, _, time, entity_id, lightning, *physics = first
+    assert len(physics) == 4, "one physics world for each collision layer"
+    assert len(set(physics)) == 4, "each physics world has its own stream"
     assert time == "0"
     assert lightning == "0"
     assert int(entity_id) < 100, "entity ids start again from 0 at each reset"
-    assert (other[0], other[1]) != (mathf, logic), "another seed starts other sequences"
-    assert other[2:] == first[2:], "the counters do not depend on the seed"
+    for index in (0, 1, 5, 6, 7, 8):
+        assert other[index] != first[index], "another seed starts every generator elsewhere"
+    assert other[2:5] == first[2:5], "the counters do not depend on the seed"
+
+
+def test_each_generator_gets_its_own_stream(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    # GlobalVars.rand and the physics worlds draw nothing before the first tick, so their first
+    # draws after a reset are their seeds' first draws. None of them may be the run seed's own.
+    own = run_script(mindustry_server, "new Rand(9).nextInt()")
+    sources = probe_after_reset(mindustry_server, bridge, 9)
+    assert own not in [sources[1], *sources[5:]]
 
 
 def wave_units(bridge: BridgeClient, seed: int) -> tuple[client.Unit, ...]:
