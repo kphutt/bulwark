@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the agent interface and the run loop are. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the agent interface, the run loop and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -50,7 +50,7 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 | Agent interface | How a policy receives an observation and returns actions | A scripted agent and a model-driven agent plug in the same way |
 | [Run records](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | One record per run: game, pack version, map, seed, settings, code commit | Two runs can be compared because both record the same fields |
 | [Event log](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | An append-only list of what happened at each step | Step 120: observation received, two actions sent, one refused |
-| Scoring and outcome | The shape of a result and how two results compare | Outcome is win, loss or stopped, plus named scores |
+| [Scoring and outcome](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) | The shape of a result and how two results compare | Outcome is win, loss or none, plus named scores, each higher or lower is better |
 | Storage | Where run records and logs are written, and their file layout | Every run gets its own folder under `runs/` |
 
 ## What belongs in a game pack
@@ -78,7 +78,7 @@ The interface is built, in `core/src/bulwark_core/adapter.py`. It started as a s
 | `act` | Send a list of actions. Return one result per action, in order: accepted, or refused with the pack's reason. An action the pack cannot read is refused, not an error. It runs no steps |
 | `step` | Advance the game by a number of steps, then return. Say whether the episode ended. A pack defines what one step is |
 
-Observations and actions are bytes in the pack's schema, as [decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets. The core records them, but it does not read inside them. An agent written for one pack decodes them with that pack's own code. Scoring is the one place the core sees game values, and only through the pack's score functions.
+Observations and actions are bytes in the pack's schema, as [decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets. The core records them, but it does not read inside them. An agent written for one pack decodes them with that pack's own code. Scoring is the one place the core sees game values, and only as the numbers the pack's scorer gives. [Scoring and comparing runs](#scoring-and-comparing-runs) has the details.
 
 `step` returns a `StepResult`. It says whether the episode ended, and the step that ends it also carries the final observation and the outcome, described below.
 
@@ -106,7 +106,7 @@ A step that did not end the episode carries neither. Only the ending step carrie
 
 This is how a win or a loss is reported: the pack turns its game's result into one of the two values, and the core never sees the game's own words for it. The Mindustry adapter reports a win when the step reply's `winner` is the team its reset observation named, no outcome when the winner is `derelict`, the team the plugin names when no team is left, and a loss for any other winner. On a game over it observes once more, inside `step`, while the plugin keeps the map loaded, for the final observation. A map that ended or went part way through a step gives neither.
 
-The loop returns the outcome with the episode. The event log and the run record do not hold it yet: version 1 of the log has no field for it, and adding one, beside the scores, is a new log version. A run the loop stops at its step limit has no outcome. That run is `stopped`, the third value in the table of what belongs in the core.
+The loop returns the outcome with the episode, and a recorded run's event log holds it in its `end` entry, beside the scores, as [decision 0007](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) sets. The run record does not, since it is written before the run. A run the loop stops at its step limit has no outcome, and its `end` reason is `stopped`.
 
 ## Capabilities
 
@@ -162,7 +162,8 @@ Given a `Recording`, the loop writes the run folder as [decision 0004](../decisi
 
 - After `reset` returns, it writes `run.json` with `start_run`. A `reset` that fails records nothing.
 - It then logs, with `EventLogWriter`, a `reset` entry and the first observation, and for each decision the actions, the results, the step and the next observation. After the ending step it logs the final observation, when there is one, then the `end` entry.
-- The `end` reason is `done` when the episode ended, `stopped` when the loop reached `max_steps` or a person interrupted the run, and `error` when the adapter or the agent raised an error, with its type and message.
+- The `end` reason is `done` when the episode ended, `stopped` when the loop reached `max_steps` or a person interrupted the run, and `error` when the adapter, the agent or the scorer raised an error, with its type and message.
+- A `done` or `stopped` end holds the scores of the last logged observation. A `done` end also holds the outcome. An `error` end holds neither.
 
 The record's `settings` holds three objects, so no name in one can clash with a name in another:
 
@@ -173,6 +174,31 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `loop` | `steps_per_decision` and `max_steps` |
 
 The caller supplies the rest of the record: the game's name, the pack's and the core's distributions, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch. Looking up the adapter and its distribution is the entry point lookup's job, which is not built yet.
+
+## Scoring and comparing runs
+
+Scoring is built, in `core/src/bulwark_core/scoring.py`, as [decision 0007](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) sets.
+
+### The scorer
+
+A pack passes `run_episode` a scorer, `scorer=`, beside its adapter. The scorer has two methods:
+
+| Method | Behavior |
+|---|---|
+| `scores` | List the scores, most important first: each a name and a direction, `higher` or `lower` is better. The loop checks the list before `reset` |
+| `score` | Turn one observation, in the pack's schema, into one number per score, in the list's order |
+
+The loop scores once, when the run ends or stops, on the last observation it logged: the final observation when the ending step gave one, else the last one the agent saw. The scores go in the `end` entry of the event log, version 2, and in the loop's result. The core sees only names and numbers. The Mindustry pack's scorer, in `games/mindustry/adapter/src/bulwark_mindustry/scoring.py`, gives `waves_run`, the wave number minus 1, and `core_health`, the core's health or 0 with no core, both higher is better.
+
+### Comparing two runs
+
+`compare_runs(a, b)` reads two run folders and ranks them, the way a programming contest ranks teams on problems solved and only then on time:
+
+1. On the outcome: a win, then no outcome, then a loss. A stopped run has no outcome.
+2. On each score, in the pack's order. The first score whose values differ decides, by its direction.
+3. If nothing differs, the runs tie.
+
+The result names the better run, and what decided it: the outcome, a score by name, or a tie. It refuses two runs with a different game, map or list of scores, and a run whose log holds no scores: one that has no `end`, ended in an error, or wrote version 1 of the log.
 
 ## Grey areas, and where they sit for now
 
@@ -187,3 +213,5 @@ The caller supplies the rest of the record: the game's name, the pack's and the 
 - [Decision 0002](../decisions/0002-build-a-generic-core-with-per-game-packs.md) records why bulwark is split this way.
 - [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records where each Python project file lives and how the run loop finds an adapter.
 - [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) records the files each run writes under `runs/`: the run record, the event log, and their formats.
+- [Decision 0006](../decisions/0006-an-ended-step-carries-the-final-observation-and-the-outcome.md) records why the step that ends an episode carries the final observation and the outcome.
+- [Decision 0007](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) records how a pack declares its scores, event log version 2, and how two runs compare.

@@ -6,13 +6,14 @@ created: 2026-11-10
 
 # core
 
-The game-agnostic core: the run loop, the adapter interface, run records, the event log, scoring and storage. So far it holds the adapter interface, the agent interface and the run loop, the run records and the event log:
+The game-agnostic core: the run loop, the adapter interface, run records, the event log, scoring and storage. So far it holds the adapter interface, the agent interface and the run loop, the run records, the event log and scoring:
 
 - `bulwark_core.adapter` defines the adapter interface every game pack provides: `capabilities`, `reset`, `observe`, `act` and `step`, and the values they return. [The architecture doc](../docs/design/architecture.md#the-adapter-interface) explains it.
-- `bulwark_core.loop` defines the agent interface, `decide`, and runs one episode of a game through its adapter with `run_episode`, recording the run when asked. [The architecture doc](../docs/design/architecture.md#the-run-loop) explains it.
+- `bulwark_core.loop` defines the agent interface, `decide`, and runs one episode of a game through its adapter with `run_episode`, scoring it with the pack's scorer and recording the run when asked. [The architecture doc](../docs/design/architecture.md#the-run-loop) explains it.
 - `bulwark_core.runs` gives each run its own folder under `runs/` and writes and reads the run record, `run.json`, in the format [decision 0004](../docs/decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets.
 - `bulwark_core.code_state` reads the checkout's commit and builds the patch of uncommitted changes that goes in `code.diff`.
-- `bulwark_core.events` appends and reads the event log, `events.jsonl`, in the same decision's format. It stores each observation and action as bytes, as text, base64 or a blob file, and never reads inside them. A reader drops and reports a torn last line, and refuses anything else that is wrong.
+- `bulwark_core.events` appends and reads the event log, `events.jsonl`, in the same decision's format. It stores each observation and action as bytes, as text, base64 or a blob file, and never reads inside them. A reader drops and reports a torn last line, and refuses anything else that is wrong. It writes version 2 of the log, whose `end` entry holds the scores and the outcome, and still reads version 1.
+- `bulwark_core.scoring` defines the scorer a pack provides, and compares two run folders with `compare_runs`: on the outcome first, then on each score in the pack's order, as [decision 0007](../docs/decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) sets.
 
 A test checks that the core imports no game pack.
 

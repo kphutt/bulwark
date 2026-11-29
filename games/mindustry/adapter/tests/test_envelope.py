@@ -98,8 +98,8 @@ def test_the_error_codes_are_the_json_rpc_ones() -> None:
         (b"\xff", "UTF-8"),
         (b"{", "JSON"),
         ('﻿{"jsonrpc":"2.0","id":0,"result":1}'.encode(), "JSON"),
-        (b'{"jsonrpc":"2.0","id":0,"result":NaN}', "NaN"),
-        (b'{"jsonrpc":"2.0","id":0,"id":1,"result":1}', "repeats"),
+        (b'{"jsonrpc":"2.0","id":0,"result":NaN}', "the reply holds NaN, which is not valid JSON"),
+        (b'{"jsonrpc":"2.0","id":0,"id":1,"result":1}', "the reply repeats the member name 'id'"),
         (b"[]", "object"),
         (b'{"jsonrpc":"2.0","id":0,"result":1,"extra":1}', "unknown members: extra"),
         (b'{"jsonrpc":"1.0","id":0,"result":1}', "jsonrpc"),
@@ -139,3 +139,19 @@ def test_decode_reply_refuses_an_integer_too_long_to_convert() -> None:
 
 def test_decode_reply_accepts_the_largest_id() -> None:
     assert envelope.decode_reply(b'{"jsonrpc":"2.0","id":2147483647,"result":1}').id == 2**31 - 1
+
+
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "1.5e309"])
+def test_decode_json_refuses_a_number_too_large_for_a_float(number: str) -> None:
+    # Python's float() reads each of these as infinity, though each is valid JSON.
+    with pytest.raises(ProtocolError, match=rf"^x holds {number}, which is too large for a float$"):
+        envelope.decode_json(f'{{"a":{number}}}'.encode(), "x")
+
+
+def test_decode_json_keeps_every_finite_float() -> None:
+    assert envelope.decode_json(b'{"a":1e308,"b":-0.5,"c":5e-324,"d":2}', "x") == {
+        "a": 1e308,
+        "b": -0.5,
+        "c": 5e-324,
+        "d": 2,
+    }

@@ -7,6 +7,7 @@ plugin bug shows up as a ProtocolError here, not as a strange value deep in the 
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -66,17 +67,48 @@ def encode_request(request_id: int, method: str, params: Mapping[str, Any] | Non
     return json.dumps(message, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _no_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for name, value in pairs:
-        if name in result:
-            raise ProtocolError(f"the reply repeats the member name {name!r}")
-        result[name] = value
-    return result
+def decode_json(body: bytes, what: str) -> Any:
+    """Read UTF-8 JSON strictly, or raise ProtocolError, naming `what` was read.
 
+    It refuses what Python's own parser lets through: a repeated member name, which it would
+    read as the last value; NaN, Infinity and -Infinity, which are not JSON; and a number too
+    large for a float, such as 1e400, which it would read as infinity. Every reply and
+    observation the pack reads goes through it, so a stored observation reads the way a live
+    reply does.
+    """
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ProtocolError(f"{what} is not valid UTF-8: {error}") from None
 
-def _no_constants(name: str) -> Any:
-    raise ProtocolError(f"the reply holds {name}, which is not valid JSON")
+    def no_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for name, value in pairs:
+            if name in result:
+                raise ProtocolError(f"{what} repeats the member name {name!r}")
+            result[name] = value
+        return result
+
+    def no_constants(name: str) -> Any:
+        raise ProtocolError(f"{what} holds {name}, which is not valid JSON")
+
+    def finite_float(number: str) -> float:
+        value = float(number)
+        if not math.isfinite(value):
+            raise ProtocolError(f"{what} holds {number}, which is too large for a float")
+        return value
+
+    try:
+        return json.loads(
+            text,
+            object_pairs_hook=no_duplicate_members,
+            parse_constant=no_constants,
+            parse_float=finite_float,
+        )
+    except (ValueError, RecursionError) as error:
+        # JSONDecodeError is a ValueError. So is the error Python raises for an integer too long
+        # to convert, and nesting too deep for the parser raises RecursionError.
+        raise ProtocolError(f"{what} is not valid JSON or is too deep to read: {error}") from None
 
 
 def _is_int(value: Any) -> bool:
@@ -85,20 +117,7 @@ def _is_int(value: Any) -> bool:
 
 def decode_reply(body: bytes) -> Reply:
     """Read a reply's body, or raise ProtocolError if it breaks the envelope."""
-    try:
-        text = body.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise ProtocolError(f"the reply is not valid UTF-8: {error}") from None
-    try:
-        value = json.loads(
-            text, object_pairs_hook=_no_duplicate_members, parse_constant=_no_constants
-        )
-    except (ValueError, RecursionError) as error:
-        # JSONDecodeError is a ValueError. So is the error Python raises for an integer too long
-        # to convert, and nesting too deep for the parser raises RecursionError.
-        raise ProtocolError(
-            f"the reply is not valid JSON or is too deep to read: {error}"
-        ) from None
+    value = decode_json(body, "the reply")
     if not isinstance(value, dict):
         raise ProtocolError(f"a reply must be a JSON object, got {type(value).__name__}")
     unknown = sorted(set(value) - _REPLY_MEMBERS)

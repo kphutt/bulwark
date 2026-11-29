@@ -26,7 +26,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Protocol
 
-from bulwark_core.events import ActionResult
+# The event log holds both, so they are defined there, as the scores are.
+from bulwark_core.events import ActionResult, Outcome
 
 __all__ = [
     "ActionResult",
@@ -100,13 +101,6 @@ class ResetResult:
         object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
         if not isinstance(self.observation, bytes):
             raise TypeError(f"observation must be bytes, got {type(self.observation).__name__}")
-
-
-class Outcome(StrEnum):
-    """How an episode that ended came out for the agent, as the game decided it."""
-
-    WIN = "win"
-    LOSS = "loss"
 
 
 @dataclass(frozen=True)

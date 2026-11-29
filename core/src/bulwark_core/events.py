@@ -1,18 +1,23 @@
-"""The event log, `events.jsonl` (decision 0004).
+"""The event log, `events.jsonl` (decisions 0004 and 0007).
 
 A JSON Lines file: a header line, then one entry per line. The log is append-only. The core never
 reads inside an observation or an action: each is a payload of bytes, stored as text, as base64, or
 as a blob file beside the log when it is over 1 MiB, and handed back as the same bytes.
+
+The writer writes version 2, whose `end` entry holds the run's scores and its outcome, as decision
+0007 sets. The reader reads version 1 too, whose `end` entry holds neither.
 """
 
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any, Literal, Self
 
@@ -28,8 +33,9 @@ from bulwark_core.runs import (
 )
 
 EVENTS_FORMAT_NAME = "bulwark-events"
-KNOWN_EVENTS_VERSIONS = (1,)
-EVENTS_FORMAT = "bulwark-events/1"
+KNOWN_EVENTS_VERSIONS = (1, 2)
+EVENTS_VERSION = 2  # the version the writer writes
+EVENTS_FORMAT = f"{EVENTS_FORMAT_NAME}/{EVENTS_VERSION}"
 EVENTS_FILE = "events.jsonl"
 BLOBS_DIR = "blobs"
 MAX_INLINE_BYTES = 1_048_576  # a payload over this many bytes goes in a blob file
@@ -51,6 +57,13 @@ _KIND_FIELDS: dict[str, set[str]] = {
     "step": {"count"},
     "end": {"reason", "message"},
 }
+# Version 2 adds the scores to a done or stopped end, and the outcome to a done end (decision 0007).
+_END_FIELDS_V2: dict[str, set[str]] = {
+    "done": {"reason", "message", "scores", "outcome"},
+    "stopped": {"reason", "message", "scores"},
+    "error": {"reason", "message"},
+}
+_SCORE_FIELDS = {"name", "direction", "value"}
 
 
 class EventLogError(ValueError):
@@ -59,6 +72,33 @@ class EventLogError(ValueError):
 
 class UnknownEventsFormatError(EventLogError):
     """An events.jsonl header has a format value this reader does not know."""
+
+
+class Outcome(StrEnum):
+    """How an episode that ended came out for the agent, as the game decided it."""
+
+    WIN = "win"
+    LOSS = "loss"
+
+
+class Direction(StrEnum):
+    """Which way a score is better: a higher value, or a lower one."""
+
+    HIGHER = "higher"
+    LOWER = "lower"
+
+
+@dataclass(frozen=True)
+class Score:
+    """One score of a run: its name, the way it is better, and its value.
+
+    The value is an integer from -(2^53 - 1) to 2^53 - 1, or a finite float, so that it reads
+    back from the log as the same number.
+    """
+
+    name: str
+    direction: Direction
+    value: int | float
 
 
 @dataclass(frozen=True)
@@ -83,6 +123,8 @@ class Entry:
     count: int | None = None  # step
     reason: str | None = None  # end
     message: str | None = None  # end
+    scores: tuple[Score, ...] | None = None  # a done or stopped end, from version 2
+    outcome: Outcome | None = None  # a done end, from version 2, when the game decided one
 
 
 @dataclass(frozen=True)
@@ -90,13 +132,15 @@ class EventLog:
     """A log as read back.
 
     `complete` is true when the last entry is `end`. `torn_bytes` counts the bytes after the last
-    newline, which were dropped. The file itself is never changed.
+    newline, which were dropped. `version` is the format version the header names, or None when
+    the log has no complete header line. The file itself is never changed.
     """
 
     run: str
     entries: tuple[Entry, ...]
     complete: bool
     torn_bytes: int
+    version: int | None = None
 
 
 def _check_string(value: object, label: str) -> None:
@@ -109,6 +153,50 @@ def _check_string(value: object, label: str) -> None:
 def _check_int(value: object, label: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_INT:
         raise EventLogError(f"{label} must be an integer from 0 to {MAX_INT}, got {value!r}")
+    return value
+
+
+def check_scores(scores: object) -> tuple[Score, ...]:
+    """Return the scores as a tuple, or raise EventLogError if the log could not hold them.
+
+    There must be at least one. Each is a Score with a non-empty name no other score has, a
+    Direction, and a value the log can hold.
+    """
+    if isinstance(scores, str | bytes) or not isinstance(scores, Sequence):
+        raise EventLogError(f"scores must be a list of Score, got {type(scores).__name__}")
+    checked = tuple(scores)
+    if not checked:
+        raise EventLogError("scores must hold at least one score")
+    names: set[str] = set()
+    for score in checked:
+        if not isinstance(score, Score):
+            raise EventLogError(f"each score must be a Score, got {type(score).__name__}")
+        check_score_name(score.name)
+        if score.name in names:
+            raise EventLogError(f"two scores are named {score.name!r}")
+        names.add(score.name)
+        if not isinstance(score.direction, Direction):
+            raise EventLogError(f"score {score.name!r}: direction must be a Direction")
+        check_score_value(score.value, score.name)
+    return checked
+
+
+def check_score_name(name: object) -> str:
+    """Return the name, or raise EventLogError if it is not a non-empty string the log can hold."""
+    if not isinstance(name, str) or not name:
+        raise EventLogError(f"a score's name must be a non-empty string, got {name!r}")
+    _check_string(name, "a score's name")
+    return name
+
+
+def check_score_value(value: object, name: str) -> int | float:
+    """Return the value, or raise EventLogError if the log could not hold it as the same number."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise EventLogError(f"score {name!r}: the value must be a number, got {value!r}")
+    if isinstance(value, int) and not -MAX_INT <= value <= MAX_INT:
+        raise EventLogError(f"score {name!r}: an integer value must be within 2^53 - 1")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise EventLogError(f"score {name!r}: the value must be finite, got {value!r}")
     return value
 
 
@@ -193,15 +281,41 @@ class EventLogWriter:
             raise EventLogError(f"the step total would pass {MAX_INT}")
         self._append("step", {"count": count}, advance=count)
 
-    def end(self, reason: str, message: str | None = None) -> None:
-        """Log the end of the run, flush it to disk and close the file."""
+    def end(
+        self,
+        reason: str,
+        message: str | None = None,
+        *,
+        scores: Sequence[Score] | None = None,
+        outcome: Outcome | None = None,
+    ) -> None:
+        """Log the end of the run, flush it to disk and close the file.
+
+        A `done` or `stopped` end must hold the scores of the last logged observation. A `done`
+        end also holds the outcome, None when the game decided none. A `stopped` end has no
+        outcome, and an `error` end holds neither, as decision 0007 sets.
+        """
         if reason not in END_REASONS:
             raise EventLogError(f"end reason must be one of {END_REASONS}, got {reason!r}")
         if message is not None:
             if not isinstance(message, str):
                 raise EventLogError("message must be a string or None")
             _check_string(message, "message")
-        self._append("end", {"reason": reason, "message": message}, final=True)
+        if outcome is not None and not isinstance(outcome, Outcome):
+            raise EventLogError(f"outcome must be an Outcome or None, got {outcome!r}")
+        fields: dict[str, Any] = {"reason": reason, "message": message}
+        if reason == "error":
+            if scores is not None or outcome is not None:
+                raise EventLogError("an error end holds no scores and no outcome")
+        else:
+            if scores is None:
+                raise EventLogError(f"a {reason} end must hold the run's scores")
+            fields["scores"] = [_score_json(score) for score in check_scores(scores)]
+            if reason == "done":
+                fields["outcome"] = None if outcome is None else outcome.value
+            elif outcome is not None:
+                raise EventLogError("a stopped end holds no outcome")
+        self._append("end", fields, final=True)
 
     def _payload(self, raw: bytes) -> dict[str, Any]:
         if len(raw) > MAX_INLINE_BYTES:
@@ -262,6 +376,10 @@ class EventLogWriter:
             self.close()
 
 
+def _score_json(score: Score) -> dict[str, Any]:
+    return {"name": score.name, "direction": score.direction.value, "value": score.value}
+
+
 def _result_json(result: ActionResult) -> dict[str, Any]:
     if not isinstance(result, ActionResult):
         raise EventLogError(f"a result must be an ActionResult, got {type(result).__name__}")
@@ -295,7 +413,7 @@ def read_events(folder: Path) -> EventLog:
     lines = raw[:end].split(b"\n")[:-1]
     if not lines:
         return EventLog(run=folder.name, entries=(), complete=False, torn_bytes=torn)
-    _check_header(_load(lines[0], path, 1), folder, path)
+    version = _check_header(_load(lines[0], path, 1), folder, path)
     entries: list[Entry] = []
     for number, line in enumerate(lines[1:], start=2):
         if entries and entries[-1].kind == "end":
@@ -303,11 +421,17 @@ def read_events(folder: Path) -> EventLog:
         obj = _load(line, path, number)
         try:
             previous = entries[-1] if entries else None
-            entries.append(_entry(obj, len(entries), previous, folder))
+            entries.append(_entry(obj, len(entries), previous, folder, version))
         except EventLogError as error:
             raise EventLogError(f"{path}: line {number}: {error}") from None
     complete = bool(entries) and entries[-1].kind == "end"
-    return EventLog(run=folder.name, entries=tuple(entries), complete=complete, torn_bytes=torn)
+    return EventLog(
+        run=folder.name,
+        entries=tuple(entries),
+        complete=complete,
+        torn_bytes=torn,
+        version=version,
+    )
 
 
 def _load(line: bytes, path: Path, number: int) -> dict[str, Any]:
@@ -327,11 +451,14 @@ def _load(line: bytes, path: Path, number: int) -> dict[str, Any]:
     return value
 
 
-def _check_header(header: dict[str, Any], folder: Path, path: Path) -> None:
+def _check_header(header: dict[str, Any], folder: Path, path: Path) -> int:
+    """Check the header line, and return the format version it names."""
     value = header.get("format")
-    if value != EVENTS_FORMAT:
+    formats = {f"{EVENTS_FORMAT_NAME}/{v}": v for v in KNOWN_EVENTS_VERSIONS}
+    version = formats.get(value) if isinstance(value, str) else None
+    if version is None:
         match = _FORMAT.fullmatch(value) if isinstance(value, str) else None
-        known = ", ".join(f"{EVENTS_FORMAT_NAME}/{v}" for v in KNOWN_EVENTS_VERSIONS)
+        known = ", ".join(formats)
         if match and match["name"] == EVENTS_FORMAT_NAME:
             raise UnknownEventsFormatError(
                 f"{path}: format {value!r} is an unknown version. This bulwark reads {known}. "
@@ -346,13 +473,21 @@ def _check_header(header: dict[str, Any], folder: Path, path: Path) -> None:
         raise EventLogError(
             f"{path}: line 1: run id {header['run']!r} does not match folder {folder.name!r}"
         )
+    return version
 
 
-def _entry(obj: dict[str, Any], expected_seq: int, previous: Entry | None, folder: Path) -> Entry:
+def _entry(
+    obj: dict[str, Any], expected_seq: int, previous: Entry | None, folder: Path, version: int
+) -> Entry:
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise EventLogError(f"unknown kind {kind!r}")
     keys = _BASE_FIELDS | _KIND_FIELDS[kind]
+    if kind == "end" and version >= 2:
+        reason = obj.get("reason")
+        if not isinstance(reason, str) or reason not in END_REASONS:
+            raise EventLogError(f"end reason must be one of {END_REASONS}")
+        keys = _BASE_FIELDS | _END_FIELDS_V2[reason]
     if set(obj) != keys:
         raise EventLogError(
             f"a {kind} entry has missing fields {sorted(keys - set(obj))} "
@@ -397,8 +532,42 @@ def _entry(obj: dict[str, Any], expected_seq: int, previous: Entry | None, folde
         if message is not None and not isinstance(message, str):
             raise EventLogError("message must be a string or null")
         _check_string(message, "message")
-        return Entry(seq, step, float(t), kind, reason=reason, message=message)
+        scores = _read_scores(obj["scores"]) if "scores" in obj else None
+        outcome = _read_outcome(obj["outcome"]) if "outcome" in obj else None
+        return Entry(
+            seq,
+            step,
+            float(t),
+            kind,
+            reason=reason,
+            message=message,
+            scores=scores,
+            outcome=outcome,
+        )
     return entry
+
+
+def _read_scores(items: object) -> tuple[Score, ...]:
+    if not isinstance(items, list):
+        raise EventLogError("scores must be a list")
+    scores: list[Score] = []
+    for item in items:
+        if not isinstance(item, dict) or set(item) != _SCORE_FIELDS:
+            raise EventLogError(f"a score holds exactly name, direction and value, got {item!r}")
+        name = check_score_name(item["name"])
+        direction = item["direction"]
+        if direction not in ("higher", "lower"):
+            raise EventLogError(f"score {name!r}: direction must be higher or lower")
+        scores.append(Score(name, Direction(direction), item["value"]))
+    return check_scores(scores)
+
+
+def _read_outcome(value: object) -> Outcome | None:
+    if value is None:
+        return None
+    if value not in ("win", "loss"):
+        raise EventLogError(f"outcome must be win, loss or null, got {value!r}")
+    return Outcome(value)
 
 
 def _read_result(item: object) -> ActionResult:
