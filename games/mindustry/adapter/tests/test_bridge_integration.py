@@ -426,9 +426,12 @@ def wait_for_no_game(bridge: BridgeClient) -> None:
         try:
             bridge.step(1)
         except client.RemoteError as error:
-            assert error.code == client.NO_GAME
-            assert "No map is loaded" in str(error)
-            return
+            # A step that starts just before the stop ends with the map-ended error. The next
+            # step sees no map.
+            if error.code != client.MAP_ENDED:
+                assert error.code == client.NO_GAME
+                assert "No map is loaded" in str(error)
+                return
         assert time.monotonic() < deadline, "the server never stopped its map"
         time.sleep(0.1)
 
