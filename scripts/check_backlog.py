@@ -26,8 +26,13 @@ refused. An unreadable file or a bad line exits 2. A finding from a file entry n
 line and never prints the pattern or the text it matched.
 
 Each of the three files must carry one `<!-- backlog-format: N -->` line in its first five
-lines, with N in SUPPORTED_FORMATS. A Description may hold at most two sentences. `--help` prints
-the kit version.
+lines, with N in SUPPORTED_FORMATS. A leading `---` frontmatter block is skipped: the window
+starts on the line after its closing `---`, a block that does not close within 40 lines is a
+finding, and a marker inside the block does not count. A Description may hold at most two
+sentences. An optional `## Features` section, after the Next ID line and before In progress, must
+hold one table `Feature | Outcome | Done when | Rows`, every cell filled in, each
+listed ID in the backlog or archive and under one feature, each name once, and at least one listed
+row open; a file without it passes. `--help` prints the kit version.
 
 Every structural assumption the checks rely on is itself checked, so a missing, renamed or
 misshapen part is a finding, never a silent skip: section names and counts, table headers and
@@ -62,7 +67,8 @@ SUPPORTED_FORMATS = {3}
 KIT_VERSION = f"backlogs kit, backlog format {max(SUPPORTED_FORMATS)}"
 FORMAT_MARKER = re.compile(rf"<!-- backlog-format: ({ID_NUMBER}) -->")
 FORMAT_LIKE = re.compile(r"<!--.*backlog[\s_-]*format", re.I)
-FORMAT_WINDOW = 5  # the marker must sit within the first lines of the file
+FORMAT_WINDOW = 5  # the marker must sit within this many lines, counted after any frontmatter
+FRONTMATTER_MAX = 40  # a leading `---` block must close on or before this line
 # A Description holds at most this many sentences; the rest belongs in the linked issue or ADR.
 MAX_SENTENCES = 2
 # A full stop ends a sentence only after a word of at least MIN_WORD letters that is not one of
@@ -84,6 +90,12 @@ SENTENCE_END = re.compile(r"[.!?][)\]\"']*(?=\s+[A-Z0-9\"'(\[])")
 _NUM = r"[0-9]+(?![0-9A-Za-z-])"  # no trailing word or hyphen: "PR 2FA", "3-way" are not numbers
 OUTSIDE_PR = re.compile(rf"\b(?:PRs?|pull\s+requests?)\b[\s:#-]*#?{_NUM}|/pull/{_NUM}", re.I)
 ARCHIVE_COLUMNS = ["#", "Closed", "Item", "What wrapped up", "Shipped in", "Release"]
+# The optional Features section sits between the Next ID line and In progress. Its one table
+# groups open rows by the feature they serve. A row no feature lists is the exception.
+EM_DASH = chr(0x2014)
+FEATURES = "Features"
+FEATURE_COLUMNS = ["Feature", "Outcome", "Done when", "Rows"]
+OLD_OUTCOME = "Outcome a user notices"
 ACTIVE = ("In progress", "Blocked", "Ready to build")
 REQUIRED = (*ACTIVE, "Needs definition")
 OPTIONAL = ("Research",)
@@ -147,7 +159,22 @@ def check_format(raw: str, name: str, problems: list[str]) -> None:
     want = f"`<!-- backlog-format: {max(SUPPORTED_FORMATS)} -->`"
     raw = mask_code_spans(raw.removeprefix("﻿"))  # a BOM is not part of the marker line
     lines = [ln.rstrip("\r") for ln in raw.split("\n")]
-    found = [(i, ln) for i, ln in enumerate(lines, start=1) if FORMAT_LIKE.search(ln)]
+    # A leading `---` block is YAML frontmatter: the marker is looked for after it, and the
+    # window counts from the line after its closing `---`. One that never closes in time is a
+    # finding, never a skip.
+    skip = 0
+    if lines[0] == "---":
+        close = next(
+            (i for i, ln in enumerate(lines[1:FRONTMATTER_MAX], start=2) if ln == "---"), 0
+        )
+        if not close:
+            problems.append(
+                f"{name}: frontmatter opened on line 1 never closes with --- within "
+                f"{FRONTMATTER_MAX} lines"
+            )
+            return
+        skip = close
+    found = [(i, ln) for i, ln in enumerate(lines, start=1) if i > skip and FORMAT_LIKE.search(ln)]
     if not found:
         problems.append(f"{name}: backlog-format marker missing: add {want} near the top")
         return
@@ -163,10 +190,11 @@ def check_format(raw: str, name: str, problems: list[str]) -> None:
             f"{name}: unknown backlog format {m.group(1)}; this script supports "
             f"{sorted(SUPPORTED_FORMATS)}. Re-sync the script or the files from the same kit"
         )
-    elif line_no > FORMAT_WINDOW:
+    elif line_no - skip > FORMAT_WINDOW:
+        after = " after the frontmatter" if skip else ""
         problems.append(
             f"{name}: backlog-format marker is on line {line_no}; "
-            f"move it into the first {FORMAT_WINDOW} lines"
+            f"move it into the first {FORMAT_WINDOW} lines{after}"
         )
 
 
@@ -350,6 +378,75 @@ def check_rows(table: dict, where: str, prefix: str, placeholder, need_anchor, p
     if placeholders and len(table["rows"]) > 1:
         problems.append(f"{where} has a placeholder row beside real rows; delete the placeholder")
     return good
+
+
+def check_features(
+    table: dict, prefix: str, open_ids: set, known: set, problems: list[str]
+) -> None:
+    """Check the Features table: columns, filled cells, listed IDs, and names used once.
+
+    Every listed ID has this backlog's prefix, is in the backlog or the archive, and sits under
+    one feature only. A row with the wrong cell count is reported and its cells are not read.
+    """
+    if OLD_OUTCOME in table["header"]:
+        problems.append(
+            f"section '{FEATURES}' uses the old column '{OLD_OUTCOME}'; rename it to 'Outcome', "
+            "so the header is Feature | Outcome | Done when | Rows"
+        )
+        return
+    if table["header"] != FEATURE_COLUMNS:
+        problems.append(
+            f"section '{FEATURES}' has columns {table['header']}, expected {FEATURE_COLUMNS}"
+        )
+        return
+    if not table["rows"]:
+        problems.append(f"section '{FEATURES}' has no rows; delete the section")
+    first_name: dict[str, str] = {}
+    repeated: list[str] = []
+    listed: dict[str, int] = {}
+    for line_no, cells in table["rows"]:
+        name = cells[0]
+        who = f"feature {name!r}" if re.search(r"\w", name) else f"the feature at line {line_no}"
+        if len(cells) != len(FEATURE_COLUMNS):
+            problems.append(f"{who} has {len(cells)} cells, its header has {len(FEATURE_COLUMNS)}")
+            continue
+        for column, cell in zip(FEATURE_COLUMNS, cells, strict=True):
+            if not re.search(r"\w", cell):
+                problems.append(f"{who} has an empty {column} cell")
+        if re.search(r"\w", name):
+            key = name.casefold()
+            if key in first_name and first_name[key] not in repeated:
+                repeated.append(first_name[key])
+            first_name.setdefault(key, name)
+        if not re.search(r"\w", cells[3]):
+            continue
+        tokens = [t.strip() for t in cells[3].split(",")]
+        sound = True
+        for token in tokens:
+            if not re.fullmatch(rf"{prefix}-{ID_NUMBER}", token):
+                problems.append(
+                    f"{who} lists {token!r}, which is not an ID with the prefix {prefix}"
+                )
+                sound = False
+                continue
+            if token not in known:
+                problems.append(
+                    f"{who} lists {token}, which is in neither the backlog nor the archive"
+                )
+                sound = False
+            listed[token] = listed.get(token, 0) + 1
+        if sound and not open_ids.intersection(tokens):
+            problems.append(
+                f"feature {name!r}: every listed row is archived {EM_DASH} archive the feature if "
+                "its Done when holds, or add the missing rows"
+            )
+    for name in repeated:
+        problems.append(f"feature name {name!r} is used more than once")
+    for rid, count in listed.items():
+        if count > 1:
+            problems.append(
+                f"{rid} is listed under more than one feature; a row belongs to at most one, once"
+            )
 
 
 def is_date(text: str) -> bool:
@@ -794,11 +891,14 @@ def main(argv: list[str]) -> int:
     for table in parse_tables(backlog, files["backlog"].name, problems):
         above = [n for i, n in headings if i < table["line"]]
         section = above[-1] if above else None
-        if section not in (*REQUIRED, *OPTIONAL):
+        if section not in (*REQUIRED, *OPTIONAL, FEATURES):
             place = f"in section '{section}'" if section else "before the first section"
             problems.append(f"a table {place} is outside the open sections (line {table['line']})")
             continue
         by_section.setdefault(section, []).append(table)
+    feature_tables = by_section.pop(FEATURES, [])
+    if FEATURES in names and len(feature_tables) != 1:
+        problems.append(f"section '{FEATURES}' has {len(feature_tables)} tables, expected 1")
     for section, tables in by_section.items():
         if len(tables) > 1:
             problems.append(f"section '{section}' has {len(tables)} tables, expected 1")
@@ -860,6 +960,8 @@ def main(argv: list[str]) -> int:
                 problems.append(f"{rid} in {files['archive'].name} has no Closed date (YYYY-MM-DD)")
 
     ids = [rid for rid, _ in rows]
+    if len(feature_tables) == 1:
+        check_features(feature_tables[0], prefix, open_ids, set(ids), problems)
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
         problems.append(f"an ID is used twice: {dupes}")
@@ -870,9 +972,11 @@ def main(argv: list[str]) -> int:
         problems.append(f"IDs missing from both backlog and archive: {gaps}")
 
     next_ids = []
-    for line in backlog.split("\n"):
+    next_lines = []
+    for line_no, line in enumerate(backlog.split("\n"), start=1):
         if not re.match(r"[\W_]*next[\W_]*id\b", line, re.I):
             continue
+        next_lines.append(line_no)
         m = re.fullmatch(rf"Next ID: {prefix}-({ID_NUMBER})\s*", line)
         if m is None:
             problems.append(f"malformed Next ID line: {line.strip()!r}")
@@ -889,6 +993,13 @@ def main(argv: list[str]) -> int:
         elif int(next_ids[0]) != highest + 1:
             problems.append(
                 f"Next ID {next_ids[0]} should be {highest + 1}, one above the highest ID {highest}"
+            )
+
+    first_heading = {n: i for i, n in reversed(headings)}
+    if FEATURES in first_heading and next_lines and "In progress" in first_heading:
+        if not next_lines[0] < first_heading[FEATURES] < first_heading["In progress"]:
+            problems.append(
+                f"section '{FEATURES}' must sit after the Next ID line and before In progress"
             )
 
     for m in re.finditer(r'<a id="([^"]*)"></a>([A-Z]+-[0-9]+)', archive):
