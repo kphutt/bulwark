@@ -419,6 +419,8 @@ Each building is an object with exactly these six members, in this order:
 
 A block can cover more than one tile. When its size is odd, `x` and `y` are its center tile. When its size is even, it has no center tile, and they are the tile just below and to the left of its center. So a 3 by 3 core at `(145, 51)` covers the tiles from `(144, 50)` to `(146, 52)`, and a 2 by 2 block at `(10, 10)` covers the tiles from `(10, 10)` to `(11, 11)`. No two buildings share a tile, so no two share an `x` and `y`.
 
+Every building is listed, whether or not its block does anything each tick. A wall is listed, and so is a conveyor that has sat empty for a long time.
+
 The buildings come sorted by tile, row by row: by `y` first, from the bottom, then by `x`, from the left.
 
 #### Units on the map
@@ -451,7 +453,7 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 | `wave.counting` | The test `Logic.update` makes before it takes time off the countdown: `Rules.waves`, `Rules.waveTimer`, not `GameState.gameOver`, and not `Logic.isWaitingWave()` |
 | `core` | The team's `Teams.TeamData.cores` list, through `Team.data()`. The plugin picks the core first in tile order. It does not use `Team.core()`, which returns the list's first entry: the core registered earliest, which depends on the map's history |
 | `core.items` | The core's `ItemModule`, through `ItemModule.each`, which skips items with an amount of 0. `CoreBlock.CoreBuild.onProximityUpdate` links every core of a team to one `ItemModule` |
-| `buildings` | `Groups.build`, the group of every building on the map, defined in `mindustry.entities.GroupDefs` |
+| `buildings` | The map's tiles, `World.tiles`, read row by row. Each tile's `Tile.build` is the building on it, and a building is listed only from its own tile, `Building.tile`, the one `Tile.isCenter()` picks, so a block that covers several tiles is listed once. The plugin does not read `Groups.build`, which holds only the buildings that update now: `Tile.changeBuild` adds a building to it only when its `Block.update` is set, so a wall is never in it, and `BuildingComp.sleep` takes a building out of it once it has had nothing to do for `BuildingComp.timeToSleep`, 60 ticks, such as a conveyor with nothing on it |
 | `block` | `Building.block`, and its `Block.name` |
 | `x`, `y` | `Building.tileX()` and `Building.tileY()`, the coordinates of `Building.tile`. `Block.sizeOffset` and `Tile.getLinkedTiles` set which tiles a large block covers |
 | `rotation` | `Building.rotation` |
@@ -480,7 +482,7 @@ A float's text can differ between JDK versions, so compare hashes only between r
 
 Each building costs about 80 to 95 bytes of the reply, depending on the lengths of its names and numbers. Each unit costs about 70 to 100 bytes, mostly for its position: one test put 10,842 daggers on Fork, and the reply was 774,769 bytes, about 71 bytes for each unit. A unit with a long type name and a position written to eight digits each way costs closer to 100. The coming waves cost a few kilobytes, and the rest of the reply is a few hundred bytes. So a reply holds about 170,000 buildings and units together before it reaches the [largest body](#framing) of 16 MiB. That reply took about 50 ms from the request to its last byte.
 
-Of the built-in maps, the 12 checked while writing this page each start with 5 buildings or fewer. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
+Of the 18 built-in maps, 13 start with 5 buildings or fewer, and the most, Archipelago, starts with 90. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. To find the buildings, the plugin looks at each of the map's tiles once. That took about 0.6 ms on Archipelago, 500 by 500 tiles, and the time grows with the map's area, so it would be about 1.5 ms at 800 by 800. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
 
 Each building and each unit names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings and units into a smaller form.
 
@@ -541,7 +543,6 @@ In Mindustry only a unit builds, and a server with no player has no unit for the
 
 - The builder works on one plan at a time, in the order they were placed. It moves past a plan it cannot work on yet, such as one out of range or one the core cannot pay for, and comes back to it.
 - While a block goes up, its tile holds the game's construction block, named `build` and then the block's size, such as `"build1"` for a duo. `observe` lists it under `buildings`, and the block appears there with its own name once it is done.
-- `observe` reads `buildings` from `Groups.build`, which holds only buildings that update now. A block that never updates, such as a wall, is built but does not appear there, and a block that sleeps, such as a conveyor with nothing on it, drops out of it about 60 ticks after it last moved anything.
 - The core pays as the build goes, a share of each item at a time, so a site part way up has cost part of the block's price. When the block is done, the core has paid its whole cost, `block`'s cost times the map's build cost multiplier.
 - The plugin checks the cost only when the plan is placed. If another build uses the items in the meantime, the site waits until the core has them again.
 - A second `place` on a tile that already has a queued plan replaces that plan.
