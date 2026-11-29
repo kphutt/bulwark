@@ -1,10 +1,13 @@
 """Edge cases for run records: values that would not read back the same (decision 0004)."""
 
+import json
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
 
+from bulwark_core.adapter import ResetResult
 from bulwark_core.runs import Distribution, RunRecordError, read_run, start_run
 
 COMMIT = "3f5a9c1e8b2d4f60718293a4b5c6d7e8f9012345"
@@ -138,3 +141,45 @@ def test_format_version_with_non_ascii_digits_is_not_a_known_version(tmp_path: P
     path.write_text(text.replace("bulwark-run/1", "bulwark-run/٢"), encoding="utf-8")
     with pytest.raises(RunRecordError, match="not a bulwark run record"):
         read_run(folder)
+
+
+def test_settings_from_a_reset_result_go_into_the_record_as_they_are(tmp_path: Path) -> None:
+    reset = ResetResult(settings={"difficulty": "normal", "limit": 3}, observation=b"")
+    folder, record = start_run(
+        tmp_path / "runs",
+        run="20261128-213455-3fa9c1",
+        game="g",
+        pack=Distribution("p", "1"),
+        core=Distribution("c", "1"),
+        map="m",
+        seed=1,
+        settings=reset.settings,
+        commit=COMMIT,
+        diff=b"",
+    )
+    written = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    assert written["settings"] == {"difficulty": "normal", "limit": 3}
+    assert type(record.settings) is dict
+    assert read_run(folder).settings == {"difficulty": "normal", "limit": 3}
+
+
+def test_the_record_keeps_its_own_copy_of_the_settings(tmp_path: Path) -> None:
+    settings: dict[str, Any] = {"a": 1}
+    folder = make(tmp_path / "runs", settings=settings)
+    settings["a"] = 2
+    assert read_run(folder).settings == {"a": 1}
+
+
+def test_any_mapping_of_settings_is_taken(tmp_path: Path) -> None:
+    folder = make(tmp_path / "runs", settings=MappingProxyType({"a": 1}))
+    assert read_run(folder).settings == {"a": 1}
+
+
+@pytest.mark.parametrize("settings", [[], [("a", 1)], "a", None])
+def test_settings_that_are_not_a_mapping_are_refused_before_any_folder(
+    tmp_path: Path, settings: object
+) -> None:
+    runs = tmp_path / "runs"
+    with pytest.raises(RunRecordError, match="settings must be an object"):
+        make(runs, settings=settings)
+    assert not runs.exists()
