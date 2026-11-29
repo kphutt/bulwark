@@ -254,6 +254,16 @@ def repeats(left: Run, right: Run) -> bool:
     return first_divergence(left, right) is None and left.ended is None and right.ended is None
 
 
+def differ_in_a_shared_step(left: Run, right: Run) -> bool:
+    """Whether two runs differ at a step both of them have.
+
+    Runs that match at every shared step but stop at different steps, such as when the server's
+    game over timer fires at a different tick in each, have no answer rather than a difference.
+    """
+    divergence = first_divergence(left, right)
+    return divergence is not None and divergence.fields != ("steps.length",)
+
+
 def verdict(repeated: Sequence[bool], differ: bool) -> str:
     """Return the last line of the report, from whether each pair repeated and whether any pair
     had a step that differs."""
@@ -388,13 +398,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             label = f"seed {run.seed}, server {s}, run 1 against run {i // seeds + 1}"
             print(describe(label, first, run))
             verdicts.append(repeats(first, run))
-            differ = differ or first_divergence(first, run) is not None
+            differ = differ or differ_in_a_shared_step(first, run)
     for s, runs in enumerate(by_server[1:], start=2):
         for i, run in enumerate(runs):
             label = f"seed {run.seed}, run {i // seeds + 1}, server 1 against server {s}"
             print(describe(label, by_server[0][i], run))
             verdicts.append(repeats(by_server[0][i], run))
-            differ = differ or first_divergence(by_server[0][i], run) is not None
+            differ = differ or differ_in_a_shared_step(by_server[0][i], run)
     print(verdict(verdicts, differ))
     return 0
 

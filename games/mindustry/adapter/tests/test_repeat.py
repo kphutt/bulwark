@@ -305,3 +305,23 @@ def test_a_run_stops_when_an_observe_is_of_another_tick() -> None:
     played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
     assert [s.tick for s in played.steps] == [0, 10]
     assert played.ended == "the observe after tick 20 was of another tick"
+
+
+def test_runs_that_match_on_every_shared_step_but_end_at_different_steps_have_no_answer() -> None:
+    left = Run(seed=1, steps=(step(0), step(30)), ended="step at tick 30 ended at tick 3")
+    right = Run(
+        seed=1, steps=(step(0), step(30), step(60)), ended="step at tick 60 ended at tick 2"
+    )
+    assert not repeat.differ_in_a_shared_step(left, right)
+    assert not repeat.repeats(left, right)
+    differ = repeat.differ_in_a_shared_step(left, right)
+    assert repeat.verdict([repeat.repeats(left, right)], differ) == (
+        "no pair differs, but some runs ended early, so this is not a full answer"
+    )
+
+
+def test_runs_that_differ_at_a_shared_step_differ_even_when_one_ends_early() -> None:
+    left = Run(seed=1, steps=(step(0), step(30, x=1.0)), ended="the map ended")
+    right = run(step(0), step(30, x=2.0), step(60))
+    assert repeat.differ_in_a_shared_step(left, right)
+    assert not repeat.differ_in_a_shared_step(right, right)
