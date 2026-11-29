@@ -101,7 +101,7 @@ The observation is rich from the first version, because an agent defending again
 | Core | The core's health and position |
 | Map grid | Optional: floor, ore and wall for each tile |
 
-The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The enemy paths and the map grid are still a plan.
+The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The buildings are read from the map's tiles, so every building is listed, including a wall, whose block never updates, and an idle conveyor, which the game stops updating while it has nothing to do. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The enemy paths and the map grid are still a plan.
 
 ## How construction works
 
