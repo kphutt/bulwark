@@ -73,4 +73,6 @@ Two safe paths:
 
 If a committed copy of a Mindustry map is ever needed, ask Mindustry's author in writing for the map's license first, and record the answer here with a link.
 
+## License
+
 This pack is under GPL-3.0-or-later, because its plugin links Mindustry, which is GPL-3.0. Mindustry's source is at <https://github.com/Anuken/Mindustry>. This pack is not affiliated with or endorsed by Anuke.
