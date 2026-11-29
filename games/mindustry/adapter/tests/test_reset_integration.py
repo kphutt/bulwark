@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from bulwark_mindustry import client, envelope, server
+from bulwark_mindustry import client, envelope, maps, server
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -273,3 +273,20 @@ def test_the_seed_sets_how_the_physics_world_parts_stacked_units(
         assert stacked_flares(mindustry_server, bridge, 43) != first
     finally:
         bridge.reset(MAP, 0)
+
+
+# ---- the test maps ----
+
+
+@pytest.mark.parametrize("test_map", maps.TEST_MAPS, ids=lambda m: m.name)
+def test_each_test_map_resets_twice_to_the_same_first_observation(
+    slow_bridge: BridgeClient, test_map: maps.BuiltInMap
+) -> None:
+    settings = {"mode": test_map.mode}
+    first = raw_reset(slow_bridge, {"map": test_map.name, "seed": 7, "settings": settings})
+    slow_bridge.step(300)
+    second = raw_reset(slow_bridge, {"map": test_map.name, "seed": 7, "settings": settings})
+    assert first["map"] == test_map.name
+    assert first["observation"]["tick"] == 0
+    assert first["observation"]["core"] is not None
+    assert body(first["observation"]) == body(second["observation"])

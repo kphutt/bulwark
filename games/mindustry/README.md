@@ -13,7 +13,7 @@ The game pack for Mindustry, Anuke's open-source tower-defense and factory game.
 | `plugin/` | The Java plugin that runs on the headless Mindustry server, built with the Gradle wrapper in that folder. It listens on the loopback address and answers the messages in the [protocol reference](protocol.md) |
 | `adapter/` | The Python package `bulwark_mindustry`: the server launcher, a client that frames messages as the protocol sets, and `MindustryAdapter`, which provides the core's adapter interface over that client. Its module docstring gives the schema of its observations and actions |
 | `server/` | Made by the launcher and ignored by git: the downloaded server jar and the server's `config/` folder |
-| `maps/` | Planned: maps for repeatable runs |
+| `maps/` | Not used. No map file is committed here, because Mindustry's map files have no license of their own. Test runs load the built-in maps by name, listed under [Test maps](#test-maps) |
 | `knowledge/` | Planned: game facts an agent can use, such as block costs and enemy types |
 
 ## Start a server
@@ -25,6 +25,18 @@ uv run python -m bulwark_mindustry.server
 ```
 
 The launcher downloads the headless server jar for the Mindustry version it pins, checks its SHA-256 and refuses to run a jar that does not match. It then builds the plugin, copies it into `server/config/mods/`, and starts the server on a built-in map. The log shows `bulwark plugin loaded` once the server loads the plugin, then `bulwark bridge listening on 127.0.0.1:6870` once its socket is open. Type `exit` to stop the server. `--map` and `--mode` pick another built-in map and game mode.
+
+## Test maps
+
+Test runs load these built-in maps by name from the server jar, so no map file is committed. The list is `TEST_MAPS` in `bulwark_mindustry.maps`, and a test checks that this table and the constant agree.
+
+| Map | Game mode | Why it is here |
+|---|---|---|
+| Fork | survival | The launcher's default. Two ground spawn points, 2 daggers in wave 1, a foundation core and 200 copper |
+| Maze | survival | A light ground start: 1 dagger in wave 1, a shard core and 200 copper. Tendrils ties it |
+| Debris Field | survival | The one air start: 1 flare in wave 1, a shard core and 100 copper |
+
+All three use survival, the mode the test runs play. Attack mode is not an option: it needs a core of the wave team, and the plugin refused it on all 18 built-in maps. A reset on any of them at one seed gives the same first observation each time.
 
 ## Run the integration tests
 
