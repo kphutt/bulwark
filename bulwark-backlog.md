@@ -16,7 +16,7 @@ Next ID: BW-77
 | Feature | Outcome | Done when | Rows |
 |---|---|---|---|
 | The core run loop and scoring | A contributor can run an agent against a pack and compare the scores of two runs | The scripted Mindustry agent runs end to end through the core loop and writes a run record with its scores, and `pre-commit run --all-files --hook-stage pre-push` passes | BW-44, BW-43, BW-62, BW-45, BW-46, BW-64, BW-63 |
-| The Mindustry bridge proof | A contributor can read one wave's full state out of a running Mindustry server, place a turret and see it built, and see the measured speed and seeding results | `mise exec -- uv run python -m pytest -m integration` passes, and the bridge doc has a proof results section with the three results, the measured ticks per second, and the Open questions list in `docs/design/mindustry-bridge.md` is empty | BW-74, BW-67, BW-71, BW-75, BW-72, BW-70, BW-73, BW-76 |
+| The Mindustry bridge proof | A contributor can read one wave's full state out of a running Mindustry server, place a turret and see it built, and see the measured speed and seeding results | `mise exec -- uv run python -m pytest -m integration` passes, and the bridge doc has a proof results section with the three results, the measured ticks per second, and the Open questions list in `docs/design/mindustry-bridge.md` is empty | BW-67, BW-71, BW-75, BW-72, BW-70, BW-73, BW-76 |
 | Recorded runs | A contributor can open a finished run's folder and read its record, its event log and the exact code it ran | A scripted run leaves a folder holding `run.json`, a replayable `events.jsonl` and a `code.diff` that applies to a fresh clone and reproduces the working tree byte for byte, and `pre-commit run --all-files` passes | BW-68, BW-65, BW-66 |
 | Richer observations and commands | An agent author can see the map, enemy routes and game facts, and can configure blocks | Each of the four additions has its section in the protocol reference and an integration test that passes with `mise exec -- uv run python -m pytest -m integration` | BW-39, BW-40, BW-41, BW-42, BW-56 |
 | CI for the plugin | A maintainer sees a pull request that breaks the plugin fail in CI before merge | A pull request that breaks the plugin build or an integration test fails the CI check, and a clean one passes | BW-38 |
@@ -29,7 +29,7 @@ Next ID: BW-77
 
 | # | Item | Who | Description | Next step | Done when |
 |---|---|---|---|---|---|
-| BW-74 | Measure the benchmark speed again on the current `main` | agent | The bridge doc's Measured speed (about 46,000 ticks per second with waves on, 86,912 with them off) was taken before [#48](https://github.com/kphutt/bulwark/pull/48), and the plugin now builds flow fields on the game thread at every tile-change refresh. | Run the benchmark on `main` with waves on and with waves off, and keep the command | The bridge doc's Measured speed, proof-results table and Speed bullet, and `docs/design/architecture.md`, give figures measured on the current `main`, with the command that produced them |
+| | Nothing in progress | | | | |
 
 ## Blocked
 
