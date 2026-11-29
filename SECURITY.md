@@ -13,7 +13,7 @@ bulwark has no tagged release yet. Only the latest commit on `main` is supported
 ## What is in scope
 
 - The core, the Python package `bulwark_core` in `core/`.
-- The Mindustry pack in `games/mindustry/`: the server plugin and the bridge socket it opens, which listens on the loopback address only, and the Python adapter that talks to it.
+- The Mindustry pack in `games/mindustry/`: the server plugin and the bridge socket it opens, which listens on the loopback address only, the Python adapter that talks to it, and the launcher that downloads the server jar and checks its SHA-256.
 - The scripts and configuration in this repo that its checks and CI run.
 
 Mindustry itself and other third-party software are out of scope. Report those to their own projects.
