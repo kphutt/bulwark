@@ -29,6 +29,7 @@ final class Methods implements Bridge.Handler {
     @Override
     public Object handle(Protocol.Call call) throws CallError {
         return switch (call.method()) {
+            case "reset" -> Reset.run(clock, call.params());
             case "hello" -> hello(call.params());
             case "step" -> clock.step(stepTicks(call.params()));
             case "observe" -> observe(call.params());

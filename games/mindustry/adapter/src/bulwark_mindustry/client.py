@@ -41,6 +41,15 @@ MAP_ENDED = -32001
 COMING_WAVES = 10
 """How many waves an observation's coming list holds. Observation.COMING_WAVES must match."""
 
+MAX_SEED = 2**53 - 1
+"""The largest seed, as decision 0004 sets it. Reset.MAX_SEED matches."""
+
+MODES = ("survival", "attack", "sandbox")
+"""The game modes a reset takes in its settings. Reset.MODES must match, in the same order."""
+
+DEFAULT_MODE = "survival"
+"""The mode a reset uses when its settings name none. Reset.DEFAULT_MODE must match."""
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 _RECV_CHUNK_BYTES = 1 << 20
 
@@ -144,6 +153,19 @@ class Observation:
     core: Core | None
     buildings: tuple[Building, ...]
     units: tuple[Unit, ...]
+
+
+@dataclass(frozen=True)
+class ResetResult:
+    """The reset reply: the map, seed and settings the run started with, and its first observation.
+
+    The settings have every default filled in, so they can go into a run record as they are.
+    """
+
+    map: str
+    seed: int
+    settings: dict[str, Any]
+    observation: Observation
 
 
 class BridgeClient:
@@ -258,6 +280,19 @@ class BridgeClient:
         """
         return parse_observation(self.call("observe"))
 
+    def reset(
+        self, map_name: str, seed: int, settings: Mapping[str, Any] | None = None
+    ) -> ResetResult:
+        """Load a map by name, seed the game's random sources, and return the first observation.
+
+        The game starts paused at tick 0. The plugin refuses a map the server does not have, a
+        seed outside 0 to MAX_SEED, and any setting but `mode`, which raises RemoteError.
+        """
+        params: dict[str, Any] = {"map": map_name, "seed": seed}
+        if settings is not None:
+            params["settings"] = dict(settings)
+        return parse_reset_result(self.call("reset", params))
+
     def _read_exactly(self, count: int) -> bytes:
         chunks: list[bytes] = []
         remaining = count
@@ -280,6 +315,47 @@ def parse_step_result(result: Any) -> int:
             f"the step result's tick must be a whole number of ticks, got {tick!r}"
         )
     return tick
+
+
+def parse_reset_result(result: Any) -> ResetResult:
+    """Return the reset reply, or raise ProtocolError if it is malformed.
+
+    Besides the shape, it checks what a reset promises: the seed is in range, the mode is one the
+    plugin takes, and the first observation is at tick 0.
+    """
+    if not isinstance(result, dict) or tuple(result) != (
+        "map",
+        "seed",
+        "settings",
+        "observation",
+    ):
+        raise envelope.ProtocolError(
+            "the reset result must be an object with the members map, seed, settings and "
+            f"observation, in that order, got {result!r}"
+        )
+    map_name = result["map"]
+    if not isinstance(map_name, str) or not map_name:
+        raise envelope.ProtocolError(f"the reset result's map must be a name, got {map_name!r}")
+    seed = result["seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= MAX_SEED:
+        raise envelope.ProtocolError(
+            f"the reset result's seed must be an integer from 0 to {MAX_SEED}, got {seed!r}"
+        )
+    settings = result["settings"]
+    if not isinstance(settings, dict) or tuple(settings) != ("mode",):
+        raise envelope.ProtocolError(
+            f"the reset result's settings must be an object with the member mode, got {settings!r}"
+        )
+    if settings["mode"] not in MODES:
+        raise envelope.ProtocolError(
+            f"the reset result's mode must be one of {', '.join(MODES)}, got {settings['mode']!r}"
+        )
+    observation = parse_observation(result["observation"])
+    if observation.tick != 0:
+        raise envelope.ProtocolError(
+            f"the reset result's observation must be at tick 0, got tick {observation.tick}"
+        )
+    return ResetResult(map=map_name, seed=seed, settings=dict(settings), observation=observation)
 
 
 def _fail(where: str, rule: str, value: Any) -> envelope.ProtocolError:

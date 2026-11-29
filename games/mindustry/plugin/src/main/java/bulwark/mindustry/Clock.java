@@ -192,6 +192,16 @@ final class Clock implements ApplicationListener {
         setFrameWait(true);
     }
 
+    /**
+     * Start again for a reset: no step running, the game paused if a map is loaded, and the frame
+     * wait back on. The bridge serves one request at a time, so no step runs while a reset does.
+     */
+    void restart() {
+        ticking = false;
+        ran = 0;
+        finish();
+    }
+
     /** Logic.reset fires this when it unloads a map, as the host command does before loading one. */
     private void onReset() {
         if (asked > 0) {
