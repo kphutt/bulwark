@@ -9,7 +9,26 @@ from typing import Any
 import pytest
 
 from bulwark_mindustry import client, envelope, framing
-from bulwark_mindustry.client import BridgeClient, Building, Core, Observation, Wave
+from bulwark_mindustry.client import (
+    BridgeClient,
+    Building,
+    ComingWave,
+    Core,
+    Enemy,
+    Observation,
+    Unit,
+    Wave,
+)
+
+
+def coming(first: int) -> list[dict[str, Any]]:
+    """Ten coming waves from wave `first`: two daggers and a flare in the first, none after."""
+    waves: list[dict[str, Any]] = [{"number": first + i, "enemies": []} for i in range(10)]
+    waves[0]["enemies"] = [
+        {"type": "dagger", "team": "crux", "count": 2},
+        {"type": "flare", "team": "crux", "count": 1},
+    ]
+    return waves
 
 
 def sample() -> dict[str, Any]:
@@ -17,7 +36,7 @@ def sample() -> dict[str, Any]:
     return {
         "tick": 240,
         "team": "sharded",
-        "wave": {"number": 1, "countdown_ticks": 7080, "counting": True},
+        "wave": {"number": 1, "countdown_ticks": 7080, "counting": True, "coming": coming(1)},
         "core": {
             "block": "core-shard",
             "x": 50,
@@ -45,7 +64,17 @@ def sample() -> dict[str, Any]:
                 "team": "derelict",
             },
         ],
+        "units": [
+            {"type": "dagger", "x": 10.5, "y": -0.25, "health": 130.0, "team": "crux"},
+            {"type": "dagger", "x": 3.0, "y": 20.0, "health": 130.0, "team": "crux"},
+            {"type": "flare", "x": 3.0, "y": 20.0, "health": 70.0, "team": "crux"},
+            {"type": "flare", "x": 3.0, "y": 20.0, "health": 70.0, "team": "crux"},
+            {"type": "mono", "x": 3.0, "y": 20.0, "health": 100, "team": "sharded"},
+        ],
     }
+
+
+COMING = tuple(ComingWave(number=n, enemies=()) for n in range(2, 11))
 
 
 def test_a_full_result_reads_into_an_observation() -> None:
@@ -53,7 +82,21 @@ def test_a_full_result_reads_into_an_observation() -> None:
     assert observation == Observation(
         tick=240,
         team="sharded",
-        wave=Wave(number=1, countdown_ticks=7080, counting=True),
+        wave=Wave(
+            number=1,
+            countdown_ticks=7080,
+            counting=True,
+            coming=(
+                ComingWave(
+                    number=1,
+                    enemies=(
+                        Enemy(type="dagger", team="crux", count=2),
+                        Enemy(type="flare", team="crux", count=1),
+                    ),
+                ),
+                *COMING,
+            ),
+        ),
         core=Core(
             block="core-shard", x=50, y=40, health=1100.0, items={"copper": 300, "lead": 200}
         ),
@@ -62,6 +105,13 @@ def test_a_full_result_reads_into_an_observation() -> None:
             Building(block="core-shard", x=50, y=40, rotation=0, health=1100.0, team="sharded"),
             Building(block="conveyor", x=51, y=40, rotation=3, health=45.0, team="sharded"),
             Building(block="copper-wall", x=0, y=90, rotation=0, health=1.5, team="derelict"),
+        ),
+        units=(
+            Unit(type="dagger", x=10.5, y=-0.25, health=130.0, team="crux"),
+            Unit(type="dagger", x=3.0, y=20.0, health=130.0, team="crux"),
+            Unit(type="flare", x=3.0, y=20.0, health=70.0, team="crux"),
+            Unit(type="flare", x=3.0, y=20.0, health=70.0, team="crux"),
+            Unit(type="mono", x=3.0, y=20.0, health=100.0, team="sharded"),
         ),
     )
 
@@ -83,11 +133,14 @@ def test_a_team_with_no_core_and_no_buildings_reads() -> None:
     result = sample()
     result["core"] = None
     result["buildings"] = []
-    result["wave"] = {"number": 7, "countdown_ticks": 0, "counting": False}
+    result["units"] = []
+    result["wave"] = {"number": 7, "countdown_ticks": 0, "counting": False, "coming": coming(7)}
     observation = client.parse_observation(result)
     assert observation.core is None
     assert observation.buildings == ()
-    assert observation.wave == Wave(number=7, countdown_ticks=0, counting=False)
+    assert observation.units == ()
+    assert observation.wave.number == 7
+    assert [w.number for w in observation.wave.coming] == list(range(7, 17))
 
 
 def test_a_core_with_no_items_reads() -> None:
@@ -161,7 +214,8 @@ BAD_RESULTS: list[tuple[str, Any, str]] = [
     ("not an object", [], "result must be an object"),
     ("null", None, "result must be an object"),
     ("no tick", remove(("tick",)), "result must be an object with the members"),
-    ("extra member", add((), "units"), "result must be an object with the members"),
+    ("extra member", add((), "paths"), "result must be an object with the members"),
+    ("no units", remove(("units",)), "result must be an object with the members"),
     ("members out of order", reorder(()), "result must be an object with the members"),
     ("negative tick", change(("tick",), -1), "tick must be a whole number"),
     ("fractional tick", change(("tick",), 1.0), "tick must be a whole number"),
@@ -175,6 +229,29 @@ BAD_RESULTS: list[tuple[str, Any, str]] = [
     ("negative countdown", change(("wave", "countdown_ticks"), -1), "countdown_ticks must be"),
     ("float countdown", change(("wave", "countdown_ticks"), 7.5), "countdown_ticks must be"),
     ("counting as a number", change(("wave", "counting"), 1), "counting must be true or false"),
+    ("no coming", remove(("wave", "coming")), "wave must be an object with"),
+    ("coming not a list", change(("wave", "coming"), {}), "coming must be an array, got"),
+    (
+        "nine coming",
+        change(("wave", "coming"), coming(1)[:9]),
+        "wave coming must be an array of 10",
+    ),
+    ("eleven coming", change(("wave", "coming"), coming(1) + coming(11)[:1]), "array of 10"),
+    ("coming not an object", change(("wave", "coming", 3), 4), "coming wave 3 must be an object"),
+    ("coming extra", add(("wave", "coming", 0), "ticks"), "coming wave 0 must be an object with"),
+    ("coming reordered", reorder(("wave", "coming", 0)), "coming wave 0 must be an object with"),
+    ("coming starts late", change(("wave", "coming"), coming(2)), "coming wave 0 number must be 1"),
+    ("coming skips", change(("wave", "coming", 5, "number"), 7), "coming wave 5 number must be 6"),
+    ("coming bool", change(("wave", "coming", 0, "number"), True), "wave 0 number must be a whole"),
+    ("enemies not a list", change(("wave", "coming", 0, "enemies"), {}), "enemies must be an arr"),
+    ("enemy not an object", change(("wave", "coming", 0, "enemies", 1), 1), "enemy 1 must be an"),
+    ("enemy reordered", reorder(("wave", "coming", 0, "enemies", 0)), "enemy 0 must be an object"),
+    ("enemy extra", add(("wave", "coming", 0, "enemies", 1), "shields"), "enemy 1 must be an obj"),
+    ("enemy no type", change(("wave", "coming", 0, "enemies", 0, "type"), ""), "enemy 0 type"),
+    ("enemy no team", change(("wave", "coming", 0, "enemies", 0, "team"), 3), "enemy 0 team"),
+    ("enemy zero", change(("wave", "coming", 0, "enemies", 0, "count"), 0), "count must be above"),
+    ("enemy negative", change(("wave", "coming", 0, "enemies", 1, "count"), -1), "count must be a"),
+    ("enemy float", change(("wave", "coming", 0, "enemies", 1, "count"), 1.0), "count must be a"),
     ("core not an object", change(("core",), []), "core must be an object"),
     ("core missing items", remove(("core", "items")), "core must be an object with"),
     ("core members out of order", reorder(("core",)), "core must be an object with"),
@@ -202,6 +279,16 @@ BAD_RESULTS: list[tuple[str, Any, str]] = [
     ("bool rotation", change(("buildings", 0, "rotation"), True), "rotation must be a whole"),
     ("null health", change(("buildings", 1, "health"), None), "building 1 health must be a num"),
     ("empty team", change(("buildings", 2, "team"), ""), "building 2 team must be a non-empty"),
+    ("units not a list", change(("units",), {}), "units must be an array"),
+    ("unit not an object", change(("units", 0), "dagger"), "unit 0 must be an object"),
+    ("unit missing health", remove(("units", 1, "health")), "unit 1 must be an object with"),
+    ("unit reordered", reorder(("units", 2)), "unit 2 must be an object with"),
+    ("unit extra", add(("units", 4), "shield"), "unit 4 must be an object with"),
+    ("unit empty type", change(("units", 0, "type"), ""), "unit 0 type must be a non-empty"),
+    ("unit string x", change(("units", 0, "x"), "10.5"), "unit 0 x must be a number"),
+    ("unit bool y", change(("units", 0, "y"), False), "unit 0 y must be a number"),
+    ("unit null health", change(("units", 3, "health"), None), "unit 3 health must be a number"),
+    ("unit empty team", change(("units", 4, "team"), ""), "unit 4 team must be a non-empty"),
 ]
 
 
@@ -233,6 +320,75 @@ def swap_buildings(first: int, second: int) -> dict[str, Any]:
 )
 def test_buildings_out_of_tile_order_are_refused(result: dict[str, Any]) -> None:
     with pytest.raises(envelope.ProtocolError, match="buildings must be in tile order"):
+        client.parse_observation(result)
+
+
+def test_units_on_one_spot_sort_by_type_before_team() -> None:
+    result = sample()
+    result["units"][1]["team"] = "sharded"
+    units = client.parse_observation(result).units
+    assert [(u.type, u.team) for u in units[1:3]] == [("dagger", "sharded"), ("flare", "crux")]
+
+
+def test_units_may_stand_off_the_map_and_between_tiles() -> None:
+    # An air unit can stand up to a tile past the map's edge, so x and y can be below 0.
+    unit = client.parse_observation(sample()).units[0]
+    assert (unit.x, unit.y) == (10.5, -0.25)
+    assert isinstance(client.parse_observation(sample()).units[4].health, float)
+
+
+def swap_units(first: int, second: int) -> dict[str, Any]:
+    result = sample()
+    units = result["units"]
+    units[first], units[second] = units[second], units[first]
+    return result
+
+
+def unit_field(index: int, name: str, value: Any) -> dict[str, Any]:
+    return change(("units", index, name), value)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(swap_units(0, 1), id="a higher row before a lower one"),
+        pytest.param(unit_field(1, "x", 3.5), id="a higher column before a lower one, same row"),
+        pytest.param(swap_units(1, 2), id="a later type before an earlier one, same tile"),
+        pytest.param(unit_field(2, "team", "sharded"), id="a later team first, same type"),
+        pytest.param(unit_field(2, "health", 71.0), id="more health first, same team"),
+    ],
+)
+def test_units_out_of_order_are_refused(result: dict[str, Any]) -> None:
+    with pytest.raises(envelope.ProtocolError, match="units must be sorted by y, x, type, team"):
+        client.parse_observation(result)
+
+
+def enemies(*pairs: tuple[str, str]) -> dict[str, Any]:
+    result = sample()
+    result["wave"]["coming"][0]["enemies"] = [
+        {"type": kind, "team": team, "count": 1} for kind, team in pairs
+    ]
+    return result
+
+
+def test_enemies_sort_by_type_before_team() -> None:
+    pairs = [("dagger", "crux"), ("dagger", "sharded"), ("flare", "crux")]
+    wave = client.parse_observation(enemies(*pairs)).wave
+    assert [(e.type, e.team) for e in wave.coming[0].enemies] == pairs
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(enemies(("flare", "crux"), ("dagger", "crux")), id="a later type first"),
+        pytest.param(enemies(("dagger", "sharded"), ("dagger", "crux")), id="a later team first"),
+        pytest.param(enemies(("dagger", "crux"), ("dagger", "crux")), id="one pair twice"),
+    ],
+)
+def test_enemies_out_of_order_are_refused(result: dict[str, Any]) -> None:
+    with pytest.raises(
+        envelope.ProtocolError, match="enemies must be sorted by type and then team"
+    ):
         client.parse_observation(result)
 
 

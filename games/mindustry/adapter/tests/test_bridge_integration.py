@@ -426,9 +426,12 @@ def wait_for_no_game(bridge: BridgeClient) -> None:
         try:
             bridge.step(1)
         except client.RemoteError as error:
-            assert error.code == client.NO_GAME
-            assert "No map is loaded" in str(error)
-            return
+            # A step that starts just before the stop ends with the map-ended error. The next
+            # step sees no map.
+            if error.code != client.MAP_ENDED:
+                assert error.code == client.NO_GAME
+                assert "No map is loaded" in str(error)
+                return
         assert time.monotonic() < deadline, "the server never stopped its map"
         time.sleep(0.1)
 
@@ -597,3 +600,172 @@ def test_observe_with_no_map_is_refused(
     assert "nothing to observe" in str(caught.value)
     host_again(mindustry_server, bridge)
     assert bridge.observe().core is not None
+
+
+# ---- units and the coming waves ----
+
+UNIT_FIELDS = ["type", "x", "y", "health", "team"]
+
+_script_count = 0
+
+
+def run_script(mindustry_server: RunningServer, script: str) -> str:
+    """Run JavaScript in the server's console, wait until it has run, and return the value of
+    its last statement. No statement but the last may hold a semicolon inside a string.
+
+    The console runs each command on the game thread, between frames, so the bridge's next
+    request sees what the script did. No tick runs, because the game stays paused.
+    """
+    global _script_count
+    _script_count += 1
+    marker = f"bulwark-script-{_script_count}"
+    seen = len(mindustry_server.log)
+    # The console logs the value of the script's last statement, so the marker goes in front.
+    *body, last = script.split(";")
+    console(mindustry_server, "js " + ";".join([*body, f' "{marker} " + ({last.strip()})']))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        for line in mindustry_server.log[seen:]:
+            if marker in line:
+                return line.split(marker, 1)[1].strip()
+        time.sleep(0.05)
+    tail = "".join(mindustry_server.log[-20:])
+    pytest.fail(f"the script never finished. Last lines of the server's log:\n{tail}")
+
+
+def unit_counts(observation: client.Observation) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    for unit in observation.units:
+        counts[unit.type, unit.team] = counts.get((unit.type, unit.team), 0) + 1
+    return counts
+
+
+def enemy_counts(wave: client.ComingWave) -> dict[tuple[str, str], int]:
+    return {(enemy.type, enemy.team): enemy.count for enemy in wave.enemies}
+
+
+def step_into_the_wave(bridge: BridgeClient) -> tuple[client.Observation, client.Observation]:
+    """Observe, step to the tick that runs the next wave, and observe again."""
+    before = bridge.observe()
+    assert before.wave.counting, before.wave
+    bridge.step(before.wave.countdown_ticks)
+    after = bridge.observe()
+    assert after.wave.number == before.wave.number + 1
+    return before, after
+
+
+def test_the_first_wave_brings_the_enemies_the_coming_list_named(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        # A fresh map, so the wave is the first and no unit is on the field yet.
+        host(mindustry_server, bridge, server.DEFAULT_MAP)
+        before, after = step_into_the_wave(bridge)
+        assert before.wave.number == 1
+        assert before.units == ()
+        first = before.wave.coming[0]
+        assert first.number == 1
+        # Fork's wave rules give its first wave one dagger at each of its two spawn points.
+        assert enemy_counts(first) == {("dagger", "crux"): 2}
+        # The units on the field now are exactly the wave's enemies, with all four fields.
+        assert unit_counts(after) == enemy_counts(first)
+        for unit in bridge.call("observe")["units"]:
+            assert list(unit) == UNIT_FIELDS, unit
+            assert isinstance(unit["x"], float), unit
+            assert isinstance(unit["health"], float), unit
+        for unit in after.units:
+            assert unit.health > 0
+            assert unit.team == "crux"
+        # The list moves on by one wave, and the waves after it stay as they were.
+        assert after.wave.coming[: client.COMING_WAVES - 1] == before.wave.coming[1:]
+        assert after.wave.coming[0].number == 2
+
+
+def test_the_coming_list_counts_flyers_teams_and_spawn_filters(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        host(mindustry_server, bridge, server.DEFAULT_MAP)
+        try:
+            # Five groups in place of Fork's own: 3 flares, a dagger on the sharded team, a
+            # dagger at the first spawn point only, a dagger anywhere, and a mace that starts
+            # one wave later. Fork has two spawn points.
+            groups = run_script(
+                mindustry_server,
+                "var flares = new SpawnGroup(UnitTypes.flare); flares.unitAmount = 3; "
+                "var ours = new SpawnGroup(UnitTypes.dagger); ours.team = Team.sharded; "
+                "var one = new SpawnGroup(UnitTypes.dagger); "
+                "one.spawn = Vars.spawner.getSpawns().get(0).pos(); "
+                "var any = new SpawnGroup(UnitTypes.dagger); "
+                "var late = new SpawnGroup(UnitTypes.mace); late.begin = 1; "
+                "Vars.state.rules.spawns = Seq.with(flares, ours, one, any, late); "
+                "Vars.state.rules.spawns.size",
+            )
+            assert groups == "5"
+            before, after = step_into_the_wave(bridge)
+            first, second = before.wave.coming[0], before.wave.coming[1]
+            assert first.enemies == (
+                client.Enemy(type="dagger", team="crux", count=3),
+                client.Enemy(type="dagger", team="sharded", count=2),
+                client.Enemy(type="flare", team="crux", count=6),
+            )
+            assert enemy_counts(second) == {**enemy_counts(first), ("mace", "crux"): 2}
+            assert unit_counts(after) == enemy_counts(first)
+        finally:
+            host_again(mindustry_server, bridge)
+
+
+def test_units_come_in_the_same_order_whatever_order_they_spawned_in(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    clear = "Groups.unit.copy(new Seq()).each(u => u.remove()); Groups.unit.size()"
+    # Two units on one spot, a twin of one of them, and one a row further up. Each spawn order
+    # gives the units new ids and a new place in the game's own unit list.
+    spawns = [
+        "UnitTypes.flare.spawn(Team.crux, 400, 480)",
+        "UnitTypes.dagger.spawn(Team.crux, 400, 480)",
+        "UnitTypes.dagger.spawn(Team.crux, 400, 480)",
+        "UnitTypes.dagger.spawn(Team.sharded, 404, 472)",
+    ]
+    try:
+        replies = []
+        for order in (spawns, spawns[::-1]):
+            assert run_script(mindustry_server, clear) == "0"
+            assert run_script(mindustry_server, "; ".join([*order, "Groups.unit.size()"])) == "4"
+            replies.append(bridge.call("observe")["units"])
+        assert json.dumps(replies[0]) == json.dumps(replies[1])
+        units = client.parse_observation(bridge.call("observe")).units
+        assert [(u.type, u.team, u.x, u.y) for u in units] == [
+            ("dagger", "sharded", 50.5, 59.0),
+            ("dagger", "crux", 50.0, 60.0),
+            ("dagger", "crux", 50.0, 60.0),
+            ("flare", "crux", 50.0, 60.0),
+        ]
+    finally:
+        run_script(mindustry_server, clear)
+
+
+def test_with_waves_off_the_list_still_names_what_a_forced_wave_spawns(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        host(mindustry_server, bridge, server.DEFAULT_MAP)
+        try:
+            # With waves off, WaveSpawner spawns no ground units at the map's spawn points, but
+            # still spawns air units there. So this tells the two kinds of spawn point apart.
+            run_script(
+                mindustry_server,
+                "var flares = new SpawnGroup(UnitTypes.flare); "
+                "var daggers = new SpawnGroup(UnitTypes.dagger); "
+                "Vars.state.rules.spawns = Seq.with(flares, daggers); "
+                "Vars.state.rules.waves = false; Vars.state.rules.spawns.size",
+            )
+            before = bridge.observe()
+            assert not before.wave.counting
+            assert enemy_counts(before.wave.coming[0]) == {("flare", "crux"): 2}
+            # The server's runwave command runs the wave the same way.
+            assert run_script(mindustry_server, "Vars.logic.runWave(); Vars.state.wave") == "2"
+            after = bridge.observe()
+            assert unit_counts(after) == enemy_counts(before.wave.coming[0])
+        finally:
+            host_again(mindustry_server, bridge)
