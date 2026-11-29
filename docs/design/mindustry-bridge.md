@@ -90,7 +90,7 @@ Seeding the random sources is not the whole of a repeatable run. These parts of 
 - The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
 - Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs.
 
-The measurement below found the first of these at work. It saw no sign of the other two.
+The measurement below found the first of these at work. In the runs it made, it saw no sign of the other two.
 
 ### Does a seeded run repeat
 
@@ -98,12 +98,12 @@ No. Two runs with the same map, seed and actions give the same observations, byt
 
 The measurement is `python -m bulwark_mindustry.repeat`, run with the pinned JDK on PATH. Each run is a `reset` on Fork in survival mode, then four `place` messages at fixed ticks, then steps of 30 ticks to tick 45,000, with an `observe` after every step. The places build two mechanical drills on the copper ore beside the core, each feeding copper to a duo next to it, so the duos have ammunition. Fork's first wave spawns at tick 14,400 and another every 7,200 ticks, so five waves spawn within a run. Their daggers walk from Fork's two spawn points to the core, and the duos and the builder shoot them. The script compares each step by a SHA-256 of the observation, written out again with its members in order and no spaces, and by the replies to the places sent before it. For each pair of runs it prints the first step that differs, and each differing field with its value in both runs.
 
-The script starts two servers, one after the other. On each one it does two runs of each of the seeds 1, 2 and 3. It compares the two runs of a seed on the same server, and each run with the run in the same place on the other server. That makes 6 pairs in one process and 6 pairs across two processes. It was run twice, on the machine under [Measured speed](#measured-speed), for 24 pairs in all.
+The script starts two servers, one after the other. On each one it does two runs of each of the seeds 1, 2 and 3. It compares the two runs of a seed on the same server, and each run with the run in the same place on the other server. That makes 6 pairs in one process and 6 pairs across two processes. It was run three times, on the machine under [Measured speed](#measured-speed), for 36 pairs in all.
 
 | Pairs | Repeated to the end | First step that differs |
 |---|---|---|
-| Two runs on one server: 12 | 0 | Between tick 14,460 and tick 18,870 |
-| Two runs on two servers: 12 | 0 | Between tick 14,460 and tick 18,690 |
+| Two runs on one server: 18 | 0 | Between tick 14,460 and tick 18,900 |
+| Two runs on two servers: 18 | 0 | Between tick 14,460 and tick 18,870 |
 
 In every pair, every step before that one is the same. At that step, exactly four fields differ: the `x` and `y` of the two daggers of wave 1, one from each spawn point, by up to about 1.7 tiles. The core, its items, every building, the builder and the wave timer are the same. Two runs on one server differ in the same way as two runs on two servers. In a shorter trial, of 30,000 ticks, one pair of runs on one server did repeat at every step. So whether two runs differ, and when, is down to timing, not to the seed.
 
@@ -129,8 +129,8 @@ When the core falls, the server's own game over handler, `ServerControl.gameOver
 
 #### What a run can rely on
 
-- A reset gives the same first observation every time, on one server or on two.
-- Every step repeats exactly until a ground unit of the wave team first needs a flow field. On Fork, that is when wave 1 spawns, at tick 14,400.
+- A reset gave the same first observation in every pair, on one server or on two.
+- In every pair, every step repeated exactly until a ground unit of the wave team first needed a flow field. On Fork, that is when wave 1 spawns, at tick 14,400.
 - From then on, the positions of the wave's ground units can differ, and so can everything that follows from them: what they shoot, what falls, and when the core falls.
 - So a seeded run does not repeat. Comparing two runs, or replaying one, is only exact up to the first wave.
 
