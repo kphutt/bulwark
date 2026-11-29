@@ -249,11 +249,10 @@ The observation in that reply is cut short for reading: its `coming` list holds 
 The plugin runs these steps on the game thread, in this order, in Mindustry v160.8. The [bridge doc](../../docs/design/mindustry-bridge.md#seeding) lists every random source in the game and says why each one is or is not here.
 
 1. It checks the params and finds the map. In attack mode, it checks that the map has a core of the wave team. A request that fails a check is refused here, before anything changes.
-2. It cancels the next map that a game over scheduled, with `ServerControl.cancelPlayTask`, so the server's timer cannot replace the run's map.
-3. It ends any step, pauses the game and runs `Logic.reset`, which unloads the old map.
-4. It sets the game's counters and seeds, as the next table lists, before the map loads, because loading a map can draw random numbers.
-5. It loads the map with `World.loadMap`, applies the mode and the map's rules, and starts the game with `Logic.play`, the way the `host` command does. It does not open the game's own network port, which `host` does. The bridge needs none.
-6. It seeds the physics worlds that the map's load made, pauses the game, and reads the observation.
+2. It ends any step, pauses the game and runs `Logic.reset`, which unloads the old map.
+3. It sets the game's counters and seeds, as the next table lists, before the map loads, because loading a map can draw random numbers.
+4. It loads the map with `World.loadMap`, applies the mode and the map's rules, and starts the game with `Logic.play`, the way the `host` command does. It does not open the game's own network port, which `host` does. The bridge needs none.
+5. It seeds the physics worlds that the map's load made, pauses the game, and reads the observation.
 
 | What | Set to |
 |---|---|
@@ -329,7 +328,9 @@ In Mindustry v160.8, every game over fires a `GameOverEvent`, which names the wi
 - `Logic.checkGameState` runs at the end of each `Logic.update`. Outside attack mode, it calls a game over won by the wave team, `Rules.waveTeam`, once the agent's team has no core left, and one won by the agent's team once the map's `Rules.winWave` is reached with no enemy left. In attack mode, it calls one once at most one team has a core, or the agent's team has none, won by the first active team that still has a core, or by `derelict` if none has. It runs while the game is paused, too, so a core destroyed between two steps, such as by a console script, ends the game in a frame that runs no tick. The next step then runs no ticks and reports it.
 - The server's `gameover` console command fires one, won by the wave team.
 
-The plugin keeps the first game over's winner until `Logic.reset` unloads the map. Every map load runs it first: a [reset](#reset), the server's `host` command, and the server's own next map after a game over. A game over whose event names no winner counts as won by `"derelict"`, the team Mindustry names when no team is left. After a game over, the server's own handler, `ServerControl.gameOverListener`, still loads its next map after `roundExtraTime` seconds of wall-clock time. If it loads before the next step, that step runs on the new map and reports a game that is not over, at a tick that starts again near 0.
+The plugin keeps the first game over's winner until `Logic.reset` unloads the map. Every map load runs it first: a [reset](#reset) and the server's `host` command. A game over whose event names no winner counts as won by `"derelict"`, the team Mindustry names when no team is left.
+
+After a game over, the map stays loaded and paused at the tick the game ended in, until the next `reset`, however long the wait. Mindustry's server has its own game over handler, `ServerControl.gameOverListener`, which loads the server's next map `roundExtraTime` seconds of wall-clock time later, 12 by default, or closes the server and unloads the map when it has no next map. The plugin sets that field to null when it starts, and the server's `GameOverEvent` handler skips a null listener. Nothing else in the server loads a map by itself, so the server's `roundExtraTime` setting has no effect while the plugin runs. So the map changes only on a `reset`, from any connection, or on the console's `stop` and `host` commands.
 
 The game over is in the step reply, not in the [observation](#observe), for three reasons. The step is the request that runs the ticks the game ends in, so its reply can say both when the game ended and that it did. An adapter learns of the game over from the reply it already reads, with no extra request. And the observation stays a picture of the game's state, which a run compares byte for byte, while the game over is an event in the run.
 

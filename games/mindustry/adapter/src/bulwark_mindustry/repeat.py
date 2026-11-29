@@ -222,8 +222,8 @@ def play(
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
         observation = replies[-1].result
         if not isinstance(observation, dict) or observation.get("tick") != tick:
-            # The observe is normally served in the same frame as the end of the step, before a
-            # timer can load another map, but check rather than trust that.
+            # The observe is normally served in the same frame as the end of the step, before the
+            # server's console could load another map, but check rather than trust that.
             return Run(seed, tuple(steps), f"the observe after tick {tick} was of another tick")
         steps.append(Step(tick, places, observation, digest(observation)))
     return Run(seed, tuple(steps), None)
@@ -259,8 +259,8 @@ def repeats(left: Run, right: Run) -> bool:
 def differ_in_a_shared_step(left: Run, right: Run) -> bool:
     """Whether two runs differ at a step both of them have.
 
-    Runs that match at every shared step but stop at different steps, such as when the server's
-    game over timer fires at a different tick in each, have no answer rather than a difference.
+    Runs that match at every shared step but stop at different steps, such as when one run's game
+    ends sooner, have no answer rather than a difference.
     """
     divergence = first_divergence(left, right)
     return divergence is not None and divergence.fields != ("steps.length",)

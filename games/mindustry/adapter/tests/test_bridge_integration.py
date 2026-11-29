@@ -627,9 +627,6 @@ UNIT_FIELDS = ["type", "x", "y", "health", "team"]
 
 _script_count = 0
 
-ANSI_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
-"""A colour code, which the server writes into its log when its terminal shows colour."""
-
 
 def run_script(mindustry_server: RunningServer, script: str) -> str:
     """Run JavaScript in the server's console, wait until it has run, and return the value of
@@ -649,8 +646,8 @@ def run_script(mindustry_server: RunningServer, script: str) -> str:
     while time.monotonic() < deadline:
         for line in mindustry_server.log[seen:]:
             if marker in line:
-                # The server colours its log when the terminal allows, so drop the colour codes.
-                return ANSI_COLOUR.sub("", line.split(marker, 1)[1]).strip()
+                # The session's log has no colour codes left: conftest.py takes them out.
+                return line.split(marker, 1)[1].strip()
         time.sleep(0.05)
     tail = "".join(mindustry_server.log[-20:])
     pytest.fail(f"the script never finished. Last lines of the server's log:\n{tail}")

@@ -8,7 +8,6 @@ test_bridge_integration.py expect.
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -170,29 +169,6 @@ def test_a_reset_loads_a_map_when_none_is_loaded(
     wait_for_no_game(bridge)
     assert bridge.reset(MAP, 5).observation.tick == 0
     assert bridge.step(1).tick == 1
-
-
-def test_a_reset_cancels_the_next_map_a_game_over_scheduled(
-    mindustry_server: RunningServer, bridge: BridgeClient
-) -> None:
-    # After a game over, the server loads its next map on a timer. A reset must not be undone by
-    # it. If the timer's map loaded, the tick would start again from 0.
-    console(mindustry_server, "config roundExtraTime 1")
-    try:
-        run_script(mindustry_server, "Events.fire(new EventType.GameOverEvent(Team.crux)); 1")
-        bridge.reset(MAP, 0)
-        assert bridge.step(100).tick == 100
-        time.sleep(2.5)
-        assert bridge.step(1).tick == 101
-        # The reset also ends the server's wait for that next map, so a later game over is
-        # handled again: the server logs it and schedules a map.
-        seen = len(mindustry_server.log)
-        run_script(mindustry_server, "Events.fire(new EventType.GameOverEvent(Team.crux)); 1")
-        assert any("Game over!" in line for line in mindustry_server.log[seen:])
-    finally:
-        # Cancel that map, and leave the launcher's map loaded.
-        bridge.reset(MAP, 0)
-        console(mindustry_server, "config roundExtraTime 12")
 
 
 # ---- the random sources ----
