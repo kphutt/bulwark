@@ -8,7 +8,7 @@ its only building. See conftest.py for the command that runs them.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -63,6 +63,26 @@ def wait_for_a_step(bridge: BridgeClient) -> None:
         time.sleep(0.1)
 
 
+_js_runs = 0
+
+
+def run_js(mindustry_server: RunningServer, script: str) -> None:
+    """Run JavaScript in the server's console, and wait until it has run.
+
+    Mindustry's console runs a script on the game thread and logs its value, so the script ends
+    with a marker string and this waits for the marker in the log.
+    """
+    global _js_runs
+    _js_runs += 1
+    marker = f"bulwark-js-{_js_runs}"
+    seen = len(mindustry_server.log)
+    console(mindustry_server, f"js {script}; '{marker}'")
+    deadline = time.monotonic() + 10
+    while not any(marker in line for line in mindustry_server.log[seen:]):
+        assert time.monotonic() < deadline, f"the console never ran: {script}"
+        time.sleep(0.05)
+
+
 def at(observation: Observation, x: int, y: int) -> Building | None:
     found = [b for b in observation.buildings if (b.x, b.y) == (x, y)]
     assert len(found) <= 1
@@ -98,7 +118,7 @@ def test_a_turret_by_the_core_is_built_over_game_time_and_paid_for(fresh: Bridge
     assert core_of(unchanged).items == core.items
 
     # Step one tick at a time, so the observations catch every stage of a build that is short.
-    seen = build_after_place(fresh, x, y, "duo", step_ticks=1)
+    seen = build_after_place(fresh, x, y, "duo", step_ticks=1, deadline_ticks=1200)
     # While it is built, the tile holds Mindustry's construction block for a 1 by 1 block.
     sites = [o for o in seen if (b := at(o, x, y)) is not None and b.block == "build1"]
     assert sites, "the duo was never seen under construction"
@@ -117,18 +137,23 @@ def test_a_turret_by_the_core_is_built_over_game_time_and_paid_for(fresh: Bridge
 
 
 def build_after_place(
-    bridge: BridgeClient, x: int, y: int, block: str, step_ticks: int = STEP_TICKS
+    bridge: BridgeClient,
+    x: int,
+    y: int,
+    block: str,
+    step_ticks: int = STEP_TICKS,
+    deadline_ticks: int = BUILD_DEADLINE_TICKS,
 ) -> list[Observation]:
     """Step until the block at (x, y) is built, for a plan already placed."""
     seen: list[Observation] = []
-    for _ in range(BUILD_DEADLINE_TICKS // step_ticks):
+    for _ in range(deadline_ticks // step_ticks):
         bridge.step(step_ticks)
         observation = bridge.observe()
         seen.append(observation)
         building = at(observation, x, y)
         if building is not None and building.block == block:
             return seen
-    pytest.fail(f"{block} at ({x}, {y}) was not built within {BUILD_DEADLINE_TICKS} ticks")
+    pytest.fail(f"{block} at ({x}, {y}) was not built within {deadline_ticks} ticks")
 
 
 def test_a_placement_the_core_cannot_afford_is_refused_with_a_reason(fresh: BridgeClient) -> None:
@@ -178,6 +203,64 @@ def test_a_placement_past_the_edge_of_the_map_is_refused(fresh: BridgeClient) ->
     )
 
 
+FORK_WALL = (115, 21, "salt-wall")
+"""A tile of Fork that holds a static wall, which no block can be placed over."""
+
+
+def test_a_placement_on_a_static_wall_is_refused(fresh: BridgeClient) -> None:
+    x, y, wall = FORK_WALL
+    placed = fresh.place("duo", x, y, 0)
+    assert placed.reason == f"duo at ({x}, {y}) would overlap {wall} at ({x}, {y})."
+
+
+@pytest.fixture
+def global_rule(mindustry_server: RunningServer) -> Iterator[Callable[[str, str], None]]:
+    """Set global rules for one test, applied from the next host on, and remove them after it.
+
+    Ask for it after `fresh`, so it removes the rules before `fresh` hosts the map again.
+    """
+    names: list[str] = []
+
+    def add(name: str, value: str) -> None:
+        names.append(name)
+        console(mindustry_server, f"rules add {name} {value}")
+
+    try:
+        yield add
+    finally:
+        for name in names:
+            console(mindustry_server, f"rules remove {name}")
+
+
+def test_the_cost_counts_the_maps_build_cost_multiplier(
+    mindustry_server: RunningServer,
+    fresh: BridgeClient,
+    global_rule: Callable[[str, str], None],
+) -> None:
+    # At 6 times the cost, a duo costs 210 copper, more than the 200 the core holds.
+    global_rule("buildCostMultiplier", "6")
+    restart(mindustry_server, fresh)
+    core = core_of(fresh.observe())
+    placed = fresh.place("duo", core.x + 4, core.y, 0)
+    assert placed.reason == "duo costs 210 copper, but the core has 200."
+    # At 200/35 times the cost, a duo costs exactly the 200 copper the core holds, which is enough.
+    global_rule("buildCostMultiplier", "5.7142857")
+    restart(mindustry_server, fresh)
+    seen = build(fresh, "duo", core.x + 4, core.y, 0)
+    assert "copper" not in core_of(seen[-1]).items
+
+
+def test_a_map_with_infinite_resources_skips_the_cost(
+    mindustry_server: RunningServer,
+    fresh: BridgeClient,
+    global_rule: Callable[[str, str], None],
+) -> None:
+    global_rule("infiniteResources", "true")
+    restart(mindustry_server, fresh)
+    core = core_of(fresh.observe())
+    build(fresh, "lancer", core.x + 4, core.y, 0)
+
+
 def test_a_block_no_player_can_build_is_refused(fresh: BridgeClient) -> None:
     core = core_of(fresh.observe())
     # build1 is the construction site block itself, which is hidden from players.
@@ -217,23 +300,89 @@ def test_a_rotated_block_reports_its_rotation(fresh: BridgeClient) -> None:
 def test_a_damaged_core_reports_its_health_now(
     mindustry_server: RunningServer, fresh: BridgeClient
 ) -> None:
-    before = fresh.observe()
-    full = core_of(before).health
+    full = core_of(fresh.observe()).health
     # Mindustry's console runs JavaScript, and nothing else on Fork damages the core on demand.
-    console(mindustry_server, "js Vars.state.rules.defaultTeam.core().damage(500)")
-    deadline = time.monotonic() + 10
-    while True:
-        observation = fresh.observe()
-        core = core_of(observation)
-        if core.health < full:
-            break
-        assert time.monotonic() < deadline, "the console never damaged the core"
-        time.sleep(0.1)
+    run_js(mindustry_server, "Vars.state.rules.defaultTeam.core().damage(500)")
+    observation = fresh.observe()
+    core = core_of(observation)
     assert 0 < core.health < full
     # The core's entry in buildings reads Building.health too, and the two must agree.
     entry = at(observation, core.x, core.y)
     assert entry is not None
     assert entry.health == core.health
+
+
+def test_a_tile_far_from_the_core_is_built_too(fresh: BridgeClient) -> None:
+    # The builder starts at the core, and its build range is 220 world units, 27.5 tiles. Fork's
+    # tile (111, 72) is 40 tiles from its core at (145, 51), so it is built only if the builder
+    # flies there.
+    core = core_of(fresh.observe())
+    assert (core.x, core.y) == (145, 51)
+    build(fresh, "duo", 111, 72, 0)
+
+
+def test_a_dead_builder_is_replaced(mindustry_server: RunningServer, fresh: BridgeClient) -> None:
+    core = core_of(fresh.observe())
+    build(fresh, "duo", core.x + 4, core.y, 0)
+    run_js(mindustry_server, "Groups.unit.each(function(u){ u.kill() })")
+    fresh.step(60)
+    build(fresh, "duo", core.x + 4, core.y + 2, 0)
+
+
+def test_the_builder_does_not_rebuild_a_destroyed_block_on_its_own(
+    mindustry_server: RunningServer, fresh: BridgeClient
+) -> None:
+    # A destroyed block leaves a plan to rebuild it in the team's data, and the game's BuilderAI
+    # builds those plans unless it only assists. The builder must build only what place asked for.
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y
+    build(fresh, "duo", x, y, 0)
+    run_js(mindustry_server, f"Vars.world.build({x}, {y}).kill()")
+    for _ in range(20):
+        fresh.step(60)
+        assert at(fresh.observe(), x, y) is None
+
+
+def test_a_unit_in_the_way_is_named(mindustry_server: RunningServer, fresh: BridgeClient) -> None:
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y
+    # A dagger is a ground unit, and one of the team's own stands still with no command. The game
+    # finds units through a tree it rebuilds each tick, so run one tick for the tree to hold it.
+    run_js(mindustry_server, f"UnitTypes.dagger.spawn(Team.sharded, {x * 8}, {y * 8})")
+    fresh.step(1)
+    placed = fresh.place("duo", x, y, 0)
+    assert placed.reason == f"A unit is in the way of duo at ({x}, {y})."
+
+
+def test_a_team_with_no_core_cannot_place(
+    mindustry_server: RunningServer, fresh: BridgeClient
+) -> None:
+    core = core_of(fresh.observe())
+    run_js(mindustry_server, "Vars.state.rules.defaultTeam.core().kill()")
+    placed = fresh.place("duo", core.x + 4, core.y, 0)
+    assert placed.reason == "The team has no core, so no unit can build."
+
+
+def test_the_same_block_facing_the_same_way_is_refused(fresh: BridgeClient) -> None:
+    # A conveyor can replace a conveyor, to turn it, but not one facing the same way already.
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y
+    build(fresh, "conveyor", x, y, 1)
+    placed = fresh.place("conveyor", x, y, 1)
+    assert placed.reason == f"The game's placement rules do not allow conveyor at ({x}, {y})."
+
+
+def test_a_team_at_its_unit_cap_gets_no_builder(
+    mindustry_server: RunningServer,
+    fresh: BridgeClient,
+    global_rule: Callable[[str, str], None],
+) -> None:
+    global_rule("unitCapVariable", "false")
+    global_rule("unitCap", "0")
+    restart(mindustry_server, fresh)
+    core = core_of(fresh.observe())
+    placed = fresh.place("duo", core.x + 4, core.y, 0)
+    assert placed.reason == "The team is at its unit cap, so there is no unit to build with."
 
 
 @pytest.mark.parametrize(
@@ -255,6 +404,14 @@ def test_a_damaged_core_reports_its_health_now(
         ),
         ({"block": "duo", "x": 1, "y": 1, "rotation": 4}, "rotation must be at most 3, got 4."),
         ({"block": "duo", "x": 1, "y": 1, "rotation": -1}, "rotation must be at least 0, got -1."),
+        (
+            {"block": "duo", "x": 9_999_999_999_999_999_999, "y": 1, "rotation": 0},
+            "x must be at most 32767, got 9999999999999999999.",
+        ),
+        (
+            {"block": "duo", "x": 1, "y": -9_999_999_999_999_999_999, "rotation": 0},
+            "y must be at least 0, got -9999999999999999999.",
+        ),
         (
             {"block": "duo", "x": 10**30, "y": 1, "rotation": 0},
             f"x must be at most 32767, got {10**30}.",

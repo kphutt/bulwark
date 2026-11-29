@@ -1,13 +1,11 @@
 package bulwark.mindustry;
 
-import arc.Events;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import mindustry.Vars;
 import mindustry.ai.types.BuilderAI;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
-import mindustry.game.EventType.ResetEvent;
 import mindustry.game.Team;
 import mindustry.gen.Unit;
 import mindustry.type.ItemStack;
@@ -51,13 +49,11 @@ final class Construction {
     /** A place request whose params are valid. The block exists, but may not be placeable. */
     record Request(Block block, int x, int y, int rotation) {}
 
-    /** The unit that builds the agent's plans, or null until the first accepted place. */
+    /**
+     * The unit that builds the agent's plans, or null until the first accepted place. A new map
+     * removes every unit, so after one this unit is no longer valid and a new one is made.
+     */
     private Unit builder;
-
-    Construction() {
-        // A new map removes every unit, so forget the builder with the old map.
-        Events.on(ResetEvent.class, event -> builder = null);
-    }
 
     /**
      * Run a place request: refuse it with a reason, or queue its plan on the team's builder.

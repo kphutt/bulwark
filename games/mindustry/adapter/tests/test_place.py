@@ -10,6 +10,8 @@ import pytest
 from bulwark_mindustry import client, envelope, framing
 from bulwark_mindustry.client import BridgeClient, PlaceResult
 
+from .test_client import java_constant
+
 REFUSED = {"accepted": False, "reason": "duo costs 35 copper, but the core has 20."}
 
 
@@ -109,3 +111,10 @@ def test_place_refuses_a_malformed_result(pair: tuple[BridgeClient, socket.socke
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
     with pytest.raises(envelope.ProtocolError, match="members accepted, reason"):
         bridge.place("duo", 1, 2, 0)
+
+
+def test_the_plugin_and_adapter_agree_on_the_largest_coordinate() -> None:
+    # Construction.java sets it to Short.MAX_VALUE, because Mindustry keeps tile coordinates in
+    # shorts.
+    assert java_constant("Construction.java", "MAX_COORDINATE") == "Short.MAX_VALUE"
+    assert client.MAX_COORDINATE == 2**15 - 1
