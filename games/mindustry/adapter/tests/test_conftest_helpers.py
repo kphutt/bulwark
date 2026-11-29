@@ -1,4 +1,4 @@
-"""Unit tests for the helpers in conftest.py, which start no server."""
+"""Unit tests for the waits in conftest.py and test_bridge_integration.py, which start no server."""
 
 from __future__ import annotations
 
