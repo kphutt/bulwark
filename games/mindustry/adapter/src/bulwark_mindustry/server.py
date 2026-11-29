@@ -49,6 +49,10 @@ DEFAULT_MAP = "Fork"
 
 DEFAULT_MODE = "survival"
 
+DEFAULT_GAME_PORT = 6567
+"""Mindustry's own default game port. The launcher sets it on every start, since the server saves
+the port it was last given."""
+
 PACK_DIR = Path(__file__).resolve().parents[3]
 """games/mindustry/, found from this file's place in the repo."""
 
@@ -174,18 +178,17 @@ def install_plugin(plugin_jar: Path, server_dir: Path) -> Path:
 
 
 def server_command(
-    java: str, server_jar: Path, map_name: str, mode: str, game_port: int | None = None
+    java: str, server_jar: Path, map_name: str, mode: str, game_port: int = DEFAULT_GAME_PORT
 ) -> list[str]:
     """Return the command that starts the server and hosts a map.
 
     The server runs its arguments as start-up commands, split at commas. A map name with spaces
-    takes underscores. With a game_port, the server first runs its own `config port` command, so
-    the map is hosted on that port and not on Mindustry's fixed default, 6567.
+    takes underscores. The server first runs its own `config port` command, so the map is hosted
+    on game_port. The command always sends it, because the server saves the port in its settings
+    file: a launch without it would reuse the port an earlier launch set.
     """
     host = f"host {map_name.replace(' ', '_')} {mode}"
-    if game_port is not None:
-        host = f"config port {game_port},{host}"
-    return [java, "-jar", str(server_jar), host]
+    return [java, "-jar", str(server_jar), f"config port {game_port},{host}"]
 
 
 def prepare(
@@ -193,7 +196,7 @@ def prepare(
     mode: str = DEFAULT_MODE,
     server_dir: Path = SERVER_DIR,
     plugin_dir: Path = PLUGIN_DIR,
-    game_port: int | None = None,
+    game_port: int = DEFAULT_GAME_PORT,
 ) -> list[str]:
     """Get the server jar, build and install the plugin, and return the command to start it.
 

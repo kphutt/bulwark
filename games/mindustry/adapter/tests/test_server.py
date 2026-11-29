@@ -111,7 +111,13 @@ def test_install_plugin_copies_into_config_mods(tmp_path: Path) -> None:
 
 def test_server_command_hosts_the_map_with_underscores() -> None:
     command = server.server_command("java", Path("s.jar"), "Ancient Caldera", "survival")
-    assert command == ["java", "-jar", "s.jar", "host Ancient_Caldera survival"]
+    assert command[-1].endswith(",host Ancient_Caldera survival")
+
+
+def test_server_command_without_a_port_resets_the_saved_one_to_6567() -> None:
+    # The server saves the port it was last given, so a launch with no port must set it back.
+    command = server.server_command("java", Path("s.jar"), "Fork", "survival")
+    assert command == ["java", "-jar", "s.jar", "config port 6567,host Fork survival"]
 
 
 def test_server_command_sets_the_game_port_before_hosting() -> None:
