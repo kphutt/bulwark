@@ -63,7 +63,10 @@ final class Json {
         return value;
     }
 
-    /** Write a value made of the types {@link #parse} returns, plus Integer, Long and null. */
+    /**
+     * Write a value made of the types {@link #parse} returns, plus Integer, Long, a finite Float
+     * and null.
+     */
     static String write(Object value) {
         StringBuilder out = new StringBuilder();
         write(out, value);
@@ -75,6 +78,14 @@ final class Json {
             out.append("null");
         } else if (value instanceof Boolean || value instanceof Integer || value instanceof Long) {
             out.append(value);
+        } else if (value instanceof Float number) {
+            float f = number;
+            if (!Float.isFinite(f)) {
+                throw new IllegalArgumentException("cannot write the float " + f + " as JSON");
+            }
+            // Float.toString always writes a digit before and after the point, and its exponent
+            // form, such as 1.0E10, is valid JSON. Its output is fixed for a given JDK.
+            out.append(Float.toString(f));
         } else if (value instanceof Num number) {
             out.append(number.text());
         } else if (value instanceof String string) {

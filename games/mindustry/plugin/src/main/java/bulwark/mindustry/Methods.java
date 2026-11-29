@@ -31,6 +31,7 @@ final class Methods implements Bridge.Handler {
         return switch (call.method()) {
             case "hello" -> hello(call.params());
             case "step" -> clock.step(stepTicks(call.params()));
+            case "observe" -> observe(call.params());
             default -> throw new CallError(Protocol.METHOD_NOT_FOUND,
                     "The plugin has no message named \"" + Protocol.echo(call.method()) + "\".");
         };
@@ -38,13 +39,24 @@ final class Methods implements Bridge.Handler {
 
     /** The protocol version and the Mindustry version, so the adapter can check both. */
     private static Map<String, Object> hello(Map<String, Object> params) throws CallError {
-        if (params != null && !params.isEmpty()) {
-            throw new CallError(Protocol.INVALID_PARAMS, "hello takes no params.");
-        }
+        noParams("hello", params);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("protocol_version", Protocol.VERSION);
         result.put("mindustry_version", Version.buildString());
         return result;
+    }
+
+    /** The game's state: the core, its items, every building and the wave timer. */
+    private static Map<String, Object> observe(Map<String, Object> params) throws CallError {
+        noParams("observe", params);
+        return Observation.read();
+    }
+
+    /** Refuse any params, for a message that takes none. An empty object is the same as none. */
+    private static void noParams(String method, Map<String, Object> params) throws CallError {
+        if (params != null && !params.isEmpty()) {
+            throw new CallError(Protocol.INVALID_PARAMS, method + " takes no params.");
+        }
     }
 
     /** The step's {@code ticks} param: an integer from 1 to {@link Clock#MAX_STEP_TICKS}. */
