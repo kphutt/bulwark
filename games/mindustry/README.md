@@ -28,7 +28,7 @@ The launcher downloads the headless server jar for the Mindustry version it pins
 
 ## Run the integration tests
 
-The integration tests start a real server through the launcher, on a port the OS picks, and talk to the plugin over its socket. They carry the pytest mark `integration`, so a plain pytest run and the git hooks leave them out. Run them from the repo folder with the pinned JDK:
+The integration tests start a real server through the launcher, on ports the OS picks, and talk to the plugin over its socket. The plugin's socket and Mindustry's game port each get their own free port, so two runs on one machine do not collide. They carry the pytest mark `integration`, so a plain pytest run and the git hooks leave them out. Run them from the repo folder with the pinned JDK:
 
 ```sh
 mise exec -- uv run python -m pytest -m integration

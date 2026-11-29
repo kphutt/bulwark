@@ -93,3 +93,10 @@ def test_free_game_port_tries_again_when_the_udp_side_is_taken(
     port = conftest.free_game_port()
     assert len(udp_binds) == 2
     assert port == udp_binds[1]
+
+
+def test_free_game_port_does_not_repeat_a_port_that_is_in_use() -> None:
+    first = conftest.free_game_port()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
+        held.bind(("127.0.0.1", first))
+        assert conftest.free_game_port() != first
