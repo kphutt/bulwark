@@ -173,7 +173,7 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `agent` | The agent's configuration, as the `Recording` gives it |
 | `loop` | `steps_per_decision` and `max_steps` |
 
-The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter that is not an instance of the class the lookup found. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The caller supplies the rest of the record: the core's distribution, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
+The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter whose type is not exactly the class the lookup found. A subclass is refused too, since it can run code from another distribution than the one the record would name. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The caller supplies the rest of the record: the core's distribution, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
 
 ### Finding and building an adapter
 

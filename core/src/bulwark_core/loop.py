@@ -88,9 +88,10 @@ class Recording:
 
     `found` is what `bulwark_core.lookup.find_adapter` returned for the run's game. The record
     takes its `game` and `pack` from it, never from the caller, and the loop refuses an adapter
-    that is not an instance of the class it found, so the record names the code that ran. `run`
-    is the run id, a new one when None. `agent` is the agent's configuration, which the record
-    holds under `settings.agent`. `clock` times the event log's entries.
+    whose type is not exactly the class it found, a subclass included, so the record names the
+    code that ran. `run` is the run id, a new one when None. `agent` is the agent's
+    configuration, which the record holds under `settings.agent`. `clock` times the event log's
+    entries.
     """
 
     runs_dir: Path
@@ -188,11 +189,11 @@ def run_episode(
 
     Raises CannotPauseError, before `reset`, if the adapter reports that the game cannot pause,
     and ValueError, before `reset` too, if the scorer's list of scores is not one the log can
-    hold, or if the run is recorded and the adapter is not an instance of the class the lookup
+    hold, or if the run is recorded and the adapter's type is not exactly the class the lookup
     found. An error from the adapter, the agent or the scorer ends a recorded run with the reason
     `error`, and an interrupt ends it with `stopped`. The loop then raises the error again.
     """
-    if record is not None and not isinstance(adapter, record.found.adapter_class):
+    if record is not None and type(adapter) is not record.found.adapter_class:
         raise ValueError(
             f"the adapter is a {type(adapter).__name__}, not the "
             f"{record.found.adapter_class.__name__} found for the game {record.found.game!r}, so "

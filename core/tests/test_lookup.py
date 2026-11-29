@@ -344,3 +344,49 @@ def test_a_recorded_run_refuses_an_adapter_the_lookup_did_not_find(tmp_path: Pat
         "would name the wrong code"
     )
     assert not (tmp_path / "runs").exists()
+
+
+class Impostor(Found):
+    """A subclass of the found class, which could run code the found pack does not have."""
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
+
+    def reset(self, map: str, seed: int, settings: Mapping[str, Any]) -> ResetResult:
+        raise AssertionError("the loop must refuse the adapter before reset")
+
+    def observe(self) -> bytes:
+        return b""
+
+    def act(self, actions: Sequence[bytes]) -> list[ActionResult]:
+        return []
+
+    def step(self, count: int) -> StepResult:
+        return StepResult(ended=True)
+
+
+def test_a_recorded_run_refuses_a_subclass_of_the_found_class(tmp_path: Path) -> None:
+    found = FoundAdapter("tiny", Distribution("bulwark-tiny", "1.0"), Found)
+    with pytest.raises(ValueError) as caught:
+        run_episode(
+            Impostor(),
+            Idle(),
+            scorer=Ends(),
+            map="room",
+            seed=7,
+            settings={},
+            loop=LoopSettings(steps_per_decision=10),
+            record=Recording(
+                runs_dir=tmp_path / "runs",
+                found=found,
+                core=Distribution("bulwark-core", "0.1.0"),
+                commit=COMMIT,
+                diff=b"",
+                run=RUN,
+            ),
+        )
+    assert str(caught.value) == (
+        "the adapter is a Impostor, not the Found found for the game 'tiny', so the run record "
+        "would name the wrong code"
+    )
+    assert not (tmp_path / "runs").exists()
