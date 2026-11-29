@@ -244,7 +244,7 @@ The proof has three results. Each rests on a test or a measurement in this repo,
 
 ### One wave's full state
 
-On a fresh Fork, the test observes, then steps to the tick that runs wave 1, then observes again. Before the wave, `observe` lists no units. After it, the units on the field are exactly the enemies the `coming` list named for wave 1: two daggers of the enemy team, one at each of Fork's two spawn points. Each unit carries its type, position, health and team. The list then moves on by one wave, and the waves after it stay as they were. The same observation also carries the core's health, position and items, and every building.
+On a fresh Fork, the test observes, then steps to the tick that runs wave 1, then observes again. Before the wave, `observe` lists no units. After it, the units on the field are exactly the enemies the `coming` list named for wave 1: two daggers of the enemy team. The repeat measurement saw one dagger come from each of Fork's two spawn points. Each unit carries its type, position, health and team. The list then moves on by one wave, and the waves after it stay as they were. The same observation also carries the core's health, position and items, and every building.
 
 The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message.
 
@@ -261,11 +261,11 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 ### Speed and seeding
 
 - **Speed.** About 46,000 game ticks per second of wall-clock time, the median of nine runs. [Measured speed](#measured-speed) has the machine and the method.
-- **Seeding.** `reset` seeds every random source the game draws from, but a seeded run does not yet repeat. In all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed. The cause is that the ground pathfinder fills its flow fields on wall-clock time. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurement and the cause. The two fixes are open work, in the next section.
+- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, but a seeded run does not yet repeat. In all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed. The cause is that the ground pathfinder fills its flow fields on wall-clock time. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurement and the cause. The two fixes are open work, in the next section.
 
 ### What the proof leaves open
 
-- The ground pathfinder must build its flow fields on game time before a seeded run can repeat. This is backlog row BW-57 in [bulwark-backlog.md](../../bulwark-backlog.md).
+- The ground pathfinder must build its flow fields on game time before a seeded run can repeat. This is backlog row BW-57.
 - The server loads its next map by itself, on a wall-clock timer, after the core falls. The bridge must stop that. This is backlog row BW-58.
 
 ## Open questions
