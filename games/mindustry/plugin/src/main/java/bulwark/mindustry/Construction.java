@@ -7,6 +7,8 @@ import mindustry.ai.types.BuilderAI;
 import mindustry.content.Blocks;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.Team;
+import mindustry.gen.Building;
+import mindustry.gen.Call;
 import mindustry.gen.Unit;
 import mindustry.type.ItemStack;
 import mindustry.type.UnitType;
@@ -18,8 +20,9 @@ import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /**
- * The {@code place} message: ask the game to build a block under its normal rules. Its section in
- * games/mindustry/protocol.md gives the params, the reply and every reason a placement is refused.
+ * The {@code place}, {@code remove} and {@code rotate} messages: ask the game to build a block, to
+ * deconstruct one, or to turn one, under its normal rules. Each has a section in
+ * games/mindustry/protocol.md that gives the params, the reply and every reason it is refused.
  *
  * <p>In Mindustry v160.8 only a unit builds. {@code ConstructBuild.construct}, the one method that
  * moves a construction site's progress and takes its items from the core, is called only from
@@ -37,6 +40,19 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
  * own and builds only what the agent placed. A new builder is made the first time it is needed, and
  * again whenever the last one has died.
  *
+ * <p>{@code remove} uses the same builder. A player deconstructs by queuing a breaking
+ * {@code BuildPlan}, the one made by {@code new BuildPlan(x, y)}. {@code BuilderComp.updateBuildLogic}
+ * then calls {@code Build.beginBreak} for it, which swaps the building for a construction site,
+ * and each update after that calls {@code ConstructBuild.deconstruct}, which takes the site's
+ * progress down by the builder's speed and pays the core
+ * {@code Rules.deconstructRefundMultiplier} of the block's cost as it goes. So a removal takes
+ * game time and refunds the way the game does.
+ *
+ * <p>{@code rotate} is the player's rotate key: {@code DesktopInput} calls
+ * {@code Call.rotateBlock} for a building that is on the player's team and whose block has both
+ * {@code rotate} and {@code quickRotate} set, and {@code InputHandler.rotateBlock} turns it one
+ * quarter, at once, with no builder and no game time.
+ *
  * <p>Everything here runs on the game thread.
  */
 final class Construction {
@@ -46,6 +62,12 @@ final class Construction {
 
     /** The params place takes, all of them required. */
     private static final String[] PARAMS = {"block", "x", "y", "rotation"};
+
+    /** The params remove takes, all of them required. */
+    private static final String[] TILE_PARAMS = {"x", "y"};
+
+    /** The params rotate takes, all of them required. */
+    private static final String[] ROTATE_PARAMS = {"x", "y", "rotation"};
 
     /** A place request whose params are valid. The block exists, but may not be placeable. */
     record Request(Block block, int x, int y, int rotation) {}
@@ -82,6 +104,125 @@ final class Construction {
         return result;
     }
 
+    /**
+     * Run a remove request: refuse it with a reason, or queue a deconstruct plan on the team's
+     * builder.
+     *
+     * @throws Methods.CallError if a param is wrong or no map is loaded
+     */
+    Map<String, Object> remove(Map<String, Object> params) throws Methods.CallError {
+        checkParams("remove", params, TILE_PARAMS);
+        int x = intParam(params, "x", 0, MAX_COORDINATE);
+        int y = intParam(params, "y", 0, MAX_COORDINATE);
+        if (!Vars.state.isGame()) {
+            throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nothing to remove.");
+        }
+        Team team = Vars.state.rules.defaultTeam;
+        CoreBuild core = firstCore(team);
+        String reason = removalRefusal(x, y, team, core);
+        if (reason != null) {
+            return refused(reason);
+        }
+        Unit unit = builder(team, core);
+        if (unit == null) {
+            return refused("The team is at its unit cap, so there is no unit to build with.");
+        }
+        // A player's plan names the building's own tile, so a tile the building only covers is
+        // turned into it.
+        Tile origin = Vars.world.tileBuilding(x, y);
+        unit.addBuild(new BuildPlan(origin.x, origin.y));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("accepted", true);
+        return result;
+    }
+
+    /**
+     * Why the game would not deconstruct the building on this tile, or null if it would. The
+     * checks are the ones {@code Build.validBreak} makes, named one by one, after the one every
+     * build needs: a core with a unit that can build.
+     */
+    static String removalRefusal(int x, int y, Team team, CoreBuild core) {
+        if (core == null) {
+            return "The team has no core, so no unit can build.";
+        }
+        UnitType unitType = ((CoreBlock) core.block).unitType;
+        if (unitType.buildSpeed <= 0f) {
+            return "The core's unit, " + unitType.name + ", cannot build.";
+        }
+        Tile tile = Vars.world.tile(x, y);
+        if (tile == null) {
+            return "(" + x + ", " + y + ") is past the edge of the map.";
+        }
+        Building building = tile.build;
+        if (building == null) {
+            return "There is no building at (" + x + ", " + y + ") to remove.";
+        }
+        if (!Build.validBreak(team, x, y)) {
+            String at = building.block.name + " at (" + building.tileX() + ", " + building.tileY() + ")";
+            if (!tile.interactable(team)) {
+                return at + " belongs to " + building.team.name + ", so " + team.name + " cannot remove it.";
+            }
+            if (building.block instanceof CoreBlock) {
+                return at + " is the team's core, and the game does not let a team remove it.";
+            }
+            return "The game's rules do not allow removing " + at + ".";
+        }
+        return null;
+    }
+
+    /**
+     * Run a rotate request: refuse it with a reason, or turn the building to face {@code rotation}.
+     * It needs no builder and runs no ticks.
+     *
+     * @throws Methods.CallError if a param is wrong or no map is loaded
+     */
+    Map<String, Object> rotate(Map<String, Object> params) throws Methods.CallError {
+        checkParams("rotate", params, ROTATE_PARAMS);
+        int x = intParam(params, "x", 0, MAX_COORDINATE);
+        int y = intParam(params, "y", 0, MAX_COORDINATE);
+        int rotation = intParam(params, "rotation", 0, 3);
+        if (!Vars.state.isGame()) {
+            throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nothing to rotate.");
+        }
+        Team team = Vars.state.rules.defaultTeam;
+        String reason = rotationRefusal(x, y, team);
+        if (reason != null) {
+            return refused(reason);
+        }
+        Building building = Vars.world.tile(x, y).build;
+        // The game turns a block one quarter per call. Three quarters one way is one the other way.
+        int quarters = Math.floorMod(rotation - building.rotation, 4);
+        for (int i = 0; i < (quarters == 3 ? 1 : quarters); i++) {
+            Call.rotateBlock(null, building, quarters != 3);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("accepted", true);
+        return result;
+    }
+
+    /**
+     * Why the game would not let a player rotate the building on this tile, or null if it would.
+     * The checks are the ones {@code DesktopInput} makes before it calls {@code Call.rotateBlock}.
+     */
+    static String rotationRefusal(int x, int y, Team team) {
+        Tile tile = Vars.world.tile(x, y);
+        if (tile == null) {
+            return "(" + x + ", " + y + ") is past the edge of the map.";
+        }
+        Building building = tile.build;
+        if (building == null) {
+            return "There is no building at (" + x + ", " + y + ") to rotate.";
+        }
+        String at = building.block.name + " at (" + building.tileX() + ", " + building.tileY() + ")";
+        if (!building.interactable(team)) {
+            return at + " belongs to " + building.team.name + ", so " + team.name + " cannot rotate it.";
+        }
+        if (!(building.block.rotate && building.block.quickRotate)) {
+            return at + " cannot be rotated.";
+        }
+        return null;
+    }
+
     private static Map<String, Object> refused(String reason) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("accepted", false);
@@ -91,20 +232,7 @@ final class Construction {
 
     /** Check the params: exactly block, x, y and rotation, each of the right type and range. */
     static Request parse(Map<String, Object> params) throws Methods.CallError {
-        if (params == null || params.isEmpty()) {
-            throw new Methods.CallError(Protocol.INVALID_PARAMS, "place needs block, x, y and rotation params.");
-        }
-        for (String name : params.keySet()) {
-            if (!isParam(name)) {
-                throw new Methods.CallError(Protocol.INVALID_PARAMS,
-                        "place has an unknown param \"" + Protocol.echo(name) + "\".");
-            }
-        }
-        for (String name : PARAMS) {
-            if (!params.containsKey(name)) {
-                throw new Methods.CallError(Protocol.INVALID_PARAMS, "place needs a " + name + " param.");
-            }
-        }
+        checkParams("place", params, PARAMS);
         if (!(params.get("block") instanceof String name)) {
             throw new Methods.CallError(Protocol.INVALID_PARAMS, "block must be a string.");
         }
@@ -119,8 +247,33 @@ final class Construction {
         return new Request(block, x, y, rotation);
     }
 
-    private static boolean isParam(String name) {
-        for (String param : PARAMS) {
+    /** Check that params holds exactly the named params, no more and no fewer. Types come after. */
+    static void checkParams(String method, Map<String, Object> params, String[] names) throws Methods.CallError {
+        if (params == null || params.isEmpty()) {
+            throw new Methods.CallError(Protocol.INVALID_PARAMS, method + " needs " + listOf(names) + " params.");
+        }
+        for (String name : params.keySet()) {
+            if (!isParam(names, name)) {
+                throw new Methods.CallError(Protocol.INVALID_PARAMS,
+                        method + " has an unknown param \"" + Protocol.echo(name) + "\".");
+            }
+        }
+        for (String name : names) {
+            if (!params.containsKey(name)) {
+                throw new Methods.CallError(Protocol.INVALID_PARAMS, method + " needs a " + name + " param.");
+            }
+        }
+    }
+
+    /** The names as a sentence list: "x and y", or "block, x, y and rotation". */
+    private static String listOf(String[] names) {
+        String last = names[names.length - 1];
+        return names.length == 1 ? last
+                : String.join(", ", java.util.Arrays.copyOfRange(names, 0, names.length - 1)) + " and " + last;
+    }
+
+    private static boolean isParam(String[] names, String name) {
+        for (String param : names) {
             if (param.equals(name)) {
                 return true;
             }
