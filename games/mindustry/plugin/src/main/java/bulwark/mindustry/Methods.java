@@ -35,6 +35,8 @@ final class Methods implements Bridge.Handler {
             case "step" -> clock.step(stepTicks(call.params()));
             case "observe" -> observe(call.params());
             case "place" -> construction.place(call.params());
+            case "remove" -> construction.remove(call.params());
+            case "rotate" -> construction.rotate(call.params());
             default -> throw new CallError(Protocol.METHOD_NOT_FOUND,
                     "The plugin has no message named \"" + Protocol.echo(call.method()) + "\".");
         };

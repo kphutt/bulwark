@@ -145,7 +145,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 
 | Code | Name | When | Added by |
 |---|---|---|---|
-| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe) and [place](#place) use it too | [step](#step) |
+| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe), [place](#place), [remove](#remove) and [rotate](#rotate) use it too | [step](#step) |
 | `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
@@ -559,3 +559,117 @@ The plugin makes the checks that Mindustry v160.8's `BuilderComp.updateBuildLogi
 | The builder | The core block's `CoreBlock.unitType`, made with `UnitType.create` and controlled by `BuilderAI` with `onlyAssist` set, so it never rebuilds the team's broken blocks on its own. `UnitComp.add` kills a unit that takes its team over the unit cap |
 
 `place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+
+### remove
+
+Asks the game to deconstruct the building on a tile, under its normal rules. The deconstruction is real: the team's builder, the one [place](#place) makes, flies to the tile and takes the building down over game time, and the core is refunded as it goes. `remove` itself runs no ticks. It only checks the request and queues it, and the work happens during later [step](#step)s. It never removes a building at once.
+
+`method`: `"remove"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `x`, `y` | integer | A tile the building covers, from 0 to 32,767. For a block bigger than one tile, any tile it covers works, not only the one [observe](#buildings) reports |
+
+Both are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and the reply's message says which rule the value broke. With no map loaded, `remove` gets the `-32000` no game error.
+
+`result`: the same two shapes as [place](#place). A queued removal has the one member `accepted`, set to `true`. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
+
+```json
+{"jsonrpc": "2.0", "id": 8, "method": "remove", "params": {"x": 149, "y": 51}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 8, "result": {"accepted": true}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 9, "result": {"accepted": false, "reason": "There is no building at (149, 51) to remove."}}
+```
+
+A request is refused, and its reason says so, when:
+
+| Reason | Example |
+|---|---|
+| The team has no core | `The team has no core, so no unit can build.` |
+| The core's unit cannot build | `The core's unit, alpha, cannot build.` |
+| The tile is past the edge of the map | `(32767, 32767) is past the edge of the map.` |
+| The tile holds no building: it is empty, or only ore, a floor or a static wall | `There is no building at (149, 51) to remove.` |
+| The building belongs to a team the agent's team cannot act on | `duo at (149, 51) belongs to crux, so sharded cannot remove it.` |
+| The building is the team's core. The game lets a team remove a core only when the map's rules let it build and configure cores and the team has another one | `core-foundation at (145, 51) is the team's core, and the game does not let a team remove it.` |
+| Any other rule of the game | `The game's rules do not allow removing duo at (149, 51).` |
+| The team is at its unit cap, so the plugin cannot make a builder | `The team is at its unit cap, so there is no unit to build with.` |
+
+The checks run in that order, and the reason names the first one that fails. A building of the derelict team can be removed, as it can in the game.
+
+#### How the removal runs
+
+- The builder works through plans in the order they were queued, as it does for `place`. A second `remove`, or a `place`, on a tile that already has a queued plan replaces that plan.
+- When the builder reaches the building, the game swaps it for its construction site, the block named `build` and then the size, such as `"build1"`. [observe](#buildings) lists it under `buildings` while the site comes down, and nothing stands there once it is gone.
+- The site's progress falls at the builder's build speed, so a removal takes about as long as the build did. The core is paid as the progress falls: the block's cost, times the map's build cost multiplier and `Rules.deconstructRefundMultiplier`, which is 0.5 by default. Items the core has no room for are lost, as in the game.
+- A block with `instantDeconstruct` set goes the moment the builder reaches it.
+- If the builder dies, the plan it held is lost. A site that has started coming down stays, and another `remove` on its tile carries on from where it stopped.
+
+#### Where each check comes from
+
+| Check | Read from |
+|---|---|
+| The building can be removed | `Build.validBreak`, the test `BuilderComp.updateBuildLogic` makes before it starts a breaking plan: the block is not air, and `Block.canBreak`, `Tile.breakable` and `Tile.interactable` allow it. The plugin first refuses a tile with no `Tile.build`, so it never removes a wall or ore. When `validBreak` fails, the plugin reads `Tile.interactable` and `CoreBlock` to name the cause |
+| The plan | `new BuildPlan(x, y)`, the breaking plan a player's removal queues. `BuilderComp` calls `Build.beginBreak` for it, then `ConstructBlock.ConstructBuild.deconstruct` each update, which pays the core |
+| The builder | The same unit as for `place`: the core block's `CoreBlock.unitType`, controlled by `BuilderAI` with `onlyAssist` set |
+
+`remove` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+
+### rotate
+
+Turns a placed block to face a direction, the way a player's rotate key does. It takes effect at once: `rotate` runs no ticks, uses no builder and costs nothing, and the next [observe](#buildings) reports the new `rotation`.
+
+`method`: `"rotate"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `x`, `y` | integer | A tile the building covers, from 0 to 32,767 |
+| `rotation` | integer | Which way the block should face, from 0 to 3, as for [place](#place): `0` right, `1` up, `2` left, `3` down |
+
+All three are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `rotation` outside 0 to 3. With no map loaded, `rotate` gets the `-32000` no game error.
+
+`result`: the same two shapes as [place](#place). A rotated block has the one member `accepted`, set to `true`. So does a block that already faces `rotation`, which stays as it is. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
+
+```json
+{"jsonrpc": "2.0", "id": 10, "method": "rotate", "params": {"x": 149, "y": 51, "rotation": 2}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 10, "result": {"accepted": true}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 11, "result": {"accepted": false, "reason": "duo at (149, 51) cannot be rotated."}}
+```
+
+A request is refused, and its reason says so, when:
+
+| Reason | Example |
+|---|---|
+| The tile is past the edge of the map | `(32767, 0) is past the edge of the map.` |
+| The tile holds no building | `There is no building at (149, 51) to rotate.` |
+| The building belongs to a team the agent's team cannot act on | `duo at (149, 51) belongs to crux, so sharded cannot rotate it.` |
+| The block cannot be rotated: a turret, a wall, the core, a construction site and most other blocks | `duo at (149, 51) cannot be rotated.` |
+
+The checks run in that order, and the reason names the first one that fails. Rotating needs no builder, so it works with no core.
+
+#### How the rotation runs
+
+The game turns a block one quarter at a time, so the plugin calls it once for a quarter turn, twice for a half turn, and once the other way for three quarters, and the block ends facing `rotation`. Each call wakes the building, so a conveyor that had gone to sleep shows in `buildings` again.
+
+#### Where each check comes from
+
+| Check | Read from |
+|---|---|
+| The building may be rotated | The test `DesktopInput` makes before the player's rotate key calls `Call.rotateBlock`: the building is on the player's team, and its block has both `Block.rotate` and `Block.quickRotate` set. The plugin names the cause from `Building.interactable` and those two flags |
+| The turn | `Call.rotateBlock` with no player, which runs `InputHandler.rotateBlock`: it sets `Building.rotation` one quarter on, then calls `updateProximity` and `noSleep` |
+
+`rotate` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.

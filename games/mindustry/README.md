@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry pack
 
-The game pack for Mindustry, Anuke's open-source tower-defense and factory game. So far it has a launcher for a headless server, and a plugin that answers the `hello`, `step`, `observe` and `place` messages over a local socket. The plugin keeps the game paused once a map loads, `step` runs a set number of ticks, `observe` reads the core, its items, every building and the wave timer, and `place` asks the game to build a block under its normal rules.
+The game pack for Mindustry, Anuke's open-source tower-defense and factory game. So far it has a launcher for a headless server, and a plugin that answers the `hello`, `reset`, `step`, `observe`, `place`, `remove` and `rotate` messages over a local socket. The plugin keeps the game paused once a map loads, `reset` starts a seeded run on a named map, `step` runs a set number of ticks, `observe` reads the core, its items, every building and the wave timer, `place` asks the game to build a block under its normal rules, `remove` asks it to deconstruct one, and `rotate` turns a placed block.
 
 | Folder | What it contains |
 |---|---|
