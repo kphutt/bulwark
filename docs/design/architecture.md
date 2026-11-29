@@ -91,7 +91,7 @@ An episode can also end between two calls. The proof found that too: after a gam
 - `observe` and `act` raise `EpisodeEndedError` when the episode has ended since the last step.
 - `step` returns a result that says the episode ended.
 
-The pack finds the change, since only it can read the game. The Mindustry adapter would see the game's tick start again near 0.
+The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0.
 
 How the episode ended, such as a win or a loss, is not in the interface yet. It belongs with the outcome and the scores.
 

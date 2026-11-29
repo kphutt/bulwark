@@ -68,6 +68,7 @@ class RemoteError(Exception):
         super().__init__(f"{error.message} (code {error.code})")
         self.request_id = request_id
         self.code = error.code
+        self.message = error.message
         self.data = error.data
 
 

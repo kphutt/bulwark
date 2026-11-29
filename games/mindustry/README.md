@@ -11,7 +11,7 @@ The game pack for Mindustry, Anuke's open-source tower-defense and factory game.
 | Folder | What it contains |
 |---|---|
 | `plugin/` | The Java plugin that runs on the headless Mindustry server, built with the Gradle wrapper in that folder. It listens on the loopback address and answers the messages in the [protocol reference](protocol.md) |
-| `adapter/` | The Python package `bulwark_mindustry`: the server launcher, and a client that frames messages as the protocol sets. It is the planned home of the adapter that provides the core interface |
+| `adapter/` | The Python package `bulwark_mindustry`: the server launcher, a client that frames messages as the protocol sets, and `MindustryAdapter`, which provides the core's adapter interface over that client. Its module docstring gives the schema of its observations and actions |
 | `server/` | Made by the launcher and ignored by git: the downloaded server jar and the server's `config/` folder |
 | `maps/` | Planned: maps for repeatable runs |
 | `knowledge/` | Planned: game facts an agent can use, such as block costs and enemy types |
