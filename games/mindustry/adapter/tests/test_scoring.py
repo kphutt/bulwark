@@ -28,18 +28,18 @@ def observation(**changes: Any) -> bytes:
     return encode_observation(result)
 
 
-def test_the_scorer_lists_waves_then_core_health_both_higher_is_better() -> None:
+def test_the_scorer_lists_waves_run_then_core_health_both_higher_is_better() -> None:
     scorer: Scorer = MindustryScorer()  # mypy checks the fit
     assert tuple(scorer.scores()) == (
-        ScoreSpec("waves_survived", Direction.HIGHER),
+        ScoreSpec("waves_run", Direction.HIGHER),
         ScoreSpec("core_health", Direction.HIGHER),
     )
     assert check_specs(scorer.scores()) == SCORES
 
 
-@pytest.mark.parametrize(("number", "survived"), [(1, 0), (2, 1), (31, 30)])
-def test_waves_survived_is_the_wave_number_minus_one(number: int, survived: int) -> None:
-    assert MindustryScorer().score(observation(number=number))[0] == survived
+@pytest.mark.parametrize(("number", "run"), [(1, 0), (2, 1), (31, 30)])
+def test_waves_run_is_the_wave_number_minus_one(number: int, run: int) -> None:
+    assert MindustryScorer().score(observation(number=number))[0] == run
 
 
 def test_core_health_is_the_cores_health() -> None:
@@ -57,7 +57,31 @@ def test_core_health_is_zero_with_no_core() -> None:
 def test_an_observation_the_protocol_does_not_give_is_refused() -> None:
     result = sample()
     del result["core"]
-    with pytest.raises(envelope.ProtocolError):
+    with pytest.raises(envelope.ProtocolError, match="core"):
         MindustryScorer().score(json.dumps(result).encode())
-    with pytest.raises(ValueError):
-        MindustryScorer().score(b"not json")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"not json", "the observation is not valid JSON"),
+        (bytes([0xFF]), "the observation is not valid UTF-8"),
+        (
+            observation().replace(b'"health":1100.0', b'"health":NaN', 1),
+            "the observation holds NaN, which is not valid JSON",
+        ),
+        (
+            observation().replace(b'"health":1100.0', b'"health":Infinity', 1),
+            "the observation holds Infinity, which is not valid JSON",
+        ),
+        (
+            observation().replace(b'{"tick":240,', b'{"tick":240,"tick":240,', 1),
+            "the observation repeats the member name 'tick'",
+        ),
+    ],
+)
+def test_an_observation_that_is_not_strict_json_is_refused(data: bytes, message: str) -> None:
+    # json.loads alone would read each of these: NaN as a float, and a repeat as its last value.
+    assert data != observation()
+    with pytest.raises(envelope.ProtocolError, match=message):
+        MindustryScorer().score(data)

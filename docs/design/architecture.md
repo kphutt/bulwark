@@ -188,7 +188,7 @@ A pack passes `run_episode` a scorer, `scorer=`, beside its adapter. The scorer 
 | `scores` | List the scores, most important first: each a name and a direction, `higher` or `lower` is better. The loop checks the list before `reset` |
 | `score` | Turn one observation, in the pack's schema, into one number per score, in the list's order |
 
-The loop scores once, when the run ends or stops, on the last observation it logged: the final observation when the ending step gave one, else the last one the agent saw. The scores go in the `end` entry of the event log, version 2, and in the loop's result. The core sees only names and numbers. The Mindustry pack's scorer, in `games/mindustry/adapter/src/bulwark_mindustry/scoring.py`, gives `waves_survived`, the wave number minus 1, and `core_health`, the core's health or 0 with no core, both higher is better.
+The loop scores once, when the run ends or stops, on the last observation it logged: the final observation when the ending step gave one, else the last one the agent saw. The scores go in the `end` entry of the event log, version 2, and in the loop's result. The core sees only names and numbers. The Mindustry pack's scorer, in `games/mindustry/adapter/src/bulwark_mindustry/scoring.py`, gives `waves_run`, the wave number minus 1, and `core_health`, the core's health or 0 with no core, both higher is better.
 
 ### Comparing two runs
 

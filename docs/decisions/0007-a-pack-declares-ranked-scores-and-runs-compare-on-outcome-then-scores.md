@@ -12,7 +12,7 @@ Accepted
 
 ## Context
 
-The roadmap's fourth stage asks for one thing: compare two runs. To do that, the core needs to know what a run scored, and how to tell which of two runs did better. Each game scores differently. Mindustry counts waves survived and the core's health. Another game might count time to a goal, where lower is better. The core must not hold game terms, so a game's scores must reach it as names and numbers only.
+The roadmap's fourth stage asks for one thing: compare two runs. To do that, the core needs to know what a run scored, and how to tell which of two runs did better. Each game scores differently. Mindustry counts the waves that have run and the core's health. Another game might count time to a goal, where lower is better. The core must not hold game terms, so a game's scores must reach it as names and numbers only.
 
 Earlier decisions left four gaps.
 
@@ -57,6 +57,8 @@ Where the scores live:
 
 `2026-11-29 — a pack declares named scores with a direction, and the core ranks two runs on the outcome, then lexicographically on the scores in the pack's order — data: 2 of the 2 ranking schemes surveyed that always decide (ICPC, and a weighted sum) are a total order, and only the lexicographic one needs no weights the record does not hold; Optuna's Pareto front leaves some pairs unranked; Optuna declares a direction per objective, Gymnasium does not; the Mindustry protocol gives wave.number from 1 and a core that is null once it falls.`
 
+`2026-11-29 — the Mindustry wave score is named waves_run, and is not reduced by one on a loss — data: this record ranks runs on the outcome first, so a run that lost already ranks below every run that did not, and subtracting the wave that destroyed the core would count the loss twice.`
+
 ## Decision
 
 A pack passes the run loop a scorer. The scorer lists its scores, each with a name and a direction, and turns an observation into one number per score. The loop scores the last observation it logged, and writes the scores and the outcome in the event log's `end` entry, as version 2 of the log. Two runs compare on the outcome first, then on each score in the pack's order, and the first one that differs decides.
@@ -92,10 +94,12 @@ class Scorer(Protocol):
 
 | Name | Value |
 |---|---|
-| `waves_survived` | `wave.number` minus 1: the waves that have run, since a map starts at wave 1 |
+| `waves_run` | `wave.number` minus 1: the waves that have run, since a map starts at wave 1 |
 | `core_health` | `core.health`, or 0 when `core` is null, as it is once the core falls |
 
-It reads the observation with the pack's own `parse_observation`, so the core never sees a wave or a core. Waves come first, so surviving one more wave always counts for more than any amount of health.
+It reads the observation with the pack's strict JSON decoder, which refuses a repeated member and NaN as a reply's decoder does, then with its own `parse_observation`, so the core never sees a wave or a core. Waves come first, so one more wave always counts for more than any amount of health.
+
+On a loss, `waves_run` counts the wave that destroyed the core, so the score is named for what it counts, the waves that ran, not the waves survived. It does not subtract that wave: a comparison already ranks a loss below every other outcome.
 
 ### Event log version 2
 
@@ -114,7 +118,7 @@ The header's format is `bulwark-events/2`. Every kind is as in version 1, except
 - The reader is strict, as decision 0004 sets: an `end` must hold exactly the fields its reason has here. A `bulwark-events/1` log still reads, with the version 1 rules, and its `end` entries have no scores and no outcome. The writer writes only version 2.
 
 ```json
-{"seq":9,"step":30,"t":1.2,"kind":"end","reason":"done","message":null,"scores":[{"name":"waves_survived","direction":"higher","value":3},{"name":"core_health","direction":"higher","value":2875.0}],"outcome":"loss"}
+{"seq":9,"step":30,"t":1.2,"kind":"end","reason":"done","message":null,"scores":[{"name":"waves_run","direction":"higher","value":3},{"name":"core_health","direction":"higher","value":2875.0}],"outcome":"loss"}
 ```
 
 `run.json` does not change: it stays `bulwark-run/1`, written once.
@@ -141,7 +145,7 @@ It refuses, with `ComparisonError`, two runs with a different game, a different 
 
 - Every call to `run_episode` passes a scorer. A pack ships one beside its adapter, as `bulwark_mindustry` does.
 - The event log is version 2, and its reader reads version 1 too. A later change to the `end` entry is version 3.
-- A scripted agent's target can be stated as a score, such as `waves_survived` of at least some number, and a run's folder proves it.
+- A scripted agent's target can be stated as a score, such as `waves_run` of at least some number, and a run's folder proves it.
 - Comparing runs across packs, or across score lists, is refused, not guessed. A pack that changes its scores makes its older runs incomparable with its newer ones.
 - The outcome ranks above every score, so a won run always beats a lost one, whatever their scores.
 

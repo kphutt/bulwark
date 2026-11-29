@@ -302,7 +302,7 @@ def test_the_core_loop_runs_until_the_core_falls_and_reports_the_loss(
             assert final["core"] is None
             # Scored on the real final observation: no wave has run, and no core is left.
             assert [(s.name, s.value) for s in episode.scores] == [
-                ("waves_survived", 0),
+                ("waves_run", 0),
                 ("core_health", 0.0),
             ]
         finally:
