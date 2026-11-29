@@ -111,7 +111,18 @@ def test_install_plugin_copies_into_config_mods(tmp_path: Path) -> None:
 
 def test_server_command_hosts_the_map_with_underscores() -> None:
     command = server.server_command("java", Path("s.jar"), "Ancient Caldera", "survival")
-    assert command == ["java", "-jar", "s.jar", "host Ancient_Caldera survival"]
+    assert command[-1].endswith(",host Ancient_Caldera survival")
+
+
+def test_server_command_without_a_port_resets_the_saved_one_to_6567() -> None:
+    # The server saves the port it was last given, so a launch with no port must set it back.
+    command = server.server_command("java", Path("s.jar"), "Fork", "survival")
+    assert command == ["java", "-jar", "s.jar", "config port 6567,host Fork survival"]
+
+
+def test_server_command_sets_the_game_port_before_hosting() -> None:
+    command = server.server_command("java", Path("s.jar"), "Fork", "survival", game_port=6711)
+    assert command == ["java", "-jar", "s.jar", "config port 6711,host Fork survival"]
 
 
 def test_find_java_explains_a_missing_jdk(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -139,6 +150,21 @@ def test_prepare_stops_when_the_plugin_build_is_missing(tmp_path: Path) -> None:
     with pytest.raises(server.LauncherError, match="plugin's build is not at"):
         server.prepare(server_dir=tmp_path / "server", plugin_dir=tmp_path / "plugin")
     assert not (tmp_path / "server").exists()
+
+
+def test_prepare_passes_the_game_port_to_the_server_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    plugin_dir = tmp_path / "plugin"
+    plugin_dir.mkdir()
+    (plugin_dir / "settings.gradle").write_text("", encoding="utf-8")
+    plugin_jar = tmp_path / "bulwark-plugin.jar"
+    plugin_jar.write_bytes(b"plugin")
+    monkeypatch.setattr(server, "find_java", lambda: "java")
+    monkeypatch.setattr(server, "ensure_server_jar", lambda server_dir: Path("s.jar"))
+    monkeypatch.setattr(server, "build_plugin", lambda java, plugin_dir: plugin_jar)
+    command = server.prepare(server_dir=tmp_path / "server", plugin_dir=plugin_dir, game_port=6711)
+    assert command[-1] == "config port 6711,host Fork survival"
 
 
 def test_plugin_dir_points_at_the_plugin_build() -> None:
