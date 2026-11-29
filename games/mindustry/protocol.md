@@ -288,7 +288,7 @@ While `counting` is `true`, a `step` of exactly `countdown_ticks` ticks ends wit
 
 The items come in the game's own item order, the order of `Vars.content.items()`, which starts `copper`, `lead`, `metaglass`, `graphite`. All the cores of a team share one store of items, so `items` is the team's whole stock.
 
-When the team has more than one core, `core` is the first one the game lists for the team, the one `Team.core()` returns. Every core is also in `buildings`.
+When the team has more than one core, `core` is the one that comes first in tile order, the order [Buildings](#buildings) gives: the lowest `y`, then the lowest `x`. Every core is also in `buildings`.
 
 #### Buildings
 
@@ -317,7 +317,7 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 | `wave.number` | `GameState.wave`. `Logic.runWave` adds 1 to it |
 | `wave.countdown_ticks` | `GameState.wavetime`, rounded up. Each tick, `Logic.update` takes `Time.delta` off it, which the clock keeps at exactly 1, and calls `Logic.runWave` in the tick that brings it to 0. `runWave` then sets it to `Rules.waveSpacing` again. A new map starts it at twice `waveSpacing`, unless the map sets `Rules.initialWaveSpacing` |
 | `wave.counting` | The test `Logic.update` makes before it takes time off the countdown: `Rules.waves`, `Rules.waveTimer`, not `GameState.gameOver`, and not `Logic.isWaitingWave()` |
-| `core` | `Team.core()`, which is `Teams.TeamData.core()`: the first entry in the team's `cores` list |
+| `core` | The team's `Teams.TeamData.cores` list, through `Team.data()`. The plugin picks the core first in tile order. It does not use `Team.core()`, which returns the list's first entry: the core registered earliest, which depends on the map's history |
 | `core.items` | The core's `ItemModule`, through `ItemModule.each`, which skips items with an amount of 0. `CoreBlock.CoreBuild.onProximityUpdate` links every core of a team to one `ItemModule` |
 | `buildings` | `Groups.build`, the group of every building on the map, defined in `mindustry.entities.GroupDefs` |
 | `block` | `Building.block`, and its `Block.name` |
@@ -331,7 +331,7 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 The same game state always gives the same reply body, so a seeded run can be checked against another by a hash of each observation. Three rules make that hold:
 
 - Every object's members come in the order this section lists them.
-- The items come in the game's item order, and the buildings in tile order. Neither depends on the order the game happens to store them in.
+- The items come in the game's item order, the buildings in tile order, and the `core` of a team with several is the first in tile order. None of them depends on the order the game happens to store things in.
 - Java's `Float.toString` writes each health value, and it gives the same text for the same value every time on a given JDK. The plugin never writes a value that is not a finite number.
 
 A float's text can differ between JDK versions, so compare hashes only between runs on the same JDK. The repo pins the JDK in `mise.toml`.

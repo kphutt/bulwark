@@ -44,10 +44,25 @@ final class Observation {
         result.put("tick", Clock.wholeTicks(Vars.state.tick));
         result.put("team", team.name);
         result.put("wave", wave());
-        CoreBuild core = team.core();
+        CoreBuild core = firstCore(team);
         result.put("core", core == null ? Json.NULL : core(core));
         result.put("buildings", buildings());
         return result;
+    }
+
+    /**
+     * The team's core lowest in tile order, or null if it has none. Team.core() would give the
+     * first in the team's cores list, which is the order the cores were registered in, so it
+     * would depend on the map's history rather than its state.
+     */
+    private static CoreBuild firstCore(Team team) {
+        CoreBuild first = null;
+        for (CoreBuild core : team.data().cores) {
+            if (first == null || TILE_ORDER.compare(core, first) < 0) {
+                first = core;
+            }
+        }
+        return first;
     }
 
     private static Map<String, Object> wave() {
