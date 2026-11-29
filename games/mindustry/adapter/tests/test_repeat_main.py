@@ -449,3 +449,28 @@ def test_every_server_is_compared_with_server_1(
         "  units[0].x: 4.5 against 9.0",
         "some pairs differ",
     ]
+
+
+def test_a_run_ended_early_on_server_1_is_not_a_repeat_on_two_servers(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    servers = [[make_run(1, ended="refused")], [make_run(1)]]
+    code, lines, _, _ = run_main(
+        monkeypatch, capsys, servers, "--seeds", "1", "--servers", "2", "--runs", "1"
+    )
+    assert code == 0
+    assert lines[-1] == NO_ANSWER
+
+
+def test_a_difference_from_server_1_counts_when_the_server_between_ended_early(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Server 2 stops before the step where server 3 differs from server 1, so comparing server 3
+    # with server 2 finds no difference.
+    cut = make_run(1, ticks=(0, 10), x=3.5, ended="the map ended")
+    servers = [[make_run(1)], [cut], [make_run(1, x=9.0)]]
+    code, lines, _, _ = run_main(
+        monkeypatch, capsys, servers, "--seeds", "1", "--servers", "3", "--runs", "1"
+    )
+    assert code == 0
+    assert lines[-1] == "some pairs differ"
