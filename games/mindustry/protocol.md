@@ -145,7 +145,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 
 | Code | Name | When | Added by |
 |---|---|---|---|
-| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe) uses it too | [step](#step) |
+| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe) and [place](#place) use it too | [step](#step) |
 | `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
@@ -401,3 +401,79 @@ Each building costs about 80 to 95 bytes of the reply, depending on the lengths 
 Of the built-in maps, the 12 checked while writing this page each start with 5 buildings or fewer. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
 
 Each building and each unit names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings and units into a smaller form.
+
+### place
+
+Asks the game to build a block on a tile, under its normal rules. The build is real: the team's builder flies to the tile, the block goes up over game time, and the core pays the block's cost as the build goes. `place` itself runs no ticks. It only checks the plan and queues it, and the build happens during later [step](#step)s.
+
+`method`: `"place"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `block` | string | The block's internal name, such as `"duo"` or `"conveyor"`, as [observe](#units) names blocks |
+| `x`, `y` | integer | The block's tile, from 0 to 32,767. For a block bigger than one tile, this is the tile [observe](#buildings) reports for it: the center, or for an even size the tile just below and to the left of the center |
+| `rotation` | integer | Which way the block faces, from 0 to 3: `0` right, `1` up, `2` left, `3` down. Every block keeps it, and only blocks that turn, such as a conveyor, use it |
+
+All four are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `block` that names no block in the game. The reply's message says which rule the value broke. With no map loaded, `place` gets the `-32000` no game error.
+
+`result`: an accepted plan has the one member `accepted`, set to `true`. A plan the game would not build has `accepted` set to `false`, then a `reason`, in that order. A refused plan changes nothing.
+
+| Field | Type | Rule |
+|---|---|---|
+| `accepted` | boolean | Whether the plan was queued |
+| `reason` | string | Only when `accepted` is `false`: one sentence saying why |
+
+```json
+{"jsonrpc": "2.0", "id": 6, "method": "place", "params": {"block": "duo", "x": 149, "y": 51, "rotation": 0}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 6, "result": {"accepted": true}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 7, "result": {"accepted": false, "reason": "lancer costs 70 lead, but the core has 0."}}
+```
+
+A plan is refused, and its reason says so, when:
+
+| Reason | Example |
+|---|---|
+| The team has no core | `The team has no core, so no unit can build.` |
+| The block is not one the team can build on this map, such as a hidden or banned block | `build1 is not a block the team can build on this map.` |
+| The block would reach past the edge of the map | `duo at (32767, 0) would reach past the edge of the map.` |
+| A tile the block would cover holds a building or a wall it cannot replace | `duo at (145, 51) would overlap core-foundation at (145, 51).` |
+| A unit stands where a solid block would go | `A unit is in the way of duo at (149, 51).` |
+| Any other placement rule of the game, such as deep water or an enemy core nearby | `The game's placement rules do not allow duo at (10, 12).` |
+| The core does not hold the block's whole cost now | `lancer costs 70 lead, but the core has 0.` |
+| The tile holds a part-built site of the same block, and the core does not hold what is left to pay | `duo still needs 21 copper to finish, but the core has 0.` |
+| The team is at its unit cap, so the plugin cannot make a builder | `The team is at its unit cap, so there is no unit to build with.` |
+
+The checks run in that order, and the reason names the first one that fails. A cost check names the first item short, in the order of the block's cost.
+
+#### How the build runs
+
+In Mindustry only a unit builds, and a server with no player has no unit for the agent's team. So the plugin keeps one builder: a unit of the core's own unit type, such as `beta` for `core-foundation`, the unit a player would get from that core. The plugin makes it at the core with the first accepted `place`, and again with the next one after it dies. It is an ordinary unit of the team, and `observe` lists it under `units`. The game's own builder AI flies it to its first plan, and the game builds the plan while the unit is in range. It builds only what `place` queued, and it shoots at enemies in range while it has nothing to build.
+
+- The builder works on one plan at a time, in the order they were placed. It moves past a plan it cannot work on yet, such as one out of range or one the core cannot pay for, and comes back to it.
+- While a block goes up, its tile holds the game's construction block, named `build` and then the block's size, such as `"build1"` for a duo. `observe` lists it under `buildings`, and the block appears there with its own name once it is done.
+- `observe` reads `buildings` from `Groups.build`, which holds only buildings that update now. A block that never updates, such as a wall, is built but does not appear there, and a block that sleeps, such as a conveyor with nothing on it, drops out of it about 60 ticks after it last moved anything.
+- The core pays as the build goes, a share of each item at a time, so a site part way up has cost part of the block's price. When the block is done, the core has paid its whole cost, `block`'s cost times the map's build cost multiplier.
+- The plugin checks the cost only when the plan is placed. If another build uses the items in the meantime, the site waits until the core has them again.
+- A second `place` on a tile that already has a queued plan replaces that plan.
+- If the builder dies, the plans it held are lost. A site already started stays, and placing the same block on it again carries the build on from where it stopped. That place needs only what the site still has to pay, not the whole cost.
+
+#### Where each check comes from
+
+The plugin makes the checks that Mindustry v160.8's `BuilderComp.updateBuildLogic` makes before it starts a plan, and one of its own:
+
+| Check | Read from |
+|---|---|
+| The block is buildable | `Block.unlockedNowHost()`, `Block.environmentBuildable()` and `Block.isPlaceable()`, the test `BuilderComp` makes before it builds a plan of any team but the wave team |
+| The tile is free | `Build.validPlace`, the game's placement rules. When it fails, the plugin looks at the tiles the block would cover to name the cause, and `Build.validPlaceIgnoreUnits` tells a unit in the way from the rest |
+| The cost | The block's `requirements`, each times `Rules.buildCostMultiplier`, rounded, against the core's `ItemModule`. On a part-built site of the same block, `ConstructBuild.progress` times that cost, rounded down, counts as paid. This one is the plugin's: the game would start a plan with one of each item and wait for the rest, and the plugin refuses it up front instead, so an agent learns at once that it cannot pay. Maps with infinite resources skip it |
+| The builder | The core block's `CoreBlock.unitType`, made with `UnitType.create` and controlled by `BuilderAI` with `onlyAssist` set, so it never rebuilds the team's broken blocks on its own. `UnitComp.add` kills a unit that takes its team over the unit cap |
+
+`place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.

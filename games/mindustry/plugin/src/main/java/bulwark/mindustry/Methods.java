@@ -21,6 +21,7 @@ final class Methods implements Bridge.Handler {
     }
 
     private final Clock clock;
+    private final Construction construction = new Construction();
 
     Methods(Clock clock) {
         this.clock = clock;
@@ -32,6 +33,7 @@ final class Methods implements Bridge.Handler {
             case "hello" -> hello(call.params());
             case "step" -> clock.step(stepTicks(call.params()));
             case "observe" -> observe(call.params());
+            case "place" -> construction.place(call.params());
             default -> throw new CallError(Protocol.METHOD_NOT_FOUND,
                     "The plugin has no message named \"" + Protocol.echo(call.method()) + "\".");
         };
