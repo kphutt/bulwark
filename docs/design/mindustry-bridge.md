@@ -52,7 +52,7 @@ The bridge serves the step's reply at the end of the frame whose update ran the 
 
 A run starts with the `reset` message, which loads a map by name, seeds the game's random sources, and replies with the first observation at tick 0. This part is built, in the plugin's `Reset` class, and the [protocol reference](../../games/mindustry/protocol.md#reset) has the message, the settings it takes, and the steps it runs.
 
-Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. Whether it does is measured separately, and the open question below stays open until it is. This section lists what that measurement starts from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
+Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. It does not yet. A run repeats exactly until the first wave's ground units start to walk, and then it can differ, because the ground pathfinder runs on wall-clock time. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurement and the cause. This section lists what that measurement started from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
 
 ### Seeded or set by reset
 
@@ -89,6 +89,50 @@ Seeding the random sources is not the whole of a repeatable run. These parts of 
 - The ground pathfinder, `Pathfinder`, builds its flow fields on its own thread, with a budget of wall-clock time per update (`Time.timeSinceNanos`) and a refresh by wall-clock milliseconds (`Time.millis`). How far a field has got by a given tick can depend on the machine's speed. `ControlPathfinder`, for units that players command, works the same way.
 - The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
 - Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs.
+
+The measurement below found the first of these at work. In the runs it made, it saw no sign of the other two.
+
+### Does a seeded run repeat
+
+No. Two runs with the same map, seed and actions give the same observations, byte for byte, until shortly after the first wave spawns. Then the wave's ground units can walk differently in each run, and from there on the runs differ.
+
+The measurement is `python -m bulwark_mindustry.repeat`, run with the pinned JDK on PATH. Each run is a `reset` on Fork in survival mode, then four `place` messages at fixed ticks, then steps of 30 ticks to tick 45,000, with an `observe` after every step. The places build two mechanical drills on the copper ore beside the core, each feeding copper to a duo next to it, so the duos have ammunition. Fork's first wave spawns at tick 14,400 and another every 7,200 ticks, so five waves spawn within a run. Their daggers walk from Fork's two spawn points to the core, and the duos and the builder shoot them. The script compares each step by a SHA-256 of the observation, written out again with its members in order and no spaces, and by the replies to the places sent before it. For each pair of runs it prints the first step that differs, and each differing field with its value in both runs.
+
+The script starts two servers, one after the other. On each one it does two runs of each of the seeds 1, 2 and 3. It compares the two runs of a seed on the same server, and each run with the run in the same place on the other server. That makes 6 pairs in one process and 6 pairs across two processes. It was run three times, on the machine under [Measured speed](#measured-speed), for 36 pairs in all.
+
+| Pairs | Repeated to the end | First step that differs |
+|---|---|---|
+| Two runs on one server: 18 | 0 | Between tick 14,460 and tick 18,900 |
+| Two runs on two servers: 18 | 0 | Between tick 14,460 and tick 18,870 |
+
+In every pair, every step before that one is the same. At that step, exactly four fields differ: the `x` and `y` of the two daggers of wave 1, one from each spawn point, by up to about 1.7 tiles. The core, its items, every building, the builder and the wave timer are the same. Two runs on one server differ in the same way as two runs on two servers. In a shorter trial, of 30,000 ticks, one pair of runs on one server did repeat at every step. So whether two runs differ, and when, is down to timing, not to the seed.
+
+#### The cause: the ground flow field is built on wall-clock time
+
+Ground units of the wave team walk to the core along a flow field that the game's `Pathfinder` builds. In these runs the field did not exist when the map loaded: a console probe 30 ticks after a reset found it with no weights yet. The first dagger that asks for it makes it, through `Pathfinder.getField`, and the work goes to the `Pathfinder` thread. Until that thread has set the field up, `Pathfinder.getTargetTile` hands each unit back its own tile, so the unit does not move along the path. While the thread is still filling the field in, units follow the part-built weights.
+
+The thread follows wall-clock time, not game time:
+
+1. It wakes every 16 ms of wall-clock time, `1000 / updateFPS`.
+2. It does work only if the game is playing at that moment. Between steps the bridge holds the game paused. A step of 30 ticks takes about 0.65 ms at the [measured speed](#measured-speed), and the paused server waits up to a frame, about 16 ms, before it serves each request, so most wake-ups find the game paused.
+3. When it works, it spends at most 8 ms on each field, `maxUpdate`, checked against `Time.nanos`.
+
+So the tick at which the field is ready depends on when the thread's wake-ups happen to land inside a step. The daggers start along the path at a different tick in each run, and their positions differ from there. This is the first of the three sources under [Beyond random numbers](#beyond-random-numbers).
+
+A control run confirms it. The same 12 pairs as one measurement, the same seeds, actions and servers, were run with one change: right after each reset, before the first step, a console command asked for the field, so the thread had finished it long before wave 1 arrived. Every pair then had the same observation at every step both runs had. That held through up to 45,000 ticks and five waves, with the duos firing, buildings destroyed, and, for seeds 2 and 3, the core lost. So in these runs nothing else made two runs differ: not the physics threads, not the hash order, and not anything a server keeps between runs. That does not show that they never will.
+
+The field made early is only a test, not a fix. `Pathfinder` rebuilds its fields on the same thread whenever a tile changes, such as when a block is built or destroyed, and it starts that rebuild at most once every 100 ms of wall-clock time, `refreshIntervalMs`, checked against `Time.millis`. Until a rebuild ends, units follow the last finished field. A building that falls while ground units are walking can still make two runs differ. The control runs did not show that, but nothing rules it out. A real fix builds every field on the game thread, in full, at a set point in each tick, and replaces the two wall-clock checks with tick counts. That reaches into private parts of `Pathfinder`, so it is its own piece of work.
+
+#### A second finding: the next map after a game over
+
+When the core falls, the server's own game over handler, `ServerControl.gameOverListener`, loads the next map after `roundExtraTime` seconds of wall-clock time, 12 by default. The game keeps running in its game over state until then. In the control runs, the observations of seeds 2 and 3 stayed the same after the core fell, but each run stopped at a different tick, when that timer fired. If the timer fires during a step, the step ends with the `-32001` map ended error. If it fires between two steps, the next step runs on the new map with no error at all, and the only sign is that its `tick` starts again near 0. The script checks each step's tick and ends the run there. An agent that steps on after its core falls needs the same check, until the bridge stops the server from changing maps by itself.
+
+#### What a run can rely on
+
+- A reset gave the same first observation in every pair, on one server or on two.
+- In every pair, every step repeated exactly until a ground unit of the wave team first needed a flow field. On Fork, that is when wave 1 spawns, at tick 14,400.
+- From then on, the positions of the wave's ground units can differ, and so can everything that follows from them: what they shoot, what falls, and when the core falls.
+- So a seeded run does not repeat. Comparing two runs, or replaying one, is only exact up to the first wave.
 
 ## Messages
 
@@ -174,7 +218,7 @@ Two things differ from a player. The plugin refuses a plan when the core cannot 
 | Unthrottled | Yes |
 | Fixed step | Yes, one tick |
 | Observation kind | Full state |
-| Seeded | Unknown until measured |
+| Seeded | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because the ground pathfinder runs on wall-clock time. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
 
 ## The first proof
 
@@ -190,4 +234,5 @@ With the frame wait removed, the headless server ran about 46,000 game ticks per
 
 ## Open questions
 
-- Whether the same seed and the same actions give the same run.
+- How to make the ground pathfinder build its flow fields on game time, so that a seeded run repeats. [Does a seeded run repeat](#does-a-seeded-run-repeat) has what a fix needs.
+- How the bridge should stop the server loading its next map on its own, on a wall-clock timer, after the core falls.
