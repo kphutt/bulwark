@@ -616,7 +616,7 @@ The checks run in that order, and the reason names the first one that fails. A b
 
 | Check | Read from |
 |---|---|
-| The building can be removed | `Build.validBreak`, the test `BuilderComp.updateBuildLogic` makes before it starts a breaking plan: the block is not air, and `Block.canBreak`, `Tile.breakable` and `Tile.interactable` allow it. The plugin first refuses a tile with no `Tile.build`, so it never removes a wall or ore. When `validBreak` fails, the plugin reads `Tile.interactable` and `CoreBlock` to name the cause |
+| The building can be removed | `Build.validBreak`, the test `BuilderComp.updateBuildLogic` makes before it starts a breaking plan: the block is not air, and `Block.canBreak`, `Tile.breakable` and `Tile.interactable` allow it. The plugin first refuses a tile with no `Tile.build`, so it never removes a static wall or ore. When `validBreak` fails, the plugin reads `Tile.interactable` and `CoreBlock` to name the cause |
 | The plan | `new BuildPlan(x, y)`, the breaking plan a player's removal queues. `BuilderComp` calls `Build.beginBreak` for it, then `ConstructBlock.ConstructBuild.deconstruct` each update, which pays the core |
 | The builder | The same unit as for `place`: the core block's `CoreBlock.unitType`, controlled by `BuilderAI` with `onlyAssist` set |
 
@@ -664,7 +664,7 @@ The checks run in that order, and the reason names the first one that fails. Rot
 
 #### How the rotation runs
 
-The game turns a block one quarter at a time, so the plugin calls it once for a quarter turn, twice for a half turn, and once the other way for three quarters, and the block ends facing `rotation`. Each call wakes the building, so a conveyor that had gone to sleep shows in `buildings` again.
+The game turns a block one quarter at a time, so the plugin calls it once for a quarter turn, twice for a half turn, and once the other way for three quarters, and the block ends facing `rotation`.
 
 #### Where each check comes from
 

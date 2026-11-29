@@ -81,8 +81,8 @@ def test_a_conveyor_is_rotated_at_once(fresh: BridgeClient) -> None:  # noqa: F8
     conveyor = at(seen[-1], x, y)
     assert conveyor is not None
     assert conveyor.rotation == 0
-    # One turn, three, two, one back and none. Rotate wakes a sleeping conveyor, so each is read
-    # right after the call.
+    # One turn, three, two, one back and none. Rotate runs no ticks, so each is read right after
+    # the call, at the same tick.
     for rotation in (1, 3, 2, 0, 0):
         tick = fresh.observe().tick
         assert fresh.rotate(x, y, rotation) == client.RotateResult(accepted=True, reason=None)
