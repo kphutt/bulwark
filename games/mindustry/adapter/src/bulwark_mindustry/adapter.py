@@ -35,6 +35,11 @@ episode in that step, and it keeps the map loaded after a game over until the ne
 check finds a map change between two calls, such as the server's console loading a map, which
 starts again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
 tick is still 0.
+
+A step that ends the episode in a game over carries the outcome, a win when the winner is the
+agent's own team and a loss otherwise, and the final observation, which the adapter reads with
+one more observe while the map is still loaded. A step that ends the episode because the map
+ended or went carries neither, since the game said nothing of a winner and its state is gone.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from bulwark_core.adapter import (
     ActionResult,
     Capabilities,
     EpisodeEndedError,
+    Outcome,
     ResetResult,
     Seeded,
     StepResult,
@@ -181,6 +187,8 @@ class MindustryAdapter:
         self._bridge = bridge
         self._tick: int | None = None
         """The tick the episode is at, as the adapter last saw it. None when there is no episode."""
+        self._team: str | None = None
+        """The agent's team, from the reset's observation. A winner of this team is a win."""
 
     def close(self) -> None:
         """Close the bridge connection. The server keeps running."""
@@ -199,6 +207,7 @@ class MindustryAdapter:
         result = self._bridge.call("reset", params)
         parsed = client.parse_reset_result(result)
         self._tick = parsed.observation.tick
+        self._team = parsed.observation.team
         return ResetResult(
             settings=parsed.settings, observation=encode_observation(result["observation"])
         )
@@ -224,6 +233,7 @@ class MindustryAdapter:
         """Run `count` ticks, split into requests the plugin takes, and say if the episode ended.
 
         A game over ends the episode, and the plugin runs no tick past the one the game ended in.
+        The result then carries the outcome and the final observation, as the module doc says.
         """
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             raise ValueError(f"count must be a whole number of 1 or more, got {count!r}")
@@ -232,12 +242,27 @@ class MindustryAdapter:
                 expected = self._episode_tick() + ticks
                 reply = client.parse_step_result(self._call_or_end("step", {"ticks": ticks}))
                 if reply.game_over:
-                    self._tick = None
-                    return StepResult(ended=True)
+                    return self._game_over(reply)
                 self._check_tick(reply.tick, expected)
         except EpisodeEndedError:
             return StepResult(ended=True)
         return StepResult(ended=False)
+
+    def _game_over(self, reply: client.StepReply) -> StepResult:
+        """End the episode on a game over, with its outcome and the final observation.
+
+        The plugin keeps the map loaded at the tick the game ended in, so one more observe reads
+        the final state. If that observe finds the map ended or changed, there is no final
+        observation, and the outcome still stands.
+        """
+        outcome = Outcome.WIN if reply.winner == self._team else Outcome.LOSS
+        self._tick = reply.tick
+        try:
+            final: bytes | None = self.observe()
+        except EpisodeEndedError:
+            final = None
+        self._tick = None
+        return StepResult(ended=True, observation=final, outcome=outcome)
 
     def _episode_tick(self) -> int:
         if self._tick is None:

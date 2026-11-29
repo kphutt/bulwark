@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log and the adapter interface are. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the agent interface and the run loop are. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -80,6 +80,8 @@ The interface is built, in `core/src/bulwark_core/adapter.py`. It started as a s
 
 Observations and actions are bytes in the pack's schema, as [decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets. The core records them, but it does not read inside them. An agent written for one pack decodes them with that pack's own code. Scoring is the one place the core sees game values, and only through the pack's score functions.
 
+`step` returns a `StepResult`. It says whether the episode ended, and the step that ends it also carries the final observation and the outcome, described below.
+
 `reset` returns the settings with their defaults filled in, because the run record must hold the value each setting had. So the caller writes `run.json` after `reset` returns, and before the first event.
 
 ### How an episode ends
@@ -93,7 +95,18 @@ An episode can also end between two calls. The proof found that too: after a gam
 
 The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step. The map then stays loaded until the next `reset`.
 
-How the episode ended, such as a win or a loss, is not in the interface yet. It belongs with the outcome and the scores.
+### The final observation and the outcome
+
+The step that ends the episode carries what the pack knows of the end, as [decision 0006](../decisions/0006-an-ended-step-carries-the-final-observation-and-the-outcome.md) sets. The caller still calls only `capabilities` or `reset` afterwards, and never observes after the end.
+
+- `observation` is the final observation, in the pack's schema, read as the episode ended. It is None when the pack can no longer read it, such as when the map went away.
+- `outcome` is `win` or `loss`: how the game decided the episode, for the agent. It is None when the game decided neither, such as when another map loaded.
+
+A step that did not end the episode carries neither. Only the ending step carries them, so a later step reports `ended` alone.
+
+This is how a win or a loss is reported: the pack turns its game's result into one of the two values, and the core never sees the game's own words for it. The Mindustry adapter reports a win when the step reply's `winner` is the team its reset observation named, and a loss for any other winner. On a game over it observes once more, inside `step`, while the plugin keeps the map loaded, for the final observation. A map that ended or went part way through a step gives neither.
+
+The loop returns the outcome with the episode. The event log and the run record do not hold it yet: version 1 of the log has no field for it, and adding one, beside the scores, is a new log version. A run the loop stops at its step limit has no outcome. That run is `stopped`, the third value in the table of what belongs in the core.
 
 ## Capabilities
 
@@ -107,9 +120,59 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 
 Seeded has three values because the plan said yes, and the first measurement said no. Mindustry said yes only after a fix, and a second measurement. Yes and no are both results of a measurement. A pack that has not measured says so, and never claims yes. Only yes lets a caller expect a replay to match.
 
-A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core must support both, so it never assumes a game can pause.
+A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core never assumes a game can pause: the run loop reads the capability before it starts, and [The run loop](#the-run-loop) says what it does for a game that cannot.
 
 The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 46,000 ticks per second with the wave timer on and 86,912 with it off, and sends full state.
+
+## The run loop
+
+The loop and the agent interface are built, in `core/src/bulwark_core/loop.py`. `run_episode` runs one episode of a game through its adapter, with one agent.
+
+### The agent interface
+
+An agent has one method, `decide`. It takes an observation, as the pack's bytes, and returns the actions to send, in order, each as the pack's bytes. An empty list sends none. An agent written for one pack decodes and encodes them with that pack's code, so a scripted agent and a model-driven agent plug in the same way, and the core never reads inside either.
+
+### One decision
+
+1. The loop asks the adapter for its capabilities, then calls `reset`. The first observation is the one `reset` returns.
+2. The agent decides on the observation.
+3. If the agent returned any actions, the loop sends them with `act`.
+4. The loop calls `step` with the steps per decision.
+5. If the step ended the episode, the loop stops, with the step's final observation and outcome. Otherwise it calls `observe`, and the next decision starts at step 2.
+
+A decision is always a fixed number of steps, `steps_per_decision`. It is a loop setting with no default, because one step means a different length of time in each game. One Mindustry step is one tick, so 60 steps is one second of game time. This is the same shape as [PySC2's `step_mul`](https://github.com/google-deepmind/pysc2/blob/master/docs/environment.md), the game steps per agent step, and the [Arcade Learning Environment's `frameskip`](https://github.com/Farama-Foundation/Arcade-Learning-Environment/blob/master/docs/environments.md), which repeats an action for a set number of frames. The count is fixed so that it is an input the run record holds, and a repeat of the run makes the same calls.
+
+The loop stops in one of three ways:
+
+- The episode ended. A step said so, or `observe` or `act` raised `EpisodeEndedError` because it ended between two calls. The latter has no final observation or outcome.
+- The loop asked for `max_steps` steps in all, the loop's other setting. The last step asks for only the steps left, so the total is exact. None means no limit.
+- The adapter or the agent raised an error, or a person interrupted the run. The loop raises it again, after it records the end.
+
+The loop counts the steps it asked for. A step that ended the episode may have run fewer, which the interface does not report, so on such a run the count can be higher than the steps that ran.
+
+### A game that cannot pause
+
+The loop refuses a game that cannot pause. `run_episode` raises `CannotPauseError` before it calls `reset`, so nothing starts and nothing is recorded.
+
+The reason is the step count. In a game that cannot pause, the game moves on while the agent decides, so a step's count is no longer the number of steps that ran. [PySC2](https://github.com/google-deepmind/pysc2/blob/master/pysc2/env/sc2_env.py) says the same of its real-time mode: the game loops each `step` advances "won't necessarily match the step_mul specified". The event log counts each `step` entry's steps as run, and a repeat of the run depends on that count. A loop for such a game needs the adapter to report the steps that ran, and a game to test it on. No pack has one yet.
+
+### Recording a run
+
+Given a `Recording`, the loop writes the run folder as [decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets. Without one it records nothing.
+
+- After `reset` returns, it writes `run.json` with `start_run`. A `reset` that fails records nothing.
+- It then logs, with `EventLogWriter`, a `reset` entry and the first observation, and for each decision the actions, the results, the step and the next observation. After the ending step it logs the final observation, when there is one, then the `end` entry.
+- The `end` reason is `done` when the episode ended, `stopped` when the loop reached `max_steps` or a person interrupted the run, and `error` when the adapter or the agent raised an error, with its type and message.
+
+The record's `settings` holds three objects, so no name in one can clash with a name in another:
+
+| Key | What it holds |
+|---|---|
+| `adapter` | The settings `reset` returned, with the pack's defaults filled in |
+| `agent` | The agent's configuration, as the `Recording` gives it |
+| `loop` | `steps_per_decision` and `max_steps` |
+
+The caller supplies the rest of the record: the game's name, the pack's and the core's distributions, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch. Looking up the adapter and its distribution is the entry point lookup's job, which is not built yet.
 
 ## Grey areas, and where they sit for now
 

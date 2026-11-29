@@ -10,14 +10,16 @@ ends with a reset, which leaves the launcher's map loaded.
 
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import pytest
 
-from bulwark_core.adapter import EpisodeEndedError, StepResult
-from bulwark_mindustry import client, server
+from bulwark_core.adapter import EpisodeEndedError, Outcome, StepResult
+from bulwark_core.loop import LoopSettings, run_episode
+from bulwark_mindustry import adapter, client, server
 from bulwark_mindustry.adapter import MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
 
@@ -220,12 +222,19 @@ def test_the_adapter_ends_the_episode_on_the_game_over_before_the_next_map(
             assert mindustry.step(100) == StepResult(ended=False)
             run_script(mindustry_server, KILL_CORE_LATER)
             bridge.record.clear()
-            assert mindustry.step(client.MAX_STEP_TICKS) == StepResult(ended=True)
-            # One step request, with no error: its game over flag ended the episode.
-            [(method, result)] = bridge.record
+            ended = mindustry.step(client.MAX_STEP_TICKS)
+            # One step request, with no error: its game over flag ended the episode. Then one
+            # observe, for the final observation, at the tick the game ended in.
+            [(method, result), (observed, final)] = bridge.record
             assert method == "step"
             assert result["game_over"] is True
             assert result["winner"] == "crux"
+            assert observed == "observe"
+            assert final["tick"] == result["tick"]
+            assert final["core"] is None
+            assert ended == StepResult(
+                ended=True, observation=adapter.encode_observation(final), outcome=Outcome.LOSS
+            )
             # The game is still at the tick the core fell in.
             assert game_tick(mindustry_server) == result["tick"]
             bridge.record.clear()
@@ -233,5 +242,45 @@ def test_the_adapter_ends_the_episode_on_the_game_over_before_the_next_map(
                 mindustry.observe()
             assert mindustry.step(1) == StepResult(ended=True)
             assert bridge.record == []
+        finally:
+            bridge.call("reset", {"map": MAP, "seed": 0})
+
+
+class Saboteur:
+    """An agent that sends no actions, and on its first decision sets the core to fall later."""
+
+    def __init__(self, mindustry_server: RunningServer) -> None:
+        self.server = mindustry_server
+        self.decisions = 0
+
+    def decide(self, observation: bytes) -> Sequence[bytes]:
+        if self.decisions == 0:
+            run_script(self.server, KILL_CORE_LATER)
+        self.decisions += 1
+        return []
+
+
+def test_the_core_loop_runs_until_the_core_falls_and_reports_the_loss(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        mindustry = MindustryAdapter(bridge)
+        try:
+            episode = run_episode(
+                mindustry,
+                Saboteur(mindustry_server),
+                map=MAP,
+                seed=0,
+                settings={},
+                loop=LoopSettings(steps_per_decision=4, max_steps=1_000),
+            )
+            # The core falls 10 ticks into the episode, in the third step of 4 ticks.
+            assert episode.ended
+            assert episode.outcome is Outcome.LOSS
+            assert episode.decisions == 3
+            assert episode.final_observation is not None
+            final = json.loads(episode.final_observation)
+            assert final["tick"] == FALL_AFTER_TICKS
+            assert final["core"] is None
         finally:
             bridge.call("reset", {"map": MAP, "seed": 0})
