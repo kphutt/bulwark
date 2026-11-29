@@ -331,7 +331,7 @@ def test_units_on_one_spot_sort_by_type_before_team() -> None:
 
 
 def test_units_may_stand_off_the_map_and_between_tiles() -> None:
-    # A flyer spawns at the map's edge and a unit can stray past it, so x and y can be below 0.
+    # An air unit can stand up to a tile past the map's edge, so x and y can be below 0.
     unit = client.parse_observation(sample()).units[0]
     assert (unit.x, unit.y) == (10.5, -0.25)
     assert isinstance(client.parse_observation(sample()).units[4].health, float)

@@ -269,7 +269,7 @@ After the first wave runs, `units` holds its two daggers, one from each of Fork'
 
 #### Units
 
-- **Positions are in tiles.** Tile `(0, 0)` is the bottom-left corner of the map, `x` grows to the right and `y` grows upward. One tile is 8 of Mindustry's world units, and the reply never uses world units. A building's or a core's position is a whole tile, as an integer. A unit moves freely between tiles, so its position is a JSON number with a fraction: a unit at `(3.0, 20.0)` stands on the center of tile `(3, 20)`, and rounding a unit's `x` and `y` to the nearest whole number gives the tile it stands on.
+- **Positions are in tiles.** Tile `(0, 0)` is the bottom-left corner of the map, `x` grows to the right and `y` grows upward. One tile is 8 of Mindustry's world units, and the reply never uses world units. A building's or a core's position is a whole tile, as an integer. A unit moves freely between tiles, so its position is a JSON number with a fraction: a unit at `(3.0, 20.0)` stands on the center of tile `(3, 20)`, and rounding a unit's `x` and `y` to the nearest whole number, with a half rounded up as `World.toTile` does, gives the tile it stands on. Python's `round` rounds a half to the even number, so use `math.floor(x + 0.5)` instead.
 - **Times are in ticks**, as whole numbers. A tick is 1/60 s of game time, as under [step](#step).
 - **Health is in the game's hit points**, sent as a JSON number with a fraction, such as `3500.0`.
 - **Names are the game's internal names**, such as `"core-shard"`, `"copper"` and `"crux"`. They do not change with the game's language.
@@ -350,7 +350,7 @@ Each unit is an object with exactly these five members, in this order:
 | `health` | number | The unit's health |
 | `team` | string | The unit's team, such as `"crux"` or `"sharded"` |
 
-An air unit can fly past the edge of the map. `UnitComp.update` keeps a ground unit on the map, but it kills an air unit only once it is more than `Vars.finalWorldBounds`, 250 world units or 31.25 tiles, outside. So a unit's `x` and `y` can be below 0, or past the map's last tile.
+A unit can be just past the edge of the map. On the server, `UnitComp.update` clamps a ground unit to the map's tiles, and an air unit to at most 1 tile outside them. A unit type with `UnitType.bounded` off, such as a missile unit, has no such limit. So a unit's `x` and `y` can be below 0, or past the map's last tile.
 
 The units come sorted by position, row by row like the buildings: by `y` first, then by `x`, each from the lowest. Units at the same position come sorted by `type`, then by `team`, each by its name, then by `health`, from the lowest. Units can share a position, and the air units of one wave spawn on exactly the same spot. Two units that tie on every field are the same text in the reply, so whichever comes first, the bytes are the same. The order never depends on the order the units spawned in, or on the ids the game gives them.
 
