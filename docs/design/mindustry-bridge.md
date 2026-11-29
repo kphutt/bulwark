@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step`, the first part of `observe` and real construction through `place` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step`, `reset` and its seeding, the first part of `observe` and real construction through `place` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
 
 ## What the bridge is for
 
@@ -47,6 +47,48 @@ So the clock does three things.
 3. While a step runs, it sets `renderInterval` to 0, so the main loop runs frames back to back. It puts the 1/60 s wait back when the step ends, so a paused server does not spin a CPU core.
 
 The bridge serves the step's reply at the end of the frame whose update ran the last tick, and pauses the game there, before any other code sees it running.
+
+## Seeding
+
+A run starts with the `reset` message, which loads a map by name, seeds the game's random sources, and replies with the first observation at tick 0. This part is built, in the plugin's `Reset` class, and the [protocol reference](../../games/mindustry/protocol.md#reset) has the message, the settings it takes, and the steps it runs.
+
+Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. Whether it does is measured separately, and the open question below stays open until it is. This section lists what that measurement starts from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
+
+### Seeded or set by reset
+
+| Source | Where | Why it matters |
+|---|---|---|
+| `Mathf.rand` | `arc.math.Mathf`, a public static `Rand` | Nearly every random draw in the game goes through it: `Mathf.random`, `Mathf.range`, `Mathf.chance`, `Vec2.rnd`, `Seq.random` and `Seq.shuffle`. That covers where a wave's units spawn (`WaveSpawner.spawnEnemies`), weapon spread and bullet speed (`Weapon.shoot`), weather (`Logic.updateWeather`), and a map's generation filters, which `GenerateFilter.randomize` draws from while the map loads. `Team`'s static setup reseeds it with an unseeded `Rand` when the class loads, and it keeps its place across maps, so it must be seeded at every reset |
+| `GlobalVars.rand` | `mindustry.logic.GlobalVars`, a public static `Rand` | The `rand` operation of the logic processors, `LogicOp.rand` |
+| `PhysicsWorld.rand` | `mindustry.async.PhysicsProcess.PhysicsWorld`, a private `Rand` in each of the four collision layers' worlds | When two units stand on exactly the same spot, the physics step pushes them apart in a random direction. The air units of a wave spawn stacked like that, because `WaveSpawner` spreads them by its `margin`, which is 0. The worlds are made at each map load, each with an unseeded `Rand` |
+| Entity ids | `mindustry.entities.EntityGroup.lastId`, a private static counter | Ids are not random, but they keep counting across maps, and many draws are seeded from them: `Mathf.randomSeed(id)`, `FlyingAI`'s target choice when waves are off, and an air unit's drift in `UnitComp.update` |
+| Lightning seeds | `mindustry.entities.Lightning.lastSeed`, a private static counter | Each bolt seeds its own path from it, and it keeps counting across maps |
+| `Time.time` | `arc.util.Time`, set through `Time.setInternalTime` | Not random, but it keeps counting across maps, and timers and drift read it: `BuildingComp`'s heal and damage times, and an air unit's drift. It runs only while the game is unpaused, so after a reset it moves in step with the tick |
+
+### Not random state: each use draws from a fixed seed
+
+These generators are seeded again at every use, from a value the game state fixes, so they carry nothing from one use to the next and need no seed of their own.
+
+- `Mathf.seedr`, the generator behind `Mathf.randomSeed`, seeded from its argument at every call. Its arguments are mostly entity ids and tile positions, which a reset makes repeatable.
+- `Angles.rand`, for `Angles.randVectors` and `Angles.randLenVectors`.
+- `Lightning.random`, seeded from `Lightning.lastSeed` at every bolt.
+- `FlyingAI.rand`, seeded from the unit type's id and the wave number, or the unit's id when waves are off.
+- `Pathfinder.EnemyCoreField.rand`, seeded from the wave number when waves are on. See below for when they are off.
+- The world generators' `Rand`s, such as `SerpuloPlanetGenerator`'s `new Rand(sector.id)`, which run only for campaign sectors.
+
+### Not reachable, or not seeded
+
+- `Pathfinder.EnemyCoreField.rand` with waves off. With the `randomWaveAI` rule on and waves off, it is seeded from the tick plus the field's `hashCode()`, the JVM's identity hash, which differs between runs. No setting reaches it. `randomWaveAI` is off by default, and a map's rules can turn it on.
+- Drawing only. `Fx.rand`, `Weather.rand`, `Liquid.rand`, `SeaBush.rand`, `BeamDrill.rand`, `RepairTurret.rand`, `SuppressionFieldAbility.rand`, `DrawBlock.rand`, `DrawTurret.rand`, `ParticleEffect.rand`, `TriangleEffect.rand`, and `EnvRenderers` draw pictures, and a headless server draws nothing. They change no game state.
+- Not game state. `NetClient` and `Platform` fill ids and keys with `new Rand().nextBytes`, and the editor's wave dialog calls `Waves.generate` with `new Rand()`. None of them runs in a game on the server.
+
+### Beyond random numbers
+
+Seeding the random sources is not the whole of a repeatable run. These parts of v160.8 can still make two runs differ, and the repeat measurement is where they show up:
+
+- The ground pathfinder, `Pathfinder`, builds its flow fields on its own thread, with a budget of wall-clock time per update (`Time.timeSinceNanos`) and a refresh by wall-clock milliseconds (`Time.millis`). How far a field has got by a given tick can depend on the machine's speed. `ControlPathfinder`, for units that players command, works the same way.
+- The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
+- Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs.
 
 ## Messages
 

@@ -189,6 +189,88 @@ Asks the plugin which protocol version it speaks and which Mindustry version it 
 
 `hello` adds no bridge-specific error codes.
 
+### reset
+
+Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes. It works whether or not a map is loaded, and it replaces the map that is.
+
+`method`: `"reset"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `map` | string | The map's name, as [Map names](#map-names) sets it |
+| `seed` | integer | The run's seed, from 0 to 9,007,199,254,740,991, which is 2^53 − 1. It must be written as an integer, with no fraction or exponent |
+| `settings` | object | Optional. The run's settings, from the table below. Leave it out, or leave a setting out, to take its default |
+
+The settings:
+
+| Setting | Type | Default | Rule |
+|---|---|---|---|
+| `mode` | string | `"survival"` | The game mode: `"survival"`, `"attack"` or `"sandbox"`. The map's own rules apply on top of the mode, as the server's `host` command applies them. `"attack"` needs a map with a core of the wave team |
+
+The settings are few on purpose. Each one is an input a run record must carry, and each one is checked. Anything else a run needs, the map's own rules set. `pvp` and `editor`, Mindustry's other modes, are left out: a run has one agent on one team, and the editor is not a game.
+
+Any other member in `params` or in `settings` gets a `-32602` error reply, and so does a missing `map` or `seed`, a `seed` out of range or not written as an integer, and a `mode` not in the list. A map the server does not have gets a `-32602` error reply whose message names the server's built-in maps. The reply's message says which rule the request broke. A refused reset changes nothing: the map that was loaded stays loaded, at the tick it was at.
+
+`result`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `map` | string | The map's name, as the request gave it |
+| `seed` | integer | The seed, as the request gave it |
+| `settings` | object | Every setting, with each default filled in, in the order the settings table lists them |
+| `observation` | object | The map's first observation, at tick 0, the same object [observe](#observe) replies with |
+
+The `map`, `seed` and `settings` are the run record's fields of the same names in [decision 0004](../../docs/decisions/0004-a-json-run-record-and-a-json-lines-event-log.md), and the reply's `settings` holds the resolved settings that decision asks for. Its seed range is this one.
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "reset", "params": {"map": "Fork", "seed": 42}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 1, "result": {"map": "Fork", "seed": 42, "settings": {"mode": "survival"}, "observation": {"tick": 0, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14400, "counting": true, "coming": []}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [], "units": []}}}
+```
+
+The observation in that reply is cut short for reading: its `coming` list holds 10 waves and its `buildings` list holds the core, as under [observe](#observe).
+
+```json
+{"jsonrpc": "2.0", "id": 2, "error": {"code": -32602, "message": "The server has no map named \"Nowhere\". Its built-in maps are Ancient Caldera, Archipelago, Debris Field, Domain, Fork, Fortress, Glacier, Islands, Labyrinth, Maze, Molten Lake, Mud Flats, Passage, Shattered, Tendrils, Triad, Veins, Wasteland."}}
+```
+
+#### Map names
+
+- A map's name is its plain name, the name Mindustry shows with its color tags taken out, such as `"Fork"` or `"Mud Flats"`.
+- It must match exactly, case and spaces included. The server's `host` command also takes `mud_flats` or `fork` for the same maps. A reset does not, so that one map has one name in a run record.
+- The plugin looks among the built-in maps first, the ones inside the server jar, then among the other maps the server has, in its `config/maps` folder. So a built-in name always means the built-in map.
+
+#### What a reset does
+
+The plugin runs these steps on the game thread, in this order, in Mindustry v160.8. The [bridge doc](../../docs/design/mindustry-bridge.md#seeding) lists every random source in the game and says why each one is or is not here.
+
+1. It checks the params and finds the map. In attack mode, it checks that the map has a core of the wave team. A request that fails a check is refused here, before anything changes.
+2. It cancels the next map that a game over scheduled, with `ServerControl.cancelPlayTask`, so the server's timer cannot replace the run's map.
+3. It ends any step, pauses the game and runs `Logic.reset`, which unloads the old map.
+4. It sets the game's counters and seeds, as the next table lists, before the map loads, because loading a map can draw random numbers.
+5. It loads the map with `World.loadMap`, applies the mode and the map's rules, and starts the game with `Logic.play`, the way the `host` command does. It does not open the game's own network port, which `host` does. The bridge needs none.
+6. It seeds the physics worlds that the map's load made, pauses the game, and reads the observation.
+
+| What | Set to |
+|---|---|
+| `Mathf.rand`, the generator nearly all of the game's random draws come from | Seeded with the seed |
+| `GlobalVars.rand`, the generator of the logic processors' `rand` operation | Seeded with the seed plus 2^53 |
+| `PhysicsProcess.PhysicsWorld.rand`, one per collision layer, which picks the direction that units stacked on one spot part in | Seeded with the seed plus (2 + the layer) × 2^53 |
+| `EntityGroup.lastId`, the next entity id. Ids seed some of the game's own draws through `Mathf.randomSeed` | 0 |
+| `Lightning.lastSeed`, the seed of the next lightning bolt | 0 |
+| `Time.time`, the game time that timers and air units' drift read | 0 |
+| `GameState.tick` | 0, since `Logic.reset` makes a new `GameState` |
+
+Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so seeds that differ only in their high bits still start unrelated sequences. A seed above 2^53 − 1 is refused, so the seeds of two generators never meet.
+
+If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, the plugin cannot reach every random source, and it refuses every reset with a `-32603` error reply before it changes anything.
+
+`reset` adds no bridge-specific error codes.
+
 ### step
 
 Runs the game for a set number of ticks, then pauses it again, and replies with the game's tick count.
