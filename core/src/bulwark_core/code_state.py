@@ -35,12 +35,57 @@ class CodeState:
     diff: bytes
 
 
+# Variables that decide which repository, index, object store or config file git reads. Git sets
+# some of them for a hook (`GIT_INDEX_FILE` and `GIT_PREFIX` on `git commit -a`) and a caller may
+# set any of them. This is the list `git rev-parse --local-env-vars` prints (git-rev-parse(1)),
+# minus `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. Git's own submodule code clears the same
+# list, and keeps those two too. They carry config the caller set on purpose, `-c name=value` or
+# `GIT_CONFIG_COUNT` pairs. Git reads `safe.directory` only from system, global or command-line
+# config, so for one run these are the only way to set it, and clearing them could make a
+# checkout fail with "dubious ownership". Each entry is documented in git(1), "Git
+# Repository": `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+# `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_PREFIX`, `GIT_SHALLOW_FILE`,
+# `GIT_GRAFT_FILE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE` and
+# `GIT_IMPLICIT_WORK_TREE`. `GIT_CONFIG` is in git-config(1), "Environment". `GIT_DIFF_OPTS` is not
+# on that list. It is added because it changes the patch text (git(1), "Git Diffs").
+_CLEARED_GIT_VARIABLES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_DIFF_OPTS",
+    }
+)
+
+
+def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return the environment for a git call: the caller's own, minus what picks the repository.
+
+    The capture finds the repository from the folder it is given, never from a variable the
+    caller happens to export. Without this, a run started from a git hook reads the hook's index
+    and records the wrong tree.
+    """
+    env = {key: value for key, value in os.environ.items() if key not in _CLEARED_GIT_VARIABLES}
+    env.update(extra or {})
+    return env
+
+
 def _git(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> bytes:
     git = shutil.which("git")
     if git is None:
         raise NotAGitCheckoutError("git is not installed or not on PATH")
     done = subprocess.run(  # noqa: S603
-        [git, *args], cwd=cwd, env=env, capture_output=True, check=False
+        [git, *args], cwd=cwd, env=_git_env(env), capture_output=True, check=False
     )
     if done.returncode != 0:
         detail = done.stderr.decode("utf-8", errors="replace").strip()
@@ -107,7 +152,7 @@ def capture_code_state(folder: Path) -> CodeState:
             "it as a submodule, move it out of the tree, or ignore it, then start the run again."
         )
     with tempfile.TemporaryDirectory() as scratch:
-        env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch) / "index"))
+        env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
         _git(["read-tree", "HEAD"], top, env)
         _git(["add", "-A"], top, env)
         diff = _git(["diff-index", "--cached", "--binary", "-p", "HEAD"], top, env)
