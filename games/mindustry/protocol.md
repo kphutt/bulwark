@@ -268,6 +268,16 @@ Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so 
 
 If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, the plugin cannot reach every random source, and it refuses every reset with a `-32603` error reply before it changes anything.
 
+#### The pathfinder runs on game time
+
+Mindustry's ground pathfinder builds the flow fields that wave units walk along. On its own, it does that on a thread of its own, on wall-clock time, so two runs of one seed could differ once the first wave walked. The plugin runs that work on the game thread instead, at the end of every tick:
+
+- When a map loads, the plugin stops the pathfinder's thread and waits for it to end.
+- At the end of each tick, it builds every flow field the game has asked for, in full.
+- When a tile changes, such as a block built or destroyed, it rebuilds every field, at most once every 6 ticks, the game's own 100 ms at 60 ticks a second.
+
+So a field a unit asks for in one tick is ready for the next tick, on every machine. If this Mindustry build lacks one of the private parts of `Pathfinder` that this needs, the plugin cannot run the pathfinder on game time, and it refuses every reset with a `-32603` error reply before it changes anything. The [bridge doc](../../docs/design/mindustry-bridge.md#the-fix-flow-fields-on-game-time) has the details.
+
 `reset` adds no bridge-specific error codes.
 
 ### step
