@@ -131,11 +131,11 @@ def test_the_adapter_is_registered_under_the_entry_point_group() -> None:
     assert next(iter(entries)).load() is MindustryAdapter
 
 
-def test_capabilities_say_the_game_pauses_steps_fixed_ticks_and_is_not_seeded(
+def test_capabilities_say_the_game_pauses_steps_fixed_ticks_and_is_seeded(
     game: FakeGame,
 ) -> None:
     caps = MindustryAdapter(game).capabilities()
-    assert caps == Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.NO)
+    assert caps == Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
     assert game.calls == []
 
 

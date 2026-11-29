@@ -56,8 +56,9 @@ from bulwark_mindustry import client, envelope
 
 __all__ = ["Bridge", "Command", "MindustryAdapter", "decode_action", "split_steps"]
 
-CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.NO)
-"""Seeded is NO as measured: the ground pathfinder runs on wall-clock time. BW-57 is open."""
+CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
+"""Seeded is YES as measured: two runs of one seed repeat at every step through five waves, since
+the plugin runs the ground pathfinder on game time. The bridge doc has the measurement."""
 
 ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "place": ("block", "x", "y", "rotation"),

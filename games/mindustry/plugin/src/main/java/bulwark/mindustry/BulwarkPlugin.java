@@ -36,6 +36,8 @@ public class BulwarkPlugin extends Plugin {
             Bridge bridge = Bridge.start(new Methods(clock), port);
             // The game stays paused from here on, except for the ticks a step runs.
             clock.install();
+            // The ground pathfinder works once per tick on the game thread, not on its own thread.
+            Pathing.install();
             // The game thread calls the bridge's update once per frame, to drain its request queue.
             Core.app.addListener(bridge);
             InetSocketAddress address = bridge.address();

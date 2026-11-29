@@ -204,6 +204,11 @@ def test_a_summary_says_how_far_a_run_got_and_when_it_lost_its_core() -> None:
         "seed 4: 2 steps to tick 30, wave 2, most enemies at once 2, own blocks at the end "
         "['duo'], core lost by tick 30, ended early: the map ended"
     )
+    over = Run(seed=4, steps=steps, ended=None, over="game over at tick 30, won by crux")
+    assert repeat.summary(over) == (
+        "seed 4: 2 steps to tick 30, wave 2, most enemies at once 2, own blocks at the end "
+        "['duo'], core lost by tick 30, game over at tick 30, won by crux"
+    )
 
 
 def test_runs_that_both_end_early_at_the_same_step_are_not_a_repeat() -> None:
@@ -309,12 +314,56 @@ def test_a_run_stops_when_a_step_ends_on_another_map() -> None:
     assert played.ended == "step at tick 10 ended at tick 3"
 
 
-def test_a_run_stops_at_a_game_over() -> None:
+def test_a_run_ends_at_a_game_over_with_that_steps_observation() -> None:
     # The game ends in the step's last tick, so only the game over flag stops the run.
     bridge = FakeBridge([10, 20], [10, 20], game_over_tick=20)
     played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
+    assert [s.tick for s in played.steps] == [0, 10, 20]
+    assert played.ended is None
+    assert played.over == "game over at tick 20, won by crux"
+
+
+def test_a_game_over_before_a_steps_last_tick_ends_the_run_at_that_tick() -> None:
+    bridge = FakeBridge([10, 15], [10, 15], game_over_tick=15)
+    played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
+    assert [s.tick for s in played.steps] == [0, 10, 15]
+    assert played.ended is None
+    assert played.over == "game over at tick 15, won by crux"
+
+
+def test_a_game_over_whose_observe_is_of_another_tick_stops_the_run_early() -> None:
+    bridge = FakeBridge([10, 15], [10, 2], game_over_tick=15)
+    played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
     assert [s.tick for s in played.steps] == [0, 10]
-    assert played.ended == "step at tick 10 ended at tick 20: the game is over, won by crux"
+    assert played.ended == "the observe after tick 15 was of another tick"
+    assert played.over is None
+
+
+def test_runs_that_end_in_the_same_game_over_repeat() -> None:
+    over = "game over at tick 10, won by crux"
+    left = Run(seed=1, steps=(step(0), step(10)), ended=None, over=over)
+    right = Run(seed=1, steps=(step(0), step(10)), ended=None, over=over)
+    assert repeat.first_divergence(left, right) is None
+    assert repeat.repeats(left, right)
+    assert repeat.describe("s", left, right) == (
+        "s: repeat, 2 steps identical, to the game over at tick 10, won by crux"
+    )
+
+
+def test_runs_with_the_same_steps_but_another_game_over_differ_at_the_last_step() -> None:
+    left = Run(
+        seed=1, steps=(step(0), step(10)), ended=None, over="game over at tick 10, won by crux"
+    )
+    right = run(step(0), step(10))
+    assert repeat.first_divergence(left, right) == Divergence(
+        step=1, tick=10, fields=("game_over",)
+    )
+    assert not repeat.repeats(left, right)
+    assert repeat.differ_in_a_shared_step(left, right)
+    assert repeat.describe("s", left, right) == (
+        "s: differ first at step 1 (tick 10) of 2 and 2\n"
+        '  game_over: "game over at tick 10, won by crux" against null'
+    )
 
 
 def test_a_run_stops_when_an_observe_is_of_another_tick() -> None:

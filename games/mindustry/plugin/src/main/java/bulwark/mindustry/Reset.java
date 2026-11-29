@@ -135,6 +135,11 @@ final class Reset {
         }
         // Look up every field before the old map goes, so a build that lacks one changes nothing.
         Seeds seeds = Seeds.get();
+        if (!Pathing.ready()) {
+            throw new Methods.CallError(Protocol.INTERNAL_ERROR,
+                    "The plugin cannot run this Mindustry build's pathfinder on game time, "
+                            + "so it cannot start a repeatable run.");
+        }
 
         Vars.logic.reset();
         seeds.beforeLoad(params.seed());

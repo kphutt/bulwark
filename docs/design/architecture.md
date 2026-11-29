@@ -103,9 +103,9 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 |---|---|---|
 | Can pause | The game waits between calls, so a step runs its count of steps and then holds, unless the episode ends first | Yes |
 | Fixed step | Each step is the same length of game time | Yes, one step is one tick at 1/60 of a second |
-| Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because Mindustry's ground pathfinder runs on wall-clock time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurement |
+| Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | Yes, as measured. Two runs of one seed repeat at every step through five waves, on one server or on two, since the plugin runs Mindustry's ground pathfinder on game time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurements |
 
-Seeded has three values because the plan said yes, and the measurement said no. Yes and no are both results of a measurement. A pack that has not measured says so, and never claims yes. Only yes lets a caller expect a replay to match.
+Seeded has three values because the plan said yes, and the first measurement said no. Mindustry said yes only after a fix, and a second measurement. Yes and no are both results of a measurement. A pack that has not measured says so, and never claims yes. Only yes lets a caller expect a replay to match.
 
 A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core must support both, so it never assumes a game can pause.
 

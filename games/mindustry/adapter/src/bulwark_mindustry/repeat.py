@@ -38,7 +38,8 @@ MAP = "Fork"
 TICKS = 45_000
 """How long each run lasts. Fork's first wave runs at tick 14,400 and one more every 7,200 ticks
 after it, so a run of this length sees five waves spawn. On some seeds the core falls before the
-end. The plugin then stops the step at the tick the game ended in, and the run stops there."""
+end. The plugin then stops the step at the tick the game ended in, and the run ends there, with
+that step's observation as its last."""
 
 STEP_TICKS = 30
 """The ticks in each step. A run observes after every step, so this sets how finely it compares.
@@ -88,11 +89,14 @@ class Step:
 @dataclass(frozen=True)
 class Run:
     """A run's steps. Step 0 is the reset's observation, at tick 0. `ended` is the error that
-    stopped the run early, such as the map ending when the core falls, or None."""
+    stopped the run early, such as another map loading, or None. `over` says how the game ended,
+    when its last step ended in a game over, or is None. A game over is the end of a run, not an
+    early stop: the run has every step its game had."""
 
     seed: int
     steps: tuple[Step, ...]
     ended: str | None
+    over: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,7 +148,9 @@ def first_divergence(left: Run, right: Run, limit: int = MAX_DIFFERENCES) -> Div
     """Return the first step where two runs differ, or None if they repeat.
 
     A step differs when its observations' hashes differ, or the replies to its places do. A run
-    that has steps the other lacks differs at the first step only one of them has.
+    that has steps the other lacks differs at the first step only one of them has. Runs with the
+    same steps differ at their last step, in the field `game_over`, if only one of them ended in a
+    game over, or they name different winners.
     """
     for index, (a, b) in enumerate(zip(left.steps, right.steps, strict=False)):
         if a.digest != b.digest or a.places != b.places:
@@ -155,6 +161,9 @@ def first_divergence(left: Run, right: Run, limit: int = MAX_DIFFERENCES) -> Div
         index = min(len(left.steps), len(right.steps))
         longer = left if len(left.steps) > len(right.steps) else right
         return Divergence(step=index, tick=longer.steps[index].tick, fields=("steps.length",))
+    if left.over != right.over:
+        index = len(left.steps) - 1
+        return Divergence(step=index, tick=left.steps[index].tick, fields=("game_over",))
     return None
 
 
@@ -214,10 +223,8 @@ def play(
         places = tuple(reply.result for reply in replies[:-2])
         step = client.parse_step_result(replies[-2].result)
         tick = step.tick
-        if step.game_over:
-            over = f"the game is over, won by {step.winner}"
-            return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}: {over}")
-        if tick != start + length:
+        # A step stops at the tick the game ended in, which can be before its last tick.
+        if not step.game_over and tick != start + length:
             # Another map loaded between two steps, such as from the server's console.
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
         observation = replies[-1].result
@@ -226,6 +233,8 @@ def play(
             # server's console could load another map, but check rather than trust that.
             return Run(seed, tuple(steps), f"the observe after tick {tick} was of another tick")
         steps.append(Step(tick, places, observation, digest(observation)))
+        if step.game_over:
+            return Run(seed, tuple(steps), None, f"game over at tick {tick}, won by {step.winner}")
     return Run(seed, tuple(steps), None)
 
 
@@ -251,7 +260,8 @@ def repeats(left: Run, right: Run) -> bool:
     """Whether two runs repeat: every step is the same, and neither run ended early.
 
     Two runs that stopped at the same step, such as on the same refused place, have the same
-    steps, but they say nothing about the rest of the run, so they do not count.
+    steps, but they say nothing about the rest of the run, so they do not count. Two runs that end
+    in the same game over at the same step do count: a game over is where a run ends.
     """
     return first_divergence(left, right) is None and left.ended is None and right.ended is None
 
@@ -284,7 +294,8 @@ def describe(label: str, left: Run, right: Run) -> str:
     divergence = first_divergence(left, right)
     if divergence is None:
         if repeats(left, right):
-            return f"{label}: repeat, {len(left.steps)} steps identical"
+            over = f", to the {left.over}" if left.over else ""
+            return f"{label}: repeat, {len(left.steps)} steps identical{over}"
         reasons = "; ".join(dict.fromkeys(r.ended for r in (left, right) if r.ended))
         return (
             f"{label}: {len(left.steps)} steps identical, but no answer, as the runs ended "
@@ -294,6 +305,9 @@ def describe(label: str, left: Run, right: Run) -> str:
         f"{label}: differ first at step {divergence.step} (tick {divergence.tick}) "
         f"of {len(left.steps)} and {len(right.steps)}"
     ]
+    if divergence.fields == ("game_over",):
+        lines.append(f"  game_over: {json.dumps(left.over)} against {json.dumps(right.over)}")
+        return "\n".join(lines)
     if divergence.fields == ("steps.length",):
         shorter = left if len(left.steps) < len(right.steps) else right
         lines.append(
@@ -323,10 +337,11 @@ def summary(run: Run) -> str:
     blocks = sorted({b["block"] for b in last["buildings"] if b["team"] == last["team"]})
     lost = next((s.tick for s in run.steps if s.observation["core"] is None), None)
     core = f", core lost by tick {lost}" if lost is not None else ""
+    over = f", {run.over}" if run.over else ""
     ended = f", ended early: {run.ended}" if run.ended else ""
     return (
         f"seed {run.seed}: {len(run.steps)} steps to tick {run.steps[-1].tick}, wave {wave}, "
-        f"most enemies at once {enemies}, own blocks at the end {blocks}{core}{ended}"
+        f"most enemies at once {enemies}, own blocks at the end {blocks}{core}{over}{ended}"
     )
 
 

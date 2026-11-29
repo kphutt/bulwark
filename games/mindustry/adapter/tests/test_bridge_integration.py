@@ -377,14 +377,19 @@ def test_a_step_holds_requests_on_other_connections_until_it_ends(
         BridgeClient.connect(mindustry_server.port, timeout=120) as first,
         BridgeClient.connect(mindustry_server.port, timeout=120) as second,
     ):
-        before = first.step(1).tick
-        first.send_request("step", {"ticks": ticks})
-        time.sleep(0.05)
-        after = second.step(1).tick
-        reply = first.read_reply()
-        assert reply.error is None, reply
-        assert client.parse_step_result(reply.result).tick == before + ticks
-        assert after == before + ticks + 1
+        try:
+            before = first.step(1).tick
+            first.send_request("step", {"ticks": ticks})
+            time.sleep(0.05)
+            after = second.step(1).tick
+            reply = first.read_reply()
+            assert reply.error is None, reply
+            assert client.parse_step_result(reply.result).tick == before + ticks
+            assert after == before + ticks + 1
+        finally:
+            # By then waves 1 and 2 have walked to the undefended core, and it falls soon after,
+            # which would end the game for the tests that step after this one.
+            first.reset(server.DEFAULT_MAP, 0)
 
 
 def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> None:
