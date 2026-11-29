@@ -212,13 +212,15 @@ Two things differ from a player. The plugin refuses a plan when the core cannot 
 
 ## Capabilities it reports
 
+These are the capabilities the core's [adapter interface](architecture.md#capabilities) defines. The Mindustry adapter that reports them is not built yet.
+
 | Capability | Value |
 |---|---|
 | Can pause | Yes |
-| Unthrottled | Yes |
 | Fixed step | Yes, one tick |
-| Observation kind | Full state |
 | Seeded | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because the ground pathfinder runs on wall-clock time. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
+
+The bridge is also unthrottled, and sends full state. The interface has no capability for either yet.
 
 ## The first proof
 

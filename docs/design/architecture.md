@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log and the adapter interface are. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -68,31 +68,48 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 
 ## The adapter interface
 
-The first Mindustry bridge proof tests this sketch, and the interface is fixed in code after that.
+The interface is built, in `core/src/bulwark_core/adapter.py`. It started as a sketch, and the first [Mindustry bridge proof](mindustry-bridge.md#proof-results) changed it. A pack's adapter class provides these methods.
 
-| Method | Planned behavior |
+| Method | Behavior |
 |---|---|
-| `reset` | Start a new episode from a map, a seed and settings. Return the first observation |
-| `observe` | Return the current observation, in the pack's schema |
-| `act` | Send a list of actions. Return one result per action: accepted, refused, or refused with a reason |
-| `step` | Advance the game by a number of steps, then return. A pack defines what one step is |
-| `capabilities` | Report what the game supports, so the run loop picks the right mode |
+| `capabilities` | Report what the game supports, so the caller picks the right way to run it. It may be called at any time, before `reset` too |
+| `reset` | Start a new episode from a map, a seed and settings. Return the settings with every default filled in, and the first observation |
+| `observe` | Return the current observation, in the pack's schema. It runs no steps |
+| `act` | Send a list of actions. Return one result per action, in order: accepted, or refused with the pack's reason. An action the pack cannot read is refused, not an error. It runs no steps |
+| `step` | Advance the game by a number of steps, then return. Say whether the episode ended. A pack defines what one step is |
 
-The core treats observations and actions as data in the pack's schema. It records them, but it does not read inside them. Scoring is the one place the core sees game values, and only through the pack's score functions.
+Observations and actions are bytes in the pack's schema, as [decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) sets. The core records them, but it does not read inside them. An agent written for one pack decodes them with that pack's own code. Scoring is the one place the core sees game values, and only through the pack's score functions.
+
+`reset` returns the settings with their defaults filled in, because the run record must hold the value each setting had. So the caller writes `run.json` after `reset` returns, and before the first event.
+
+### How an episode ends
+
+A step can end the episode before all its steps have run. The proof found this in Mindustry: a step stops when the map ends, with the bridge's `-32001` error. So `step` returns a result that says whether the episode ended. It does not say how many steps ran. After a step that ended the episode, the caller calls only `capabilities` or `reset`.
+
+An episode can also end between two calls. The proof found that too: after a game over, Mindustry's server loads its next map by itself, on a wall-clock timer, and the next request then sees another map. A game that cannot pause can end an episode at any moment. So the interface never hands back another episode's data:
+
+- `observe` and `act` raise `EpisodeEndedError` when the episode has ended since the last step.
+- `step` returns a result that says the episode ended.
+
+The pack finds the change, since only it can read the game. The Mindustry adapter would see the game's tick start again near 0.
+
+How the episode ended, such as a win or a loss, is not in the interface yet. It belongs with the outcome and the scores.
 
 ## Capabilities
 
-Games differ in what they allow. A pack reports its game's capabilities, and the run loop adapts.
+Games differ in what they allow. A pack reports its game's capabilities, and the caller adapts.
 
-| Capability | What it means | Mindustry plan |
+| Capability | What it means | Mindustry |
 |---|---|---|
-| Can pause | The game waits while the agent decides | Yes |
-| Unthrottled | The game can run ticks back to back, with no wait for the next frame | Yes, on the headless server |
+| Can pause | The game waits between calls, so a step runs exactly its count of steps and then holds | Yes |
 | Fixed step | Each step is the same length of game time | Yes, one step is one tick at 1/60 of a second |
-| Observation kind | Full game state, or screen pixels only | Full state |
-| Seeded | The same seed and actions give the same run | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because Mindustry's ground pathfinder runs on wall-clock time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurement |
+| Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | No, as measured. A run repeats exactly until the first wave's ground units start to walk, then can differ, because Mindustry's ground pathfinder runs on wall-clock time. The [bridge doc](mindustry-bridge.md#does-a-seeded-run-repeat) has the measurement |
 
-A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core supports both, so it never assumes a game can pause.
+Seeded has three values because the plan said yes, and the measurement said no. Yes and no are both results of a measurement. A pack that has not measured says so, and never claims yes. Only yes lets a caller expect a replay to match.
+
+A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core must support both, so it never assumes a game can pause.
+
+The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 46,000 ticks per second, and sends full state.
 
 ## Grey areas, and where they sit for now
 
