@@ -276,13 +276,14 @@ The first milestone proves the bridge end to end, before anything else is built 
 
 ## Measured speed
 
-With the frame wait removed, the headless server ran about 72,000 game ticks per second of wall-clock time, with the wave timer off. That is the median of 27 timed runs: three runs of the benchmark, each of 9 steps of 10,000 ticks, on the built-in map Fork, after a 2,000-tick warm-up step. The three runs had medians of 69,866, 81,197 and 69,624, and the 27 steps ranged from 40,211 to 86,804. The first step of a run is often the slowest. One tick is 1/60 of a second of game time, so this is about 1,200 times real time. It was measured on 2026-11-29 on the code of `main` after the plugin began to run the ground pathfinder on the game thread (the [seeding fix](#does-a-seeded-run-repeat)). The machine was an AMD Ryzen 7 7800X3D 8-core CPU with 16 logical cores, on Windows 11 (10.0.26300). The command, run from the repo, three times:
+With the frame wait removed, the headless server ran about 72,000 game ticks per second of wall-clock time, with the wave timer off. That is the median of all 27 timed steps from three runs of the benchmark. Each run times 9 steps of 10,000 ticks and prints its own 9-step median, and the 27-step median is pooled by hand, on the built-in map Fork, after a 2,000-tick warm-up step. The three runs had medians of 69,866, 81,197 and 69,624, and the 27 steps ranged from 40,211 to 86,804. The first step of a run is often the slowest. The same machine ran a median of 86,912 with the wave timer off before the pathfinder change, from 66,808 to 89,936, so the new figure is lower. The spread between the three runs (69,624 to 81,197) is too wide to tell how much of the drop the pathfinder change caused. One tick is 1/60 of a second of game time, so this is about 1,200 times real time. It was measured on 2026-11-29 on the code of `main` after the plugin began to run the ground pathfinder on the game thread (the [seeding fix](#does-a-seeded-run-repeat)). The machine was an AMD Ryzen 7 7800X3D 8-core CPU with 16 logical cores, on Windows 11 (10.0.26300). The command, run from the repo, three times:
 
 ```
 mise exec -- uv run python -m bulwark_mindustry.benchmark
 ```
 
 The run added no units or buildings, and no enemies were on the map. A busier map will probably be slower.
+
 The benchmark turns the map's wave timer off after its warm-up step, and refuses a step that runs short, rather than report a wrong rate. A step stops at a game over, and on Fork the waves take the core within the 92,000 ticks a benchmark steps, so with the timer on the later steps would run short. So there is no figure with waves on: the benchmark cannot produce one, and the figure of about 46,000 ticks per second that an earlier version of this doc gave for it was taken before the pathfinder change and is dropped. A waves-on measurement needs a benchmark that stops before the game ends, and none is built.
 
 ## Proof results
