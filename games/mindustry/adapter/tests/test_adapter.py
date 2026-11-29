@@ -532,6 +532,7 @@ def test_a_value_out_of_range_is_left_for_the_plugin_to_refuse() -> None:
     ("count", "limit", "chunks"),
     [
         (1, 10, [1]),
+        (3, 1, [1, 1, 1]),
         (10, 10, [10]),
         (11, 10, [10, 1]),
         (25, 10, [10, 10, 5]),
@@ -540,6 +541,12 @@ def test_a_value_out_of_range_is_left_for_the_plugin_to_refuse() -> None:
 )
 def test_split_steps(count: int, limit: int, chunks: list[int]) -> None:
     assert list(adapter.split_steps(count, limit)) == chunks
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_split_steps_refuses_a_limit_below_one(limit: int) -> None:
+    with pytest.raises(ValueError, match="limit"):
+        next(adapter.split_steps(5, limit))
 
 
 def test_split_steps_makes_each_request_only_when_asked() -> None:

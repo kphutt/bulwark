@@ -144,8 +144,11 @@ def decode_action(data: bytes) -> Command | ActionResult:
 def split_steps(count: int, limit: int) -> Iterator[int]:
     """Split `count` ticks into requests of at most `limit` ticks each, in order.
 
-    It yields one request at a time, so a huge count holds no list of them in memory.
+    It yields one request at a time, so a huge count holds no list of them in memory. A limit
+    below 1 raises ValueError, since no request could ever finish the count.
     """
+    if limit < 1:
+        raise ValueError(f"limit must be 1 or more, got {limit}")
     while count > 0:
         ticks = min(count, limit)
         yield ticks
