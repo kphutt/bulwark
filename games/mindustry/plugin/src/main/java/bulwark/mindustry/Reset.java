@@ -1,6 +1,5 @@
 package bulwark.mindustry;
 
-import arc.Core;
 import arc.math.Mathf;
 import arc.math.Rand;
 import arc.util.Time;
@@ -18,7 +17,6 @@ import mindustry.game.Gamemode;
 import mindustry.game.Rules;
 import mindustry.logic.GlobalVars;
 import mindustry.maps.MapException;
-import mindustry.server.ServerControl;
 
 /**
  * The {@code reset} message: load a map by name, seed every random source the plugin can reach,
@@ -138,13 +136,6 @@ final class Reset {
         // Look up every field before the old map goes, so a build that lacks one changes nothing.
         Seeds seeds = Seeds.get();
 
-        // A game over schedules the next map on a timer. A reset must not be replaced by it.
-        for (Object listener : Core.app.getListeners()) {
-            if (listener instanceof ServerControl control) {
-                control.cancelPlayTask();
-                control.inGameOverWait = false;
-            }
-        }
         Vars.logic.reset();
         seeds.beforeLoad(params.seed());
         try {

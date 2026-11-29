@@ -46,7 +46,7 @@ class FakeGame:
     """A stand-in bridge that keeps a tick, like a paused game the bridge steps.
 
     `errors` queues an error for the next call of a method. `outcomes` queues the result of the
-    next place, remove or rotate. `change_map` acts like the server loading its next map by itself.
+    next place, remove or rotate. `change_map` acts like the server's console loading a map.
     `game_over_at` is the tick the game ends in, if it does: a step stops there and reports the
     game over, and a step after it runs no ticks, as the plugin's do.
     """

@@ -259,8 +259,8 @@ def repeats(left: Run, right: Run) -> bool:
 def differ_in_a_shared_step(left: Run, right: Run) -> bool:
     """Whether two runs differ at a step both of them have.
 
-    Runs that match at every shared step but stop at different steps, such as when the server's
-    game over timer fires at a different tick in each, have no answer rather than a difference.
+    Runs that match at every shared step but stop at different steps, such as when one run's game
+    ends sooner, have no answer rather than a difference.
     """
     divergence = first_divergence(left, right)
     return divergence is not None and divergence.fields != ("steps.length",)

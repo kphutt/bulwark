@@ -86,12 +86,12 @@ Observations and actions are bytes in the pack's schema, as [decision 0004](../d
 
 A step can end the episode before all its steps have run. The proof found this in Mindustry: a step stops when the map ends, with the bridge's `-32001` error. So `step` returns a result that says whether the episode ended. It does not say how many steps ran. After a step that ended the episode, the caller calls only `capabilities` or `reset`.
 
-An episode can also end between two calls. The proof found that too: after a game over, Mindustry's server loads its next map by itself, on a wall-clock timer, and the next request then sees another map. A game that cannot pause can end an episode at any moment. So the interface never hands back another episode's data:
+An episode can also end between two calls. The proof found that too: after a game over, Mindustry's server loaded its next map by itself, on a wall-clock timer, and the next request then saw another map. The plugin now turns that timer off, but a person at the server's console can still load a map at any moment, and a game that cannot pause can end an episode at any moment too. So the interface never hands back another episode's data:
 
 - `observe` and `act` raise `EpisodeEndedError` when the episode has ended since the last step.
 - `step` returns a result that says the episode ended.
 
-The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step, before the server's timer can load another map.
+The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step. The map then stays loaded until the next `reset`.
 
 How the episode ended, such as a win or a loss, is not in the interface yet. It belongs with the outcome and the scores.
 

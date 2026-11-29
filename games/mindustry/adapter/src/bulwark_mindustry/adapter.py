@@ -31,9 +31,9 @@ action was refused.
 An episode ends when a step reply says the game is over, when the plugin says the map ended or
 went (the `-32001` and `-32000` errors), or when the game's tick is lower than the adapter
 expects. The plugin stops a step at the tick the game ends in, so a lost or won game ends the
-episode in that step, before the server's own map change after a game over. The tick check finds
-any other map change between two calls, such as the server's console loading a map, which starts
-again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
+episode in that step, and it keeps the map loaded after a game over until the next reset. The tick
+check finds a map change between two calls, such as the server's console loading a map, which
+starts again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
 tick is still 0.
 """
 

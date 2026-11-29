@@ -17,6 +17,7 @@ import mindustry.game.EventType.GameOverEvent;
 import mindustry.game.EventType.ResetEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.Team;
+import mindustry.server.ServerControl;
 
 /**
  * The game's clock under the bridge. The game stays paused, and {@code step} runs a set number of
@@ -48,9 +49,16 @@ import mindustry.game.Team;
  * {@code GameOverEvent}: {@code Logic.checkGameState}, at the end of {@code Logic.update}, when the
  * agent's team has no core left or a team has won, and the server's {@code gameover} command. The
  * clock keeps the first one's winner until {@code Logic.reset} unloads the map, which every map
- * load runs first: a reset, the {@code host} command and the server's next map. A step stops
- * at the end of the tick in which the game ends, and a step on a game that is already over runs no
- * ticks. Both report the game over in their result.
+ * load runs first: a reset and the {@code host} command. A step stops at the end of the tick in
+ * which the game ends, and a step on a game that is already over runs no ticks. Both report the
+ * game over in their result.
+ *
+ * <p>The map stays loaded after a game over, until the next reset. In Mindustry v160.8, the
+ * server's {@code ServerControl} calls its {@code gameOverListener} on each game over, from its own
+ * {@code GameOverEvent} handler, which skips the call when the field is null. That listener is the
+ * only caller of {@code ServerControl.play}, which loads the next map after {@code roundExtraTime}
+ * seconds of wall-clock time, or, when the server has no next map, closes it and unloads the map.
+ * So the clock sets the field to null, and nothing else in the server changes maps by itself.
  *
  * <p>Everything here runs on the game thread.
  */
@@ -119,10 +127,29 @@ final class Clock implements ApplicationListener {
         Core.graphics = new FixedStepGraphics(Core.graphics);
         Events.on(ResetEvent.class, event -> onReset());
         Events.on(GameOverEvent.class, this::onGameOver);
+        keepMapAfterGameOver();
         // Arc fires handlers in the order they were added, so this one runs after those that
         // Mindustry added at start-up, such as ServerControl's auto-pause.
         Events.run(Trigger.update, this::holdState);
         Core.app.post(() -> Core.app.getListeners().insert(0, this));
+    }
+
+    /**
+     * Turn off the server's own handler of a game over, which would load its next map on a timer.
+     * {@code ServerLauncher.init} adds {@code ServerControl} as a listener before it starts any
+     * plugin, so it is there by the time this runs.
+     */
+    static void keepMapAfterGameOver() {
+        boolean found = false;
+        for (ApplicationListener listener : Core.app.getListeners()) {
+            if (listener instanceof ServerControl control) {
+                control.gameOverListener = null;
+                found = true;
+            }
+        }
+        if (!found) {
+            Log.warn("bulwark clock: no ServerControl, so a game over may still change maps");
+        }
     }
 
     /** Runs first in each frame. Only a step's ticks leave the game unpaused. */
@@ -244,6 +271,8 @@ final class Clock implements ApplicationListener {
     private void onGameOver(GameOverEvent event) {
         if (winner == null) {
             winner = event.winner == null ? Team.derelict : event.winner;
+            Log.info("bulwark clock: game over, won by @. The map stays until the next reset.",
+                    winner.name);
         }
     }
 
