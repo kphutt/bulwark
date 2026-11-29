@@ -13,6 +13,7 @@ import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.Build;
 import mindustry.world.Tile;
+import mindustry.world.blocks.ConstructBlock.ConstructBuild;
 import mindustry.world.blocks.storage.CoreBlock;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
@@ -151,8 +152,9 @@ final class Construction {
     /**
      * Why the game would not build this plan, or null if it would. The checks are the ones
      * {@code BuilderComp.updateBuildLogic} makes before it starts a plan, plus one of the plugin's
-     * own: the core must hold the block's whole cost now, where the game itself would start the
-     * plan with one of each item and wait for the rest.
+     * own: the core must hold what the build still needs now, where the game itself would start
+     * the plan with one of each item and wait for the rest. For a new site that is the block's
+     * whole cost. For a site of the same block already part built, it is what is left to pay.
      */
     static String refusal(Request request, Team team, CoreBuild core) {
         Block block = request.block();
@@ -172,15 +174,37 @@ final class Construction {
             return whyNotValid(request, team);
         }
         if (!(Vars.state.rules.infiniteResources || team.rules().infiniteResources)) {
+            float built = builtShare(request, team);
             for (ItemStack stack : block.requirements) {
                 int cost = Math.round(stack.amount * Vars.state.rules.buildCostMultiplier);
+                // ConstructBuild.construct takes each item in step with the progress, so a site
+                // has paid about its progress times the cost, rounded down.
+                int owed = cost - (int) Math.floor(cost * built);
                 int have = core.items.get(stack.item);
-                if (have < cost) {
-                    return block.name + " costs " + cost + " " + stack.item.name + ", but the core has " + have + ".";
+                if (have < owed) {
+                    return built > 0f
+                            ? block.name + " still needs " + owed + " " + stack.item.name + " to finish, but the core has " + have + "."
+                            : block.name + " costs " + cost + " " + stack.item.name + ", but the core has " + have + ".";
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * How much of the block is already built on its tile: the progress of a construction site of
+     * the same block and team there, which the plan carries on, or 0 for a new site.
+     */
+    private static float builtShare(Request request, Team team) {
+        Tile tile = Vars.world.tile(request.x(), request.y());
+        if (tile != null
+                && tile.build instanceof ConstructBuild site
+                && site.tile == tile
+                && site.team == team
+                && site.current == request.block()) {
+            return site.progress;
+        }
+        return 0f;
     }
 
     /**

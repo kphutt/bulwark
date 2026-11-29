@@ -122,7 +122,7 @@ In Mindustry only a unit builds, and a headless server with no player has no uni
 
 So the builder is the unit a player would get: one of the core block's `CoreBlock.unitType`, such as `beta` for `core-foundation`, made at the core the way `CoreBlock.playerSpawn` makes one, except that it is not marked as spawned by the core, so the game keeps it with no player. Its controller is the game's own `BuilderAI`, which flies the unit to the first plan in its queue and holds it in range while `BuilderComp` builds. The plugin sets `onlyAssist`, so the builder never rebuilds the team's broken blocks on its own and builds only what the agent placed. The game's rules then apply as they do for a player's unit: the build speed, the build range, the cost and where a block may go. The plugin makes a new builder when the old one has died, as a player gets a new unit from the core.
 
-Two things differ from a player. The plugin refuses a plan the core cannot pay for in full when it is placed, where the game would start it and wait for the items. And the builder shoots at enemies in range when it has nothing to build, as `BuilderAI` does, where a player's unit shoots only when the player aims.
+Two things differ from a player. The plugin refuses a plan when the core cannot pay what it still needs at the moment it is placed, the whole cost for a new site, where the game would start it and wait for the items. And the builder shoots at enemies in range when it has nothing to build, as `BuilderAI` does, where a player's unit shoots only when the player aims.
 
 ## Capabilities it reports
 

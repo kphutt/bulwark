@@ -448,6 +448,7 @@ A plan is refused, and its reason says so, when:
 | A unit stands where a solid block would go | `A unit is in the way of duo at (149, 51).` |
 | Any other placement rule of the game, such as deep water or an enemy core nearby | `The game's placement rules do not allow duo at (10, 12).` |
 | The core does not hold the block's whole cost now | `lancer costs 70 lead, but the core has 0.` |
+| The tile holds a part-built site of the same block, and the core does not hold what is left to pay | `duo still needs 21 copper to finish, but the core has 0.` |
 | The team is at its unit cap, so the plugin cannot make a builder | `The team is at its unit cap, so there is no unit to build with.` |
 
 The checks run in that order, and the reason names the first one that fails. A cost check names the first item short, in the order of the block's cost.
@@ -462,7 +463,7 @@ In Mindustry only a unit builds, and a server with no player has no unit for the
 - The core pays as the build goes, a share of each item at a time, so a site part way up has cost part of the block's price. When the block is done, the core has paid its whole cost, `block`'s cost times the map's build cost multiplier.
 - The plugin checks the cost only when the plan is placed. If another build uses the items in the meantime, the site waits until the core has them again.
 - A second `place` on a tile that already has a queued plan replaces that plan.
-- If the builder dies, the plans it held are lost. A site already started stays, and placing the same block on it again carries the build on from where it stopped.
+- If the builder dies, the plans it held are lost. A site already started stays, and placing the same block on it again carries the build on from where it stopped. That place needs only what the site still has to pay, not the whole cost.
 
 #### Where each check comes from
 
@@ -472,7 +473,7 @@ The plugin makes the checks that Mindustry v160.8's `BuilderComp.updateBuildLogi
 |---|---|
 | The block is buildable | `Block.unlockedNowHost()`, `Block.environmentBuildable()` and `Block.isPlaceable()`, the test `BuilderComp` makes before it builds a plan of any team but the wave team |
 | The tile is free | `Build.validPlace`, the game's placement rules. When it fails, the plugin looks at the tiles the block would cover to name the cause, and `Build.validPlaceIgnoreUnits` tells a unit in the way from the rest |
-| The cost | The block's `requirements`, each times `Rules.buildCostMultiplier`, rounded, against the core's `ItemModule`. This one is the plugin's: the game would start a plan with one of each item and wait for the rest, and the plugin refuses it up front instead, so an agent learns at once that it cannot pay. Maps with infinite resources skip it |
+| The cost | The block's `requirements`, each times `Rules.buildCostMultiplier`, rounded, against the core's `ItemModule`. On a part-built site of the same block, `ConstructBuild.progress` times that cost, rounded down, counts as paid. This one is the plugin's: the game would start a plan with one of each item and wait for the rest, and the plugin refuses it up front instead, so an agent learns at once that it cannot pay. Maps with infinite resources skip it |
 | The builder | The core block's `CoreBlock.unitType`, made with `UnitType.create` and controlled by `BuilderAI` with `onlyAssist` set, so it never rebuilds the team's broken blocks on its own. `UnitComp.add` kills a unit that takes its team over the unit cap |
 
 `place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.

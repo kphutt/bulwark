@@ -7,6 +7,7 @@ its only building. See conftest.py for the command that runs them.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator
 
@@ -336,6 +337,50 @@ def test_a_dead_builder_is_replaced(mindustry_server: RunningServer, fresh: Brid
     assert builders(fresh.observe()) == []
     seen = build(fresh, "duo", core.x + 4, core.y + 2, 0)
     assert builders(seen[-1]) == ["beta"]
+
+
+def test_a_part_built_site_needs_only_what_is_left_to_pay(
+    mindustry_server: RunningServer, fresh: BridgeClient
+) -> None:
+    core = core_of(fresh.observe())
+    copper = core.items["copper"]
+    x, y = core.x + 4, core.y
+    assert fresh.place("duo", x, y, 0).accepted
+    # Build until the site has paid at least 14 of the duo's 35 copper, then kill the builder.
+    # Its plan dies with it, and the part-built site stays.
+    for _ in range(1200):
+        fresh.step(1)
+        observation = fresh.observe()
+        paid = copper - core_of(observation).items.get("copper", 0)
+        if paid >= 14:
+            break
+    else:
+        pytest.fail("the duo's site never paid 14 copper")
+    site = at(observation, x, y)
+    assert site is not None
+    assert site.block == "build1"
+    run_js(mindustry_server, "Groups.unit.each(function(u){ u.kill() })")
+    left = DUO_COPPER - paid
+
+    # With no copper, the reason names what the site still needs, not the whole price.
+    set_copper = "Vars.state.rules.defaultTeam.core().items.set(Items.copper, {})"
+    run_js(mindustry_server, set_copper.format(0))
+    placed = fresh.place("duo", x, y, 0)
+    assert placed.reason is not None
+    match = re.fullmatch(
+        r"duo still needs (\d+) copper to finish, but the core has 0\.", placed.reason
+    )
+    assert match is not None, placed.reason
+    # The plugin reads the share paid from the site's progress, which is at most 1 item away
+    # from what the core has given.
+    assert abs(int(match.group(1)) - left) <= 1
+
+    # With what is left plus 3, less than the whole price, the site is finished, and the core
+    # pays exactly what was left.
+    run_js(mindustry_server, set_copper.format(left + 3))
+    assert left + 3 < DUO_COPPER
+    seen = build(fresh, "duo", x, y, 0)
+    assert core_of(seen[-1]).items.get("copper", 0) == 3
 
 
 def test_the_builder_does_not_rebuild_a_destroyed_block_on_its_own(
