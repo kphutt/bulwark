@@ -101,7 +101,7 @@ The observation is rich from the first version, because an agent defending again
 | Core | The core's health and position |
 | Map grid | Optional: floor, ore and wall for each tile |
 
-The core, resources, buildings and the wave timer's two values, the current wave number and the time to the next wave, are built, in the plugin's `Observation` class. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units, where in Mindustry each value comes from, and how big a reply can get. The units, the coming waves, the enemy paths and the map grid are still a plan.
+The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The enemy paths and the map grid are still a plan.
 
 ## How construction works
 

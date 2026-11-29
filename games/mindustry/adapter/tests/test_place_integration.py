@@ -89,6 +89,11 @@ def at(observation: Observation, x: int, y: int) -> Building | None:
     return found[0] if found else None
 
 
+def builders(observation: Observation) -> list[str]:
+    """The types of the observing team's units. On Fork's first waves, only the builder is one."""
+    return [unit.type for unit in observation.units if unit.team == observation.team]
+
+
 def core_of(observation: Observation) -> client.Core:
     assert observation.core is not None
     return observation.core
@@ -275,7 +280,9 @@ def test_buildings_built_out_of_row_order_still_come_in_tile_order(fresh: Bridge
     core = core_of(fresh.observe())
     x = core.x + 4
     build(fresh, "duo", x, core.y + 3, 0)
-    build(fresh, "duo", x, core.y + 1, 0)
+    seen = build(fresh, "duo", x, core.y + 1, 0)
+    # One builder built both: the plugin makes a new one only when the last has died.
+    assert builders(seen[-1]) == ["beta"]
     result = fresh.call("observe")
     tiles = [(b["y"], b["x"]) for b in result["buildings"]]
     assert tiles == sorted(tiles)
@@ -326,7 +333,9 @@ def test_a_dead_builder_is_replaced(mindustry_server: RunningServer, fresh: Brid
     build(fresh, "duo", core.x + 4, core.y, 0)
     run_js(mindustry_server, "Groups.unit.each(function(u){ u.kill() })")
     fresh.step(60)
-    build(fresh, "duo", core.x + 4, core.y + 2, 0)
+    assert builders(fresh.observe()) == []
+    seen = build(fresh, "duo", core.x + 4, core.y + 2, 0)
+    assert builders(seen[-1]) == ["beta"]
 
 
 def test_the_builder_does_not_rebuild_a_destroyed_block_on_its_own(

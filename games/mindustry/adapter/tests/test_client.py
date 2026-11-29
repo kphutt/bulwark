@@ -209,3 +209,4 @@ def test_the_plugin_and_adapter_agree_on_the_constants() -> None:
     assert java_constant("Clock.java", "MAX_STEP_TICKS") == f"{client.MAX_STEP_TICKS:_}"
     assert java_constant("Clock.java", "NO_GAME") == str(client.NO_GAME)
     assert java_constant("Clock.java", "MAP_ENDED") == str(client.MAP_ENDED)
+    assert java_constant("Observation.java", "COMING_WAVES") == str(client.COMING_WAVES)

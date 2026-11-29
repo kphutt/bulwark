@@ -20,6 +20,10 @@ class DirtySubmoduleError(RuntimeError):
     """A submodule has changes the patch cannot hold, so the record could not repeat the run."""
 
 
+class NestedRepositoryError(RuntimeError):
+    """A git repository sits in the tree but is not a submodule, so its edits would be lost."""
+
+
 @dataclass(frozen=True)
 class CodeState:
     """The commit of a checkout, and a binary patch of every change since it.
@@ -44,22 +48,40 @@ def _git(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> bytes
     return done.stdout
 
 
-def _dirty_submodules(top: Path) -> list[str]:
-    """Return the submodules with uncommitted edits or untracked files inside them.
+def _decode_path(raw: bytes) -> str:
+    """Decode one path as the file system does, or show its stray bytes as escapes."""
+    try:
+        return os.fsdecode(raw)
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", errors="backslashreplace")
 
-    The patch holds a submodule only as its commit, so edits inside it would not reach it and
-    the record would call a dirty tree clean. A submodule that sits at a different commit is not
-    listed, because the patch shows that.
+
+def _scan_status(out: bytes, top: Path) -> tuple[list[str], list[str]]:
+    """Read `git status --porcelain=v2 -z` output and return (dirty submodules, nested repos).
+
+    Git writes paths as raw bytes, so the output stays bytes and each path is decoded alone, with
+    the file system's own rules. A name that is not UTF-8 is then kept, not a crash. A rename
+    entry (`2 `) is followed by its original path as a field of its own, which is skipped. An
+    untracked folder that holds a `.git` is a git repository that is not a registered submodule.
     """
-    out = _git(["status", "--porcelain=v2", "-z", "--ignore-submodules=none"], top)
     dirty: list[str] = []
-    for entry in out.decode("utf-8").split("\0"):
-        if entry.startswith(("1 ", "2 ")):
-            parts = entry.split(" ", 8 if entry[0] == "1" else 9)
+    nested: list[str] = []
+    entries = iter(out.split(b"\0"))
+    for entry in entries:
+        if entry[:2] in (b"1 ", b"2 "):
+            parts = entry.split(b" ", 8 if entry[:1] == b"1" else 9)
             flags = parts[2]  # "N..." for a plain file, "S<c><m><u>" for a submodule
-            if flags.startswith("S") and flags[2:] != "..":
-                dirty.append(parts[-1])
-    return dirty
+            if flags.startswith(b"S") and flags[2:] != b"..":
+                dirty.append(_decode_path(parts[-1]))
+            if entry[:1] == b"2":
+                next(entries, None)  # the original path of a rename, not an entry of its own
+        elif entry[:2] == b"? ":
+            name = _decode_path(entry[2:])
+            # Git marks an untracked folder with a trailing slash. A symlink has none, and `git
+            # add -A` stores it as a link, so a link to a repository outside the tree loses nothing.
+            if name.endswith("/") and (top / name / ".git").exists():
+                nested.append(name.rstrip("/"))
+    return dirty, nested
 
 
 def capture_code_state(folder: Path) -> CodeState:
@@ -68,11 +90,21 @@ def capture_code_state(folder: Path) -> CodeState:
         raise NotAGitCheckoutError(f"{folder} is not a folder")
     top = Path(_git(["rev-parse", "--show-toplevel"], folder).decode("utf-8").strip())
     commit = _git(["rev-parse", "HEAD"], top).decode("utf-8").strip()
-    dirty = _dirty_submodules(top)
+    status = _git(
+        ["status", "--porcelain=v2", "-z", "--ignore-submodules=none", "--untracked-files=all"],
+        top,
+    )
+    dirty, nested = _scan_status(status, top)
     if dirty:
         raise DirtySubmoduleError(
             f"submodule {', '.join(dirty)} has uncommitted changes or untracked files that "
             "code.diff cannot hold. Commit or clean them, then start the run again."
+        )
+    if nested:
+        raise NestedRepositoryError(
+            f"{', '.join(nested)} is a git repository inside the tree that is not a registered "
+            "submodule, so code.diff would hold only its commit and lose its edits. Register "
+            "it as a submodule, move it out of the tree, or ignore it, then start the run again."
         )
     with tempfile.TemporaryDirectory() as scratch:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(scratch) / "index"))

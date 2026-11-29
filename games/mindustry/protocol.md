@@ -232,7 +232,7 @@ The reply comes once every tick has run. Until then, the plugin serves no later 
 
 ### observe
 
-Reads the game's state: the tick, the wave timer, the core and its items, and every building on the map. It runs no ticks and changes nothing, so two `observe` requests with no `step` between them get the same reply, byte for byte.
+Reads the game's state: the tick, the wave timer and the waves to come, the core and its items, every building and every unit on the map. It runs no ticks and changes nothing, so two `observe` requests with no `step` between them get the same reply, byte for byte.
 
 `method`: `"observe"`
 
@@ -244,25 +244,32 @@ Reads the game's state: the tick, the wave timer, the core and its items, and ev
 |---|---|---|
 | `tick` | integer | The map's game time, in whole ticks, as [step](#step) reports it |
 | `team` | string | The team the agent plays: the map rules' default team, such as `"sharded"`. The `core` is this team's |
-| `wave` | object | The wave timer. See [Wave](#wave) |
+| `wave` | object | The wave timer and the waves to come. See [Wave](#wave) |
 | `core` | object or null | The team's core and its items. See [Core](#core). It is `null` when the team has no core left |
 | `buildings` | array | Every building on the map, of every team, the core included. See [Buildings](#buildings) |
+| `units` | array | Every unit on the map, of every team. See [Units on the map](#units-on-the-map) |
 
 ```json
 {"jsonrpc": "2.0", "id": 5, "method": "observe"}
 ```
 
 ```json
-{"jsonrpc": "2.0", "id": 5, "result": {"tick": 1, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14399, "counting": true}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [{"block": "core-foundation", "x": 145, "y": 51, "rotation": 0, "health": 3500.0, "team": "sharded"}]}}
+{"jsonrpc": "2.0", "id": 5, "result": {"tick": 1, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14399, "counting": true, "coming": [{"number": 1, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 2, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 3, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 4, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 5, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 6, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 7, "enemies": [{"type": "crawler", "team": "crux", "count": 6}, {"type": "dagger", "team": "crux", "count": 8}]}, {"number": 8, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 8}, {"type": "mace", "team": "crux", "count": 2}]}, {"number": 9, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 10}]}, {"number": 10, "enemies": [{"type": "crawler", "team": "crux", "count": 10}, {"type": "dagger", "team": "crux", "count": 10}]}]}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [{"block": "core-foundation", "x": 145, "y": 51, "rotation": 0, "health": 3500.0, "team": "sharded"}], "units": []}}
 ```
 
-That is the reply on the launcher's map, Fork in survival mode, after one tick. The plugin sends no spaces. The spaces here are only for reading.
+That is the reply on the launcher's map, Fork in survival mode, after one tick. No unit is on the map until the first wave runs. The plugin sends no spaces. The spaces here are only for reading.
+
+After the first wave runs, `units` holds its two daggers, one from each of Fork's two spawn points, such as:
+
+```json
+[{"type": "dagger", "x": 220.2809, "y": 268.536, "health": 150.0, "team": "crux"}, {"type": "dagger", "x": 48.628742, "y": 277.1607, "health": 150.0, "team": "crux"}]
+```
 
 `observe` adds no error codes of its own. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
 
 #### Units
 
-- **Positions are in tiles**, as whole numbers. Tile `(0, 0)` is the bottom-left corner of the map, `x` grows to the right and `y` grows upward. One tile is 8 of Mindustry's world units, and the reply never uses world units.
+- **Positions are in tiles.** Tile `(0, 0)` is the bottom-left corner of the map, `x` grows to the right and `y` grows upward. One tile is 8 of Mindustry's world units, and the reply never uses world units. A building's or a core's position is a whole tile, as an integer. A unit moves freely between tiles, so its position is a JSON number with a fraction: a unit at `(3.0, 20.0)` stands on the center of tile `(3, 20)`, and rounding a unit's `x` and `y` to the nearest whole number, with a half rounded up as `World.toTile` does, gives the tile it stands on. Python's `round` rounds a half to the even number, so use `math.floor(x + 0.5)` instead.
 - **Times are in ticks**, as whole numbers. A tick is 1/60 s of game time, as under [step](#step).
 - **Health is in the game's hit points**, sent as a JSON number with a fraction, such as `3500.0`.
 - **Names are the game's internal names**, such as `"core-shard"`, `"copper"` and `"crux"`. They do not change with the game's language.
@@ -274,8 +281,34 @@ That is the reply on the launcher's map, Fork in survival mode, after one tick. 
 | `number` | integer | The current wave number. A map starts at wave 1, and the number rises by 1 each time a wave runs |
 | `countdown_ticks` | integer | The ticks left until the next wave runs, rounded up to a whole tick |
 | `counting` | boolean | Whether the countdown is running |
+| `coming` | array | The next 10 waves, with the enemies each one spawns. See [Coming waves](#coming-waves) |
 
 While `counting` is `true`, a `step` of exactly `countdown_ticks` ticks ends with the tick that runs the wave: `number` has risen by 1, and the countdown has started again. A step one tick shorter leaves `number` as it was and `countdown_ticks` at 1. `counting` is `false` when the map has waves off or its wave timer off, when the game is over, and while the map's rules hold the countdown until the enemies on the field are dead. While it is `false`, the countdown stands still.
+
+#### Coming waves
+
+`coming` holds exactly 10 waves, in order. The first is the wave the countdown runs to, and its `number` equals the wave's `number`. Each one after it has a `number` 1 higher. Each wave is an object with exactly these two members, in this order:
+
+| Field | Type | Rule |
+|---|---|---|
+| `number` | integer | The wave's number. When it runs, the wave's `number` rises past it |
+| `enemies` | array | The units the wave spawns, as objects with the three members below. It is empty for a wave that spawns none |
+
+Each enemy is an object with exactly these three members, in this order:
+
+| Field | Type | Rule |
+|---|---|---|
+| `type` | string | The unit type, such as `"dagger"` or `"flare"` |
+| `team` | string | The team the units join, almost always the map rules' wave team, such as `"crux"` |
+| `count` | integer | How many units of this type the wave spawns on this team, across the whole map. It is always above 0 |
+
+The counts are what the game's own wave code would spawn, from the map's wave rules as they stand now. Each rule, a spawn group, gives a number of units for each place it spawns at: each spawn point on the map, and on an attack map whose waves spawn at cores, each core of the wave team. A group can be limited to one spawn point. The `count` adds up every group's units, at every place it spawns at. So on Fork, which has two spawn points, a group that gives 1 dagger in wave 1 makes a `count` of 2.
+
+The enemies come sorted by `type` and then by `team`, each by its name, so no type and team pair comes twice. Two spawn groups of the same type and team are added together. The order of the groups in the map's rules does not change the reply.
+
+The list holds 10 waves because that is how far ahead the game itself looks, to warn a player that a guardian wave is coming. A wave's enemies cost about 40 to 50 bytes for each type in it, so 10 waves stay a few kilobytes, even on maps with many spawn groups.
+
+The counts are a forecast, not a promise. They can change before a wave runs: if a script or the server changes the map's rules, if a spawn point is added or removed, or on an attack map, if a wave team's core is destroyed or walled in. Each `observe` reads them again. The list is there whether or not `counting` is true: it says what each wave would spawn when it runs, by the countdown or by the server's `runwave` command. The list says nothing about each unit's shield, status effect, items or payload, which the map's rules can also set. The units a wave spawns carrying payloads are counted, but the payload units are not.
 
 #### Core
 
@@ -306,6 +339,23 @@ A block can cover more than one tile. When its size is odd, `x` and `y` are its 
 
 The buildings come sorted by tile, row by row: by `y` first, from the bottom, then by `x`, from the left.
 
+#### Units on the map
+
+Each unit is an object with exactly these five members, in this order:
+
+| Field | Type | Rule |
+|---|---|---|
+| `type` | string | The unit type, such as `"dagger"` or `"flare"` |
+| `x`, `y` | number | The unit's position in tiles, with a fraction. See [Units](#units) |
+| `health` | number | The unit's health |
+| `team` | string | The unit's team, such as `"crux"` or `"sharded"` |
+
+A unit can be just past the edge of the map. On the server, `UnitComp.update` clamps a ground unit to the map's tiles, and an air unit to at most 1 tile outside them. A unit type with `UnitType.bounded` off, such as a missile unit, has no such limit. So a unit's `x` and `y` can be below 0, or past the map's last tile.
+
+The units come sorted by position, row by row like the buildings: by `y` first, then by `x`, each from the lowest. Units at the same position come sorted by `type`, then by `team`, each by its name, then by `health`, from the lowest. Units can share a position, and the air units of one wave spawn on exactly the same spot. Two units that tie on every field are the same text in the reply, so whichever comes first, the bytes are the same. The order never depends on the order the units spawned in, or on the ids the game gives them.
+
+A unit that another unit or a block carries as a payload is not on the map, so it is not listed.
+
 #### Where each value comes from
 
 The plugin reads every value on the game thread, from these places in Mindustry v160.8:
@@ -325,24 +375,32 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 | `rotation` | `Building.rotation` |
 | `health` | `Building.health`, a 32-bit float |
 | `team` | `Building.team`, and its `Team.name` |
+| `units` | `Groups.unit`, the group of every unit on the map, defined in `mindustry.entities.GroupDefs` |
+| unit `type` | `Unit.type`, and its `UnitType.name` |
+| unit `x`, `y` | `Unit.x` and `Unit.y`, in world units, divided by `Vars.tilesize`, which is 8. Dividing by a power of two loses no precision |
+| unit `health` | `Unit.health`, a 32-bit float |
+| unit `team` | `Unit.team`, and its `Team.name` |
+| `wave.coming` | `Rules.spawns`, the map's list of `SpawnGroup`s, worked out the way `WaveSpawner.spawnEnemies` works out a wave. `Logic.runWave` calls `spawnEnemies` and then adds 1 to `GameState.wave`, so the wave numbered `n` spawns each group's `SpawnGroup.getSpawned(n - 1)` units. `getSpawned` applies the group's `begin`, `end`, `spacing`, `unitAmount`, `unitScaling` and `max`. A group with no `type` spawns nothing. On a campaign sector, the count is scaled by the sector's difficulty, `CampaignRules.difficulty.enemySpawnMultiplier`, rounded as `spawnEnemies` rounds it |
+| enemy `count` | That number for each group, times the places the group spawns at, added up by type and team. The plugin counts the places by calling `WaveSpawner`'s own private `eachFlyerSpawn`, for a group whose `UnitType.flying` is true, and `eachGroundSpawn` otherwise, with the group's `SpawnGroup.spawn` filter. `spawnEnemies` spawns the group once at each place they give, so the count follows their rules: the spawn points in `WaveSpawner.getSpawns()`, and, when `Rules.wavesSpawnAtCores` and `Rules.attackMode` are set, the wave team's cores. For ground units, it also follows `GameState.hasSpawns()` and skips a core with no clear ground around it |
+| enemy `team` | `SpawnGroup.team`, or `Rules.waveTeam` when the group sets none, as `WaveSpawner.spawnUnit` picks it |
 
 #### Repeatable bytes
 
 The same game state always gives the same reply body, so a seeded run can be checked against another by a hash of each observation. Three rules make that hold:
 
 - Every object's members come in the order this section lists them.
-- The items come in the game's item order, the buildings in tile order, and the `core` of a team with several is the first in tile order. None of them depends on the order the game happens to store things in.
-- Java's `Float.toString` writes each health value, and it gives the same text for the same value every time on a given JDK. The plugin never writes a value that is not a finite number.
+- The items come in the game's item order, the buildings in tile order, the `core` of a team with several is the first in tile order, the units by position and then by every other field, and each wave's enemies by type and team. None of them depends on the order the game happens to store things in, the order units spawned in, or the order the map's rules list its spawn groups in.
+- Java's `Float.toString` writes each health value and each unit position, and it gives the same text for the same value every time on a given JDK. The plugin never writes a value that is not a finite number.
 
 A float's text can differ between JDK versions, so compare hashes only between runs on the same JDK. The repo pins the JDK in `mise.toml`.
 
 #### Size
 
-Each building costs about 80 to 95 bytes of the reply, depending on the lengths of its names and numbers. The rest of the reply is a few hundred bytes. So a reply holds about 180,000 buildings before it reaches the [largest body](#framing) of 16 MiB.
+Each building costs about 80 to 95 bytes of the reply, depending on the lengths of its names and numbers. Each unit costs about 70 to 100 bytes, mostly for its position: one test put 10,842 daggers on Fork, and the reply was 774,769 bytes, about 71 bytes for each unit. A unit with a long type name and a position written to eight digits each way costs closer to 100. The coming waves cost a few kilobytes, and the rest of the reply is a few hundred bytes. So a reply holds about 170,000 buildings and units together before it reaches the [largest body](#framing) of 16 MiB. That reply took about 50 ms from the request to its last byte.
 
 Of the built-in maps, the 12 checked while writing this page each start with 5 buildings or fewer. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
 
-Each building names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings into a smaller form.
+Each building and each unit names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings and units into a smaller form.
 
 ### place
 
@@ -396,7 +454,7 @@ The checks run in that order, and the reason names the first one that fails. A c
 
 #### How the build runs
 
-In Mindustry only a unit builds, and a server with no player has no unit for the agent's team. So the plugin keeps one builder: a unit of the core's own unit type, such as `beta` for `core-foundation`, the unit a player would get from that core. The plugin makes it at the core with the first accepted `place`, and again with the next one after it dies. It is an ordinary unit of the team. The game's own builder AI flies it to its first plan, and the game builds the plan while the unit is in range. It builds only what `place` queued, and it shoots at enemies in range while it has nothing to build.
+In Mindustry only a unit builds, and a server with no player has no unit for the agent's team. So the plugin keeps one builder: a unit of the core's own unit type, such as `beta` for `core-foundation`, the unit a player would get from that core. The plugin makes it at the core with the first accepted `place`, and again with the next one after it dies. It is an ordinary unit of the team, and `observe` lists it under `units`. The game's own builder AI flies it to its first plan, and the game builds the plan while the unit is in range. It builds only what `place` queued, and it shoots at enemies in range while it has nothing to build.
 
 - The builder works on one plan at a time, in the order they were placed. It moves past a plan it cannot work on yet, such as one out of range or one the core cannot pay for, and comes back to it.
 - While a block goes up, its tile holds the game's construction block, named `build` and then the block's size, such as `"build1"` for a duo. `observe` lists it under `buildings`, and the block appears there with its own name once it is done.
