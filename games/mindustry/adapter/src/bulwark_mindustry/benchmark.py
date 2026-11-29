@@ -24,7 +24,7 @@ import threading
 import time
 from collections.abc import Sequence
 
-from bulwark_mindustry import client, server
+from bulwark_mindustry import client, envelope, framing, server
 from bulwark_mindustry.client import BridgeClient
 
 TICKS = 10_000
@@ -126,11 +126,11 @@ def _wait_for_port(process: subprocess.Popen[str], log: list[str]) -> int:
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     seen = 0
     while time.monotonic() < deadline:
-        for line in log[seen:]:
-            port = parse_listening_port(line)
+        while seen < len(log):
+            port = parse_listening_port(log[seen])
+            seen += 1
             if port is not None:
                 return port
-        seen = len(log)
         if process.poll() is not None:
             break
         time.sleep(0.1)
@@ -185,7 +185,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     try:
         rates = measure(_wait_for_port(process, log), args.runs)
-    except (server.LauncherError, OSError, client.RemoteError) as error:
+    except (
+        server.LauncherError,
+        OSError,
+        client.RemoteError,
+        client.ConnectionClosedError,
+        envelope.ProtocolError,
+        framing.FramingError,
+        framing.StreamEndedError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     finally:
