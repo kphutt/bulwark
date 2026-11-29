@@ -55,16 +55,16 @@ What the sources say:
 - The asset folders hold no separate license, credit or notice file. The map, sound and music folders hold only data files, and the maps hold only `.msav` files.
 - The [README](https://github.com/Anuken/Mindustry/blob/v160.8/README.md#ai) says the game's art, music, sounds and icons are not AI-generated. It says nothing about their license.
 - [`CONTRIBUTING.md`](https://github.com/Anuken/Mindustry/blob/v160.8/CONTRIBUTING.md) says nothing about the license of contributed assets. It asks contributors to add their name to the [contributors list](https://github.com/Anuken/Mindustry/blob/v160.8/core/assets/contributors) for the game's credits.
+- Section 14 of the [`LICENSE`](https://github.com/Anuken/Mindustry/blob/v160.8/LICENSE) says: "If the Program does not specify a version number of the GNU General Public License, you may choose any version ever published by the Free Software Foundation." Mindustry names no version number, so GPL-3.0-or-later in this pack's `REUSE.toml` claims nothing beyond that grant.
 
 What the sources do not say:
 
 - No file states that the art, sound, music or maps are under the GPL, or under any other license. The GPL-3.0 reading is the natural one, since the assets sit in the same repository under the same license file. It is a reading, not a statement.
 - No file says who made each map, sound, track or font. Some may come from contributors or third parties, and nothing in the repository records their terms.
-- The GPL-3.0 text in `LICENSE` does not grant "or any later version". Only its generic appendix mentions it. So a file copied from Mindustry is GPL-3.0 as it stands. This pack's `REUSE.toml` marks `games/mindustry/**` as GPL-3.0-or-later, which would claim more for a copied file than its source grants.
 
 ### May a map file be committed here?
 
-Not a copy of a Mindustry map. The sources do not clearly license maps, no file records who made each one, and a copied `.msav` file would carry a GPL-3.0 grant with no "or later". Committing one means guessing at its terms. Do not do that. The same goes for any copied art, sound, music or font.
+Not a copy of a Mindustry map. The sources do not clearly license maps, and no file records who made each one. Committing one means guessing at its terms. Do not do that. The same goes for any copied art, sound, music or font.
 
 Two safe paths:
 
