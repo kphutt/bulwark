@@ -57,7 +57,8 @@ import mindustry.server.ServerControl;
  * server's {@code ServerControl} calls its {@code gameOverListener} on each game over, from its own
  * {@code GameOverEvent} handler, which skips the call when the field is null. That listener is the
  * only caller of {@code ServerControl.play}, which loads the next map after {@code roundExtraTime}
- * seconds of wall-clock time, or, when the server has no next map, closes it and unloads the map.
+ * seconds of wall-clock time. When the server has no next map, the listener itself closes the
+ * server and unloads the map instead.
  * So the clock sets the field to null, and nothing else in the server changes maps by itself.
  *
  * <p>Everything here runs on the game thread.
@@ -271,8 +272,8 @@ final class Clock implements ApplicationListener {
     private void onGameOver(GameOverEvent event) {
         if (winner == null) {
             winner = event.winner == null ? Team.derelict : event.winner;
-            Log.info("bulwark clock: game over, won by @. The map stays until the next reset.",
-                    winner.name);
+            Log.info("bulwark clock: game over, won by " + winner.name
+                    + ". The map stays until the next reset.");
         }
     }
 

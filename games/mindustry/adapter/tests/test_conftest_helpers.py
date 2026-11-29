@@ -1,7 +1,8 @@
-"""Unit tests for the waits in conftest.py and test_bridge_integration.py, which start no server."""
+"""Unit tests of the helpers in conftest.py and test_bridge_integration.py. No server starts."""
 
 from __future__ import annotations
 
+import io
 import socket
 
 import pytest
@@ -100,3 +101,30 @@ def test_free_game_port_does_not_repeat_a_port_that_is_in_use() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
         held.bind(("127.0.0.1", first))
         assert conftest.free_game_port() != first
+
+
+def test_plain_takes_the_colour_codes_out_of_a_log_line() -> None:
+    # A line as Arc logs it on Linux, where each @ argument is wrapped in colour codes.
+    line = (
+        "\x1b[1m\x1b[90m[2026-11-29 08:00:00] \x1b[0m\x1b[94m[I]\x1b[0m bulwark clock: game over,"
+        " won by \x1b[1m\x1b[94mcrux\x1b[0m. The map stays until the next reset.\x1b[0m\n"
+    )
+    assert conftest.plain(line) == (
+        "[2026-11-29 08:00:00] [I] bulwark clock: game over, won by crux."
+        " The map stays until the next reset.\n"
+    )
+
+
+def test_plain_leaves_a_line_with_no_escape_codes_as_it_is() -> None:
+    line = "[I] bulwark clock: game over, won by crux. [brackets] and @ stay.\n"
+    assert conftest.plain(line) == line
+
+
+def test_plain_takes_out_escape_codes_that_are_not_colours() -> None:
+    assert conftest.plain("\x1b[2Kcleared\x1b[1;5Hmoved") == "clearedmoved"
+
+
+def test_the_log_pump_stores_plain_lines() -> None:
+    log: list[str] = []
+    conftest.pump_lines(io.StringIO("\x1b[94m[I]\x1b[0m one\ntwo\n"), log)
+    assert log == ["[I] one\n", "two\n"]

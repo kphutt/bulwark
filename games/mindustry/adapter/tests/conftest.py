@@ -14,7 +14,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 import pytest
@@ -27,6 +27,23 @@ START_TIMEOUT_SECONDS = 180
 
 STOP_TIMEOUT_SECONDS = 30
 
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+"""An ANSI escape sequence, such as a colour code. Arc's log wraps each `@` argument in colour
+codes where the terminal allows them, as on Linux, and leaves them out on Windows."""
+
+
+def plain(line: str) -> str:
+    """Return a log line with its ANSI escape sequences taken out, so tests match its text the
+    same way on every platform."""
+    return ANSI_ESCAPE.sub("", line)
+
+
+def pump_lines(stream: Iterable[str], log: list[str]) -> None:
+    """Append each line of the server's output to `log`, as plain text, until the output ends."""
+    for line in stream:
+        log.append(plain(line))
+
+
 LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"(\S+):(\d+)")
 
 
@@ -38,6 +55,7 @@ class RunningServer:
     host: str
     port: int
     log: list[str] = field(default_factory=list)
+    """The server's log lines so far, with their ANSI escape sequences taken out."""
 
 
 def free_game_port() -> int:
@@ -113,12 +131,10 @@ def mindustry_server() -> Iterator[RunningServer]:
     )
     log: list[str] = []
 
-    def pump() -> None:
-        assert process.stdout is not None
-        for line in process.stdout:
-            log.append(line)
-
-    threading.Thread(target=pump, name="mindustry-log", daemon=True).start()
+    assert process.stdout is not None
+    threading.Thread(
+        target=pump_lines, args=(process.stdout, log), name="mindustry-log", daemon=True
+    ).start()
     try:
         host, port = _wait_for_listening(process, log)
         yield RunningServer(process=process, host=host, port=port, log=log)
