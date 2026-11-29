@@ -75,6 +75,10 @@ def test_an_observation_the_protocol_does_not_give_is_refused() -> None:
             "the observation holds Infinity, which is not valid JSON",
         ),
         (
+            observation().replace(b'"health":1100.0', b'"health":1e400', 1),
+            "the observation holds 1e400, which is too large for a float",
+        ),
+        (
             observation().replace(b'{"tick":240,', b'{"tick":240,"tick":240,', 1),
             "the observation repeats the member name 'tick'",
         ),

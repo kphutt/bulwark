@@ -7,6 +7,7 @@ plugin bug shows up as a ProtocolError here, not as a strange value deep in the 
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -70,7 +71,8 @@ def decode_json(body: bytes, what: str) -> Any:
     """Read UTF-8 JSON strictly, or raise ProtocolError, naming `what` was read.
 
     It refuses what Python's own parser lets through: a repeated member name, which it would
-    read as the last value, and NaN, Infinity and -Infinity, which are not JSON. Every reply and
+    read as the last value; NaN, Infinity and -Infinity, which are not JSON; and a number too
+    large for a float, such as 1e400, which it would read as infinity. Every reply and
     observation the pack reads goes through it, so a stored observation reads the way a live
     reply does.
     """
@@ -90,8 +92,19 @@ def decode_json(body: bytes, what: str) -> Any:
     def no_constants(name: str) -> Any:
         raise ProtocolError(f"{what} holds {name}, which is not valid JSON")
 
+    def finite_float(number: str) -> float:
+        value = float(number)
+        if not math.isfinite(value):
+            raise ProtocolError(f"{what} holds {number}, which is too large for a float")
+        return value
+
     try:
-        return json.loads(text, object_pairs_hook=no_duplicate_members, parse_constant=no_constants)
+        return json.loads(
+            text,
+            object_pairs_hook=no_duplicate_members,
+            parse_constant=no_constants,
+            parse_float=finite_float,
+        )
     except (ValueError, RecursionError) as error:
         # JSONDecodeError is a ValueError. So is the error Python raises for an integer too long
         # to convert, and nesting too deep for the parser raises RecursionError.
