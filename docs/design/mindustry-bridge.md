@@ -114,7 +114,7 @@ Ground units of the wave team walk to the core along a flow field that the game'
 The thread follows wall-clock time, not game time:
 
 1. It wakes every 16 ms of wall-clock time, `1000 / updateFPS`.
-2. It does work only if the game is playing at that moment. Between steps the bridge holds the game paused, and a step of 30 ticks takes far less than a millisecond, so most wake-ups find it paused.
+2. It does work only if the game is playing at that moment. Between steps the bridge holds the game paused. A step of 30 ticks takes about 0.65 ms at the [measured speed](#measured-speed), and the paused server waits up to a frame, about 16 ms, before it serves each request, so most wake-ups find the game paused.
 3. When it works, it spends at most 8 ms on each field, `maxUpdate`, checked against `Time.nanos`.
 
 So the tick at which the field is ready depends on when the thread's wake-ups happen to land inside a step. The daggers start along the path at a different tick in each run, and their positions differ from there. This is the first of the three sources under [Beyond random numbers](#beyond-random-numbers).

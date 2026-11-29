@@ -219,6 +219,10 @@ def play(
             # lands between two steps, the next step runs on the new map.
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
         observation = replies[-1].result
+        if not isinstance(observation, dict) or observation.get("tick") != tick:
+            # The observe is normally served in the same frame as the end of the step, before a
+            # timer can load another map, but check rather than trust that.
+            return Run(seed, tuple(steps), f"the observe after tick {tick} was of another tick")
         steps.append(Step(tick, places, observation, digest(observation)))
     return Run(seed, tuple(steps), None)
 
@@ -241,12 +245,39 @@ def lookup(value: Any, path: str) -> Any:
     return value
 
 
+def repeats(left: Run, right: Run) -> bool:
+    """Whether two runs repeat: every step is the same, and neither run ended early.
+
+    Two runs that stopped at the same step, such as on the same refused place, have the same
+    steps, but they say nothing about the rest of the run, so they do not count.
+    """
+    return first_divergence(left, right) is None and left.ended is None and right.ended is None
+
+
+def verdict(repeated: Sequence[bool], differ: bool) -> str:
+    """Return the last line of the report, from whether each pair repeated and whether any pair
+    had a step that differs."""
+    if not repeated:
+        return "no pairs to compare: give more than one run or server"
+    if differ:
+        return "some pairs differ"
+    if all(repeated):
+        return "every pair repeats"
+    return "no pair differs, but some runs ended early, so this is not a full answer"
+
+
 def describe(label: str, left: Run, right: Run) -> str:
     """Return the report for a pair of runs: one line if they repeat, else one more line for each
     differing field, with its value in each run."""
     divergence = first_divergence(left, right)
     if divergence is None:
-        return f"{label}: repeat, {len(left.steps)} steps identical"
+        if repeats(left, right):
+            return f"{label}: repeat, {len(left.steps)} steps identical"
+        reasons = "; ".join(dict.fromkeys(r.ended for r in (left, right) if r.ended))
+        return (
+            f"{label}: {len(left.steps)} steps identical, but no answer, as the runs ended "
+            f"early: {reasons}"
+        )
     lines = [
         f"{label}: differ first at step {divergence.step} (tick {divergence.tick}) "
         f"of {len(left.steps)} and {len(right.steps)}"
@@ -348,20 +379,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"server {number + 1}, {summary(run)}", flush=True)
         by_server.append(runs)
 
-    repeat = True
+    verdicts: list[bool] = []
+    differ = False
     seeds = len(args.seeds)
     for s, runs in enumerate(by_server, start=1):
         for i in range(seeds, len(runs)):
             first, run = runs[i % seeds], runs[i]
             label = f"seed {run.seed}, server {s}, run 1 against run {i // seeds + 1}"
             print(describe(label, first, run))
-            repeat = repeat and first_divergence(first, run) is None
+            verdicts.append(repeats(first, run))
+            differ = differ or first_divergence(first, run) is not None
     for s, runs in enumerate(by_server[1:], start=2):
         for i, run in enumerate(runs):
             label = f"seed {run.seed}, run {i // seeds + 1}, server 1 against server {s}"
             print(describe(label, by_server[0][i], run))
-            repeat = repeat and first_divergence(by_server[0][i], run) is None
-    print("every pair repeats" if repeat else "some pairs differ")
+            verdicts.append(repeats(by_server[0][i], run))
+            differ = differ or first_divergence(by_server[0][i], run) is not None
+    print(verdict(verdicts, differ))
     return 0
 
 

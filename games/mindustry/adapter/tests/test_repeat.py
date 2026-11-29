@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from bulwark_mindustry import repeat
+from bulwark_mindustry import envelope, repeat
 from bulwark_mindustry.repeat import Action, Divergence, Run, Step
 
 
@@ -204,3 +204,104 @@ def test_a_summary_says_how_far_a_run_got_and_when_it_lost_its_core() -> None:
         "seed 4: 2 steps to tick 30, wave 2, most enemies at once 2, own blocks at the end "
         "['duo'], core lost by tick 30, ended early: the map ended"
     )
+
+
+def test_runs_that_both_end_early_at_the_same_step_are_not_a_repeat() -> None:
+    left = Run(seed=1, steps=(step(0),), ended="step at tick 0: out of range")
+    right = Run(seed=1, steps=(step(0),), ended="step at tick 0: out of range")
+    assert repeat.first_divergence(left, right) is None
+    assert not repeat.repeats(left, right)
+    assert repeat.describe("s", left, right) == (
+        "s: 1 steps identical, but no answer, as the runs ended early: step at tick 0: out of range"
+    )
+
+
+def test_a_run_that_ended_early_is_not_a_repeat_even_with_the_same_steps() -> None:
+    whole = run(step(0))
+    stopped = Run(seed=1, steps=(step(0),), ended="the map ended")
+    assert not repeat.repeats(whole, stopped)
+    assert not repeat.repeats(stopped, whole)
+
+
+def test_runs_that_reach_the_end_with_the_same_steps_repeat() -> None:
+    assert repeat.repeats(run(step(0), step(10)), run(step(0), step(10)))
+    assert not repeat.repeats(run(step(0), step(10)), run(step(0), step(10, x=9.0)))
+
+
+@pytest.mark.parametrize(
+    ("repeated", "differ", "line"),
+    [
+        ([True, True], False, "every pair repeats"),
+        ([True, False], True, "some pairs differ"),
+        ([False, False], True, "some pairs differ"),
+        (
+            [True, False],
+            False,
+            "no pair differs, but some runs ended early, so this is not a full answer",
+        ),
+        ([], False, "no pairs to compare: give more than one run or server"),
+    ],
+)
+def test_the_verdict_counts_only_full_repeats(
+    repeated: list[bool], differ: bool, line: str
+) -> None:
+    assert repeat.verdict(repeated, differ) == line
+
+
+class FakeBridge:
+    """Answers place, step and observe as the plugin would, with the ticks a test chooses."""
+
+    def __init__(self, step_ticks: list[int], observe_ticks: list[int], id_shift: int = 0) -> None:
+        self.step_ticks = step_ticks
+        self.observe_ticks = observe_ticks
+        self.id_shift = id_shift
+        self.sent: list[tuple[int, str]] = []
+        self.next_id = 0
+
+    def call(self, method: str, params: Any = None) -> Any:
+        assert method == "reset"
+        return {"observation": observation(0)}
+
+    def send_request(self, method: str, params: Any = None) -> int:
+        self.sent.append((self.next_id, method))
+        self.next_id += 1
+        return self.next_id - 1
+
+    def read_reply(self) -> envelope.Reply:
+        request_id, method = self.sent.pop(0)
+        if method == "place":
+            result: Any = {"accepted": True}
+        elif method == "step":
+            result = {"tick": self.step_ticks.pop(0)}
+        else:
+            result = observation(self.observe_ticks.pop(0))
+        return envelope.Reply(id=request_id + self.id_shift, result=result, error=None)
+
+
+def test_a_run_observes_after_every_step_and_places_each_action_at_its_tick() -> None:
+    bridge = FakeBridge([10, 20, 30], [10, 20, 30])
+    actions = [Action(0, "duo", 1, 1, 0), Action(10, "duo", 2, 2, 0), Action(10, "duo", 3, 3, 0)]
+    played = repeat.play(bridge, "Fork", 1, actions, 30, 10)  # type: ignore[arg-type]
+    assert played.ended is None
+    assert [s.tick for s in played.steps] == [0, 10, 20, 30]
+    assert [len(s.places) for s in played.steps] == [0, 1, 2, 0]
+
+
+def test_a_reply_to_the_wrong_request_is_refused() -> None:
+    bridge = FakeBridge([10], [10], id_shift=1)
+    with pytest.raises(envelope.ProtocolError, match="expected the reply to request"):
+        repeat.play(bridge, "Fork", 1, [], 10, 10)  # type: ignore[arg-type]
+
+
+def test_a_run_stops_when_a_step_ends_on_another_map() -> None:
+    bridge = FakeBridge([10, 3], [10, 3])
+    played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
+    assert [s.tick for s in played.steps] == [0, 10]
+    assert played.ended == "step at tick 10 ended at tick 3"
+
+
+def test_a_run_stops_when_an_observe_is_of_another_tick() -> None:
+    bridge = FakeBridge([10, 20], [10, 2])
+    played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
+    assert [s.tick for s in played.steps] == [0, 10]
+    assert played.ended == "the observe after tick 20 was of another tick"
