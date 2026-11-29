@@ -37,7 +37,7 @@ change in an episode that has not stepped yet, since its tick is still 0.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NoReturn, Protocol
 
@@ -115,7 +115,8 @@ def decode_action(data: bytes) -> Command | ActionResult:
         )
     except _Repeated as repeated:
         return _refuse(f"The action repeats the member {repeated.name}.")
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Nesting too deep for the parser raises RecursionError, as envelope.decode_reply finds.
         return _refuse("The action is not valid UTF-8 JSON.")
     if not isinstance(value, dict):
         return _refuse(f"The action must be a JSON object, got {type(value).__name__}.")
@@ -140,10 +141,15 @@ def decode_action(data: bytes) -> Command | ActionResult:
     return Command(action_type, params)
 
 
-def split_steps(count: int, limit: int) -> list[int]:
-    """Split `count` ticks into requests of at most `limit` ticks each, in order."""
-    full, rest = divmod(count, limit)
-    return [limit] * full + ([rest] if rest else [])
+def split_steps(count: int, limit: int) -> Iterator[int]:
+    """Split `count` ticks into requests of at most `limit` ticks each, in order.
+
+    It yields one request at a time, so a huge count holds no list of them in memory.
+    """
+    while count > 0:
+        ticks = min(count, limit)
+        yield ticks
+        count -= ticks
 
 
 def encode_observation(result: Any) -> bytes:

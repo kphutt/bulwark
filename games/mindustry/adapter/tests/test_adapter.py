@@ -409,6 +409,13 @@ def test_an_action_the_pack_cannot_read_is_refused_and_the_rest_still_run(
     assert game.methods() == ["observe", "remove"]
 
 
+def test_a_deeply_nested_action_is_refused_and_the_rest_still_run(
+    started: MindustryAdapter,
+) -> None:
+    results = started.act([act_json({"type": "remove", "x": 1, "y": 1}), b"[" * 100_000])
+    assert [result.status for result in results] == ["accepted", "refused"]
+
+
 def test_an_action_the_plugin_finds_a_bad_value_in_is_refused_with_its_message(
     started: MindustryAdapter, game: FakeGame
 ) -> None:
@@ -472,6 +479,12 @@ def test_an_action_decodes_to_its_bridge_message(
         (b"{", "UTF-8 JSON"),
         (b"", "UTF-8 JSON"),
         (b'{"type": "remove", "x": NaN, "y": 2}', "UTF-8 JSON"),
+        (b"[" * 100_000, "UTF-8 JSON"),
+        (b"[" * 100_000 + b"]" * 100_000, "UTF-8 JSON"),
+        (
+            b'{"type": "remove", "x": ' + b"[" * 100_000 + b"]" * 100_000 + b', "y": 1}',
+            "UTF-8 JSON",
+        ),
         (b'{"type": "remove", "type": "remove", "x": 1, "y": 2}', "repeats the member type"),
         (b"[1, 2]", "a JSON object"),
         (b'"remove"', "a JSON object"),
@@ -526,4 +539,10 @@ def test_a_value_out_of_range_is_left_for_the_plugin_to_refuse() -> None:
     ],
 )
 def test_split_steps(count: int, limit: int, chunks: list[int]) -> None:
-    assert adapter.split_steps(count, limit) == chunks
+    assert list(adapter.split_steps(count, limit)) == chunks
+
+
+def test_split_steps_makes_each_request_only_when_asked() -> None:
+    requests = adapter.split_steps(10**18, client.MAX_STEP_TICKS)
+    assert next(requests) == client.MAX_STEP_TICKS
+    assert next(requests) == client.MAX_STEP_TICKS
