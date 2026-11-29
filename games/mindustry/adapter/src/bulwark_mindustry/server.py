@@ -173,12 +173,19 @@ def install_plugin(plugin_jar: Path, server_dir: Path) -> Path:
     return installed
 
 
-def server_command(java: str, server_jar: Path, map_name: str, mode: str) -> list[str]:
+def server_command(
+    java: str, server_jar: Path, map_name: str, mode: str, game_port: int | None = None
+) -> list[str]:
     """Return the command that starts the server and hosts a map.
 
-    The server runs its arguments as start-up commands. A map name with spaces takes underscores.
+    The server runs its arguments as start-up commands, split at commas. A map name with spaces
+    takes underscores. With a game_port, the server first runs its own `config port` command, so
+    the map is hosted on that port and not on Mindustry's fixed default, 6567.
     """
-    return [java, "-jar", str(server_jar), f"host {map_name.replace(' ', '_')} {mode}"]
+    host = f"host {map_name.replace(' ', '_')} {mode}"
+    if game_port is not None:
+        host = f"config port {game_port},{host}"
+    return [java, "-jar", str(server_jar), host]
 
 
 def prepare(
@@ -186,6 +193,7 @@ def prepare(
     mode: str = DEFAULT_MODE,
     server_dir: Path = SERVER_DIR,
     plugin_dir: Path = PLUGIN_DIR,
+    game_port: int | None = None,
 ) -> list[str]:
     """Get the server jar, build and install the plugin, and return the command to start it.
 
@@ -200,7 +208,7 @@ def prepare(
     java = find_java()
     server_jar = ensure_server_jar(server_dir)
     install_plugin(build_plugin(java, plugin_dir), server_dir)
-    return server_command(java, server_jar, map_name, mode)
+    return server_command(java, server_jar, map_name, mode, game_port)
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:

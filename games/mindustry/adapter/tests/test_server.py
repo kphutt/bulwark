@@ -114,6 +114,11 @@ def test_server_command_hosts_the_map_with_underscores() -> None:
     assert command == ["java", "-jar", "s.jar", "host Ancient_Caldera survival"]
 
 
+def test_server_command_sets_the_game_port_before_hosting() -> None:
+    command = server.server_command("java", Path("s.jar"), "Fork", "survival", game_port=6711)
+    assert command == ["java", "-jar", "s.jar", "config port 6711,host Fork survival"]
+
+
 def test_find_java_explains_a_missing_jdk(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("shutil.which", lambda _name: None)
     with pytest.raises(server.LauncherError, match="mise install"):

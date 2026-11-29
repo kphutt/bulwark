@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 
 from bulwark_mindustry import client, envelope
@@ -62,3 +64,32 @@ def test_wait_for_a_step_does_not_hide_another_error() -> None:
     bridge = _BridgeThatAnswers([client.NO_GAME, -32602])
     with pytest.raises(AssertionError):
         wait_for_a_step(bridge, 5)  # type: ignore[arg-type]
+
+
+def test_free_game_port_is_free_for_tcp_and_udp() -> None:
+    port = conftest.free_game_port()
+    assert 0 < port < 65536
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+        tcp.bind(("127.0.0.1", port))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.bind(("127.0.0.1", port))
+
+
+def test_free_game_port_tries_again_when_the_udp_side_is_taken(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_socket = socket.socket
+    udp_binds: list[int] = []
+
+    class _UdpTakenOnce(real_socket):  # type: ignore[misc, valid-type]
+        def bind(self, address):  # type: ignore[no-untyped-def]
+            if self.type == socket.SOCK_DGRAM:
+                udp_binds.append(address[1])
+                if len(udp_binds) == 1:
+                    raise OSError("taken")
+            super().bind(address)
+
+    monkeypatch.setattr(socket, "socket", _UdpTakenOnce)
+    port = conftest.free_game_port()
+    assert len(udp_binds) == 2
+    assert port == udp_binds[1]

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -37,6 +38,24 @@ class RunningServer:
     host: str
     port: int
     log: list[str] = field(default_factory=list)
+
+
+def free_game_port() -> int:
+    """Return a port that is free for both TCP and UDP, which Mindustry's game port uses.
+
+    The OS picks a TCP port, and the helper checks the same UDP port is free too. The port is
+    released before the server binds it, so a rare race remains, as with any pick-then-bind.
+    """
+    while True:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+            tcp.bind(("127.0.0.1", 0))
+            port: int = tcp.getsockname()[1]
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                    udp.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
 
 
 def _wait_for_listening(process: subprocess.Popen[str], log: list[str]) -> tuple[str, int]:
@@ -71,9 +90,13 @@ def _stop(process: subprocess.Popen[str]) -> None:
 
 @pytest.fixture(scope="session")
 def mindustry_server() -> Iterator[RunningServer]:
-    """Start one server for the session through the launcher, on a port the OS picks."""
+    """Start one server for the session through the launcher, on ports the OS picks.
+
+    The bridge port is picked by the plugin. The game port is picked here and passed to the server,
+    so two sessions on one machine do not both open Mindustry's fixed 6567.
+    """
     try:
-        command = server.prepare()
+        command = server.prepare(game_port=free_game_port())
     except server.LauncherError as error:
         pytest.fail(f"the launcher could not prepare the server: {error}")
     env = dict(os.environ, **{client.PORT_VARIABLE: "0"})
