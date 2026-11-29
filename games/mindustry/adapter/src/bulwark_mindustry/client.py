@@ -33,7 +33,7 @@ MAX_STEP_TICKS = 1_000_000
 """The most ticks one step may run. Clock.MAX_STEP_TICKS must match."""
 
 NO_GAME = -32000
-"""The error code for a step sent with no map loaded. Clock.NO_GAME must match."""
+"""The error code for a step or observe sent with no map loaded. Clock.NO_GAME must match."""
 
 MAP_ENDED = -32001
 """The error code for a step whose map ended before its ticks ran. Clock.MAP_ENDED must match."""
@@ -62,6 +62,49 @@ class Hello:
 
     protocol_version: int
     mindustry_version: str
+
+
+@dataclass(frozen=True)
+class Wave:
+    """The wave timer: the current wave, and the ticks left until the next one."""
+
+    number: int
+    countdown_ticks: int
+    counting: bool
+
+
+@dataclass(frozen=True)
+class Core:
+    """The observing team's core: its block, its tile, its health and the team's items."""
+
+    block: str
+    x: int
+    y: int
+    health: float
+    items: dict[str, int]
+
+
+@dataclass(frozen=True)
+class Building:
+    """One building: its block, its tile, its rotation, its health and its team."""
+
+    block: str
+    x: int
+    y: int
+    rotation: int
+    health: float
+    team: str
+
+
+@dataclass(frozen=True)
+class Observation:
+    """The observe reply. Positions are in tiles, and times are in ticks of 1/60 s."""
+
+    tick: int
+    team: str
+    wave: Wave
+    core: Core | None
+    buildings: tuple[Building, ...]
 
 
 class BridgeClient:
@@ -167,6 +210,14 @@ class BridgeClient:
         """
         return parse_step_result(self.call("step", {"ticks": ticks}))
 
+    def observe(self) -> Observation:
+        """Read the game's state: the core and its items, every building and the wave timer.
+
+        It runs no ticks. With no map loaded, the plugin refuses it with NO_GAME, which raises
+        RemoteError.
+        """
+        return parse_observation(self.call("observe"))
+
     def _read_exactly(self, count: int) -> bytes:
         chunks: list[bytes] = []
         remaining = count
@@ -189,3 +240,121 @@ def parse_step_result(result: Any) -> int:
             f"the step result's tick must be a whole number of ticks, got {tick!r}"
         )
     return tick
+
+
+def _fail(where: str, rule: str, value: Any) -> envelope.ProtocolError:
+    return envelope.ProtocolError(f"the observation's {where} must be {rule}, got {value!r}")
+
+
+def _object(value: Any, where: str, members: tuple[str, ...]) -> dict[str, Any]:
+    """Check that a value is an object with exactly these members, in this order."""
+    if not isinstance(value, dict):
+        raise _fail(where, "an object", value)
+    if tuple(value) != members:
+        raise _fail(where, f"an object with the members {', '.join(members)}, in that order", value)
+    return value
+
+
+def _whole(value: Any, where: str) -> int:
+    """A JSON integer of 0 or more. A bool is not one, though Python counts it as an int."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _fail(where, "a whole number", value)
+    return value
+
+
+def _number(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _fail(where, "a number", value)
+    return float(value)
+
+
+def _name(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise _fail(where, "a non-empty string", value)
+    return value
+
+
+def _flag(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise _fail(where, "true or false", value)
+    return value
+
+
+def _parse_wave(value: Any) -> Wave:
+    wave = _object(value, "wave", ("number", "countdown_ticks", "counting"))
+    return Wave(
+        number=_whole(wave["number"], "wave number"),
+        countdown_ticks=_whole(wave["countdown_ticks"], "wave countdown_ticks"),
+        counting=_flag(wave["counting"], "wave counting"),
+    )
+
+
+def _parse_core(value: Any) -> Core | None:
+    if value is None:
+        return None
+    core = _object(value, "core", ("block", "x", "y", "health", "items"))
+    raw_items = core["items"]
+    if not isinstance(raw_items, dict):
+        raise _fail("core items", "an object", raw_items)
+    items: dict[str, int] = {}
+    for item, amount in raw_items.items():
+        name = _name(item, "core item name")
+        count = _whole(amount, f"core item {name}")
+        if count == 0:
+            raise _fail(f"core item {name}", "above zero", amount)
+        items[name] = count
+    return Core(
+        block=_name(core["block"], "core block"),
+        x=_whole(core["x"], "core x"),
+        y=_whole(core["y"], "core y"),
+        health=_number(core["health"], "core health"),
+        items=items,
+    )
+
+
+_BUILDING_MEMBERS = ("block", "x", "y", "rotation", "health", "team")
+
+
+def _parse_building(value: Any, index: int) -> Building:
+    where = f"building {index}"
+    entry = _object(value, where, _BUILDING_MEMBERS)
+    rotation = _whole(entry["rotation"], f"{where} rotation")
+    if rotation > 3:
+        raise _fail(f"{where} rotation", "from 0 to 3", rotation)
+    return Building(
+        block=_name(entry["block"], f"{where} block"),
+        x=_whole(entry["x"], f"{where} x"),
+        y=_whole(entry["y"], f"{where} y"),
+        rotation=rotation,
+        health=_number(entry["health"], f"{where} health"),
+        team=_name(entry["team"], f"{where} team"),
+    )
+
+
+def parse_observation(result: Any) -> Observation:
+    """Return the observation from an observe result, or raise ProtocolError if it is malformed.
+
+    It checks the shape games/mindustry/protocol.md gives, member order included, since a
+    seeded run's observations are compared byte for byte. It also checks that the buildings come
+    in tile order, row by row, with no tile twice.
+    """
+    observation = _object(result, "result", ("tick", "team", "wave", "core", "buildings"))
+    raw_buildings = observation["buildings"]
+    if not isinstance(raw_buildings, list):
+        raise _fail("buildings", "an array", raw_buildings)
+    buildings = tuple(_parse_building(entry, i) for i, entry in enumerate(raw_buildings))
+    for i in range(1, len(buildings)):
+        before, after = buildings[i - 1], buildings[i]
+        if (before.y, before.x) >= (after.y, after.x):
+            raise envelope.ProtocolError(
+                f"the observation's buildings must be in tile order, by y then x, with no tile "
+                f"twice, but building {i} at ({after.x}, {after.y}) comes after one at "
+                f"({before.x}, {before.y})"
+            )
+    return Observation(
+        tick=_whole(observation["tick"], "tick"),
+        team=_name(observation["team"], "team"),
+        wave=_parse_wave(observation["wave"]),
+        core=_parse_core(observation["core"]),
+        buildings=buildings,
+    )

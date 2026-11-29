@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message and the time control behind `step` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step` and the first part of `observe` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
 
 ## What the bridge is for
 
@@ -100,6 +100,8 @@ The observation is rich from the first version, because an agent defending again
 | Resources | The items in the core, by type and amount |
 | Core | The core's health and position |
 | Map grid | Optional: floor, ore and wall for each tile |
+
+The core, resources, buildings and the wave timer's two values, the current wave number and the time to the next wave, are built, in the plugin's `Observation` class. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units, where in Mindustry each value comes from, and how big a reply can get. The units, the coming waves, the enemy paths and the map grid are still a plan.
 
 ## How construction works
 

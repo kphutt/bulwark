@@ -475,3 +475,125 @@ def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
     # The new map starts at tick 0, and the plugin pauses it before it runs a tick, so the step's
     # one tick is the map's first.
     assert host_again(mindustry_server, bridge) == 1
+
+
+# ---- observe ----
+
+BUILDING_FIELDS = ["block", "x", "y", "rotation", "health", "team"]
+
+
+def test_observe_finds_the_core_with_health_and_its_items(bridge: BridgeClient) -> None:
+    observation = bridge.observe()
+    core = observation.core
+    assert core is not None
+    assert core.health > 0
+    # The launcher's map starts its core with 200 copper, and nothing on it gains or spends items
+    # without a player or a command.
+    assert core.items == {"copper": 200}
+    # The core is a building too, at the same tile, on the observing team.
+    at_core = [b for b in observation.buildings if (b.x, b.y) == (core.x, core.y)]
+    assert len(at_core) == 1
+    assert at_core[0].block == core.block
+    assert at_core[0].team == observation.team
+    assert at_core[0].health == core.health
+
+
+def test_every_building_carries_all_five_fields(bridge: BridgeClient) -> None:
+    result = bridge.call("observe")
+    buildings = result["buildings"]
+    assert buildings, "the map has no buildings"
+    for building in buildings:
+        assert list(building) == BUILDING_FIELDS, building
+        # Health goes out with a fraction, so it reads as a float even when it is whole.
+        assert isinstance(building["health"], float), building
+    # The parser checks each field's type and the tile order.
+    parsed = client.parse_observation(result)
+    assert len(parsed.buildings) == len(buildings)
+
+
+def test_observe_runs_no_ticks_and_repeats_exactly(bridge: BridgeClient) -> None:
+    tick = bridge.step(1)
+    first = bridge.call("observe")
+    second = bridge.call("observe")
+    assert first["tick"] == tick
+    # Same state, same bytes: member order, list order and every number match.
+    assert json.dumps(first) == json.dumps(second)
+    assert bridge.step(1) == tick + 1
+
+
+def test_the_wave_number_rises_by_one_when_the_countdown_runs_out(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        before = bridge.observe()
+        assert before.wave.counting, before.wave
+        countdown = before.wave.countdown_ticks
+        assert countdown > 1
+        # One tick short of the countdown, the wave has not come yet.
+        bridge.step(countdown - 1)
+        almost = bridge.observe()
+        assert almost.wave.number == before.wave.number
+        assert almost.wave.countdown_ticks == 1
+        # The last tick of the countdown runs the wave and starts the next countdown.
+        bridge.step(1)
+        after = bridge.observe()
+        assert after.tick == before.tick + countdown
+        assert after.wave.number == before.wave.number + 1
+        assert after.wave.countdown_ticks > 1
+
+
+def test_observe_refuses_params(bridge: BridgeClient) -> None:
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.call("observe", {"x": 1})
+    assert caught.value.code == envelope.INVALID_PARAMS
+    assert str(caught.value) == f"observe takes no params. (code {envelope.INVALID_PARAMS})"
+    # An empty params object is the same as none.
+    assert client.parse_observation(bridge.call("observe", {})).core is not None
+
+
+def host(mindustry_server: RunningServer, bridge: BridgeClient, map_name: str) -> None:
+    """Stop the current map, host another built-in one in survival, and wait until it runs."""
+    console(mindustry_server, "stop")
+    wait_for_no_game(bridge)
+    console(mindustry_server, f"host {map_name} {server.DEFAULT_MODE}")
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            bridge.step(1)
+            return
+        except client.RemoteError as error:
+            assert error.code == client.NO_GAME
+        assert time.monotonic() < deadline, f"the server never loaded {map_name}"
+        time.sleep(0.1)
+
+
+def test_buildings_of_every_team_come_in_tile_order(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    # The launcher's map starts with its core as the only building. Passage starts with buildings
+    # on three teams, so it shows the order and the team field across more than one building.
+    host(mindustry_server, bridge, "Passage")
+    try:
+        result = bridge.call("observe")
+        for building in result["buildings"]:
+            assert list(building) == BUILDING_FIELDS, building
+        observation = client.parse_observation(result)
+        tiles = [(b.y, b.x) for b in observation.buildings]
+        assert tiles == sorted(tiles)
+        assert {b.team for b in observation.buildings} == {"sharded", "crux", "derelict"}
+        assert bridge.call("observe") == result
+    finally:
+        host_again(mindustry_server, bridge)
+
+
+def test_observe_with_no_map_is_refused(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    console(mindustry_server, "stop")
+    wait_for_no_game(bridge)
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.observe()
+    assert caught.value.code == client.NO_GAME
+    assert "nothing to observe" in str(caught.value)
+    host_again(mindustry_server, bridge)
+    assert bridge.observe().core is not None

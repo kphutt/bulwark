@@ -145,7 +145,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 
 | Code | Name | When | Added by |
 |---|---|---|---|
-| `-32000` | No game | The request needs a loaded map, and none is loaded | [step](#step) |
+| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe) uses it too | [step](#step) |
 | `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
@@ -229,3 +229,117 @@ The reply comes once every tick has run. Until then, the plugin serves no later 
 
 - `-32000`, no game: no map is loaded, so there is nothing to step. No ticks run.
 - `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`.
+
+### observe
+
+Reads the game's state: the tick, the wave timer, the core and its items, and every building on the map. It runs no ticks and changes nothing, so two `observe` requests with no `step` between them get the same reply, byte for byte.
+
+`method`: `"observe"`
+
+`params`: none. Leave it out, or send an empty object. Any member in it gets a `-32602` error reply.
+
+`result`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `tick` | integer | The map's game time, in whole ticks, as [step](#step) reports it |
+| `team` | string | The team the agent plays: the map rules' default team, such as `"sharded"`. The `core` is this team's |
+| `wave` | object | The wave timer. See [Wave](#wave) |
+| `core` | object or null | The team's core and its items. See [Core](#core). It is `null` when the team has no core left |
+| `buildings` | array | Every building on the map, of every team, the core included. See [Buildings](#buildings) |
+
+```json
+{"jsonrpc": "2.0", "id": 5, "method": "observe"}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 5, "result": {"tick": 1, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14399, "counting": true}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [{"block": "core-foundation", "x": 145, "y": 51, "rotation": 0, "health": 3500.0, "team": "sharded"}]}}
+```
+
+That is the reply on the launcher's map, Fork in survival mode, after one tick. The plugin sends no spaces. The spaces here are only for reading.
+
+`observe` adds no error codes of its own. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+
+#### Units
+
+- **Positions are in tiles**, as whole numbers. Tile `(0, 0)` is the bottom-left corner of the map, `x` grows to the right and `y` grows upward. One tile is 8 of Mindustry's world units, and the reply never uses world units.
+- **Times are in ticks**, as whole numbers. A tick is 1/60 s of game time, as under [step](#step).
+- **Health is in the game's hit points**, sent as a JSON number with a fraction, such as `3500.0`.
+- **Names are the game's internal names**, such as `"core-shard"`, `"copper"` and `"crux"`. They do not change with the game's language.
+
+#### Wave
+
+| Field | Type | Rule |
+|---|---|---|
+| `number` | integer | The current wave number. A map starts at wave 1, and the number rises by 1 each time a wave runs |
+| `countdown_ticks` | integer | The ticks left until the next wave runs, rounded up to a whole tick |
+| `counting` | boolean | Whether the countdown is running |
+
+While `counting` is `true`, a `step` of exactly `countdown_ticks` ticks ends with the tick that runs the wave: `number` has risen by 1, and the countdown has started again. A step one tick shorter leaves `number` as it was and `countdown_ticks` at 1. `counting` is `false` when the map has waves off or its wave timer off, when the game is over, and while the map's rules hold the countdown until the enemies on the field are dead. While it is `false`, the countdown stands still.
+
+#### Core
+
+| Field | Type | Rule |
+|---|---|---|
+| `block` | string | The core's block, such as `"core-shard"` |
+| `x`, `y` | integer | The core's tile. [Buildings](#buildings) says which tile a large block reports |
+| `health` | number | The core's health |
+| `items` | object | The items in the core. Each member is an item's name, and its value is the amount, a whole number above 0. An item the core has none of is left out |
+
+The items come in the game's own item order, the order of `Vars.content.items()`, which starts `copper`, `lead`, `metaglass`, `graphite`. All the cores of a team share one store of items, so `items` is the team's whole stock.
+
+When the team has more than one core, `core` is the one that comes first in tile order, the order [Buildings](#buildings) gives: the lowest `y`, then the lowest `x`. Every core is also in `buildings`.
+
+#### Buildings
+
+Each building is an object with exactly these six members, in this order:
+
+| Field | Type | Rule |
+|---|---|---|
+| `block` | string | The building's block, such as `"duo"` or `"conveyor"` |
+| `x`, `y` | integer | The building's tile |
+| `rotation` | integer | Which way the building faces: `0` right, `1` up, `2` left, `3` down. The game keeps a rotation for every building, but only blocks that turn use it |
+| `health` | number | The building's health |
+| `team` | string | The building's team, such as `"sharded"`, `"crux"` or `"derelict"` |
+
+A block can cover more than one tile. When its size is odd, `x` and `y` are its center tile. When its size is even, it has no center tile, and they are the tile just below and to the left of its center. So a 3 by 3 core at `(145, 51)` covers the tiles from `(144, 50)` to `(146, 52)`, and a 2 by 2 block at `(10, 10)` covers the tiles from `(10, 10)` to `(11, 11)`. No two buildings share a tile, so no two share an `x` and `y`.
+
+The buildings come sorted by tile, row by row: by `y` first, from the bottom, then by `x`, from the left.
+
+#### Where each value comes from
+
+The plugin reads every value on the game thread, from these places in Mindustry v160.8:
+
+| Value | Read from |
+|---|---|
+| `tick` | `GameState.tick`, rounded down, as `step` reads it |
+| `team` | `Rules.defaultTeam`, and its `Team.name` |
+| `wave.number` | `GameState.wave`. `Logic.runWave` adds 1 to it |
+| `wave.countdown_ticks` | `GameState.wavetime`, rounded up. Each tick, `Logic.update` takes `Time.delta` off it, which the clock keeps at exactly 1, and calls `Logic.runWave` in the tick that brings it to 0. `runWave` then sets it to `Rules.waveSpacing` again. A new map starts it at twice `waveSpacing`, unless the map sets `Rules.initialWaveSpacing` |
+| `wave.counting` | The test `Logic.update` makes before it takes time off the countdown: `Rules.waves`, `Rules.waveTimer`, not `GameState.gameOver`, and not `Logic.isWaitingWave()` |
+| `core` | The team's `Teams.TeamData.cores` list, through `Team.data()`. The plugin picks the core first in tile order. It does not use `Team.core()`, which returns the list's first entry: the core registered earliest, which depends on the map's history |
+| `core.items` | The core's `ItemModule`, through `ItemModule.each`, which skips items with an amount of 0. `CoreBlock.CoreBuild.onProximityUpdate` links every core of a team to one `ItemModule` |
+| `buildings` | `Groups.build`, the group of every building on the map, defined in `mindustry.entities.GroupDefs` |
+| `block` | `Building.block`, and its `Block.name` |
+| `x`, `y` | `Building.tileX()` and `Building.tileY()`, the coordinates of `Building.tile`. `Block.sizeOffset` and `Tile.getLinkedTiles` set which tiles a large block covers |
+| `rotation` | `Building.rotation` |
+| `health` | `Building.health`, a 32-bit float |
+| `team` | `Building.team`, and its `Team.name` |
+
+#### Repeatable bytes
+
+The same game state always gives the same reply body, so a seeded run can be checked against another by a hash of each observation. Three rules make that hold:
+
+- Every object's members come in the order this section lists them.
+- The items come in the game's item order, the buildings in tile order, and the `core` of a team with several is the first in tile order. None of them depends on the order the game happens to store things in.
+- Java's `Float.toString` writes each health value, and it gives the same text for the same value every time on a given JDK. The plugin never writes a value that is not a finite number.
+
+A float's text can differ between JDK versions, so compare hashes only between runs on the same JDK. The repo pins the JDK in `mise.toml`.
+
+#### Size
+
+Each building costs about 80 to 95 bytes of the reply, depending on the lengths of its names and numbers. The rest of the reply is a few hundred bytes. So a reply holds about 180,000 buildings before it reaches the [largest body](#framing) of 16 MiB.
+
+Of the built-in maps, the 12 checked while writing this page each start with 5 buildings or fewer. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
+
+Each building names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings into a smaller form.
