@@ -373,10 +373,6 @@ def _wrong_git_environment(tmp_path: Path) -> dict[str, str]:
         "GIT_REPLACE_REF_BASE": "refs/wrong/",
         "GIT_DIFF_OPTS": "--unified=0",
         "GIT_CONFIG": str(tmp_path / "wrong-config"),
-        "GIT_CONFIG_PARAMETERS": "'core.autocrlf=true'",
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "core.autocrlf",
-        "GIT_CONFIG_VALUE_0": "true",
     }
 
 
@@ -385,7 +381,7 @@ def test_the_callers_git_variables_never_change_what_is_captured(
 ) -> None:
     make_dirty(repo)
     crlf = b"a" + bytes([13, 10]) + b"b" + bytes([13, 10])
-    (repo / "crlf.txt").write_bytes(crlf)  # `core.autocrlf=true` would store it with LF
+    (repo / "crlf.txt").write_bytes(crlf)
     # A replace ref changes what `HEAD` reads as, unless `GIT_NO_REPLACE_OBJECTS` hides it.
     first = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "commit", "-q", "--allow-empty", "-m", "second")
@@ -403,3 +399,16 @@ def test_a_foreign_index_does_not_hide_a_registered_submodule(
     top = make_submodule_repo(tmp_path)
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "wrong-index"))
     assert capture_code_state(top).diff == b""
+
+
+def test_config_the_caller_passes_in_the_environment_still_applies(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Git's own submodule code keeps these too, and `safe.directory` can only be set this way.
+    crlf = b"a" + bytes([13, 10]) + b"b" + bytes([13, 10])
+    (repo / "crlf.txt").write_bytes(crlf)
+    assert b"+a" + crlf[1:3] in capture_code_state(repo).diff
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    assert b"+a" + crlf[1:3] not in capture_code_state(repo).diff

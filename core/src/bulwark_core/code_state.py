@@ -35,23 +35,22 @@ class CodeState:
     diff: bytes
 
 
-# Variables that decide which repository, index, object store or config git reads. Git sets some of
-# them for a hook (`GIT_INDEX_FILE` and `GIT_PREFIX` on `git commit -a`) and a caller may set any
-# of them. This is the list `git rev-parse --local-env-vars` prints (git-rev-parse(1)), the same
-# one git's own submodule code clears before it starts a child git. Each entry is documented in
-# git(1), "Git Repository": `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+# Variables that decide which repository, index, object store or config file git reads. Git sets
+# some of them for a hook (`GIT_INDEX_FILE` and `GIT_PREFIX` on `git commit -a`) and a caller may
+# set any of them. This is the list `git rev-parse --local-env-vars` prints (git-rev-parse(1)),
+# minus `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. Git's own submodule code clears the same
+# list, and keeps those two too. They carry config the caller set on purpose, `-c name=value` or
+# `GIT_CONFIG_COUNT` pairs, and `safe.directory` can only be given that way, so clearing them could
+# make a checkout fail with "dubious ownership". Each entry is documented in git(1), "Git
+# Repository": `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
 # `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_PREFIX`, `GIT_SHALLOW_FILE`,
-# `GIT_GRAFT_FILE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE`, `GIT_IMPLICIT_WORK_TREE`.
-# `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT` are in git-config(1),
-# "Environment": `GIT_CONFIG_COUNT` turns on the `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`
-# pairs, so clearing it makes them inert. `GIT_DIFF_OPTS` is not on that list. It is added because
-# it changes the patch text (git(1), "Git Diffs").
+# `GIT_GRAFT_FILE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE` and
+# `GIT_IMPLICIT_WORK_TREE`. `GIT_CONFIG` is in git-config(1), "Environment". `GIT_DIFF_OPTS` is not
+# on that list. It is added because it changes the patch text (git(1), "Git Diffs").
 _CLEARED_GIT_VARIABLES = frozenset(
     {
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_CONFIG",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_COUNT",
         "GIT_OBJECT_DIRECTORY",
         "GIT_DIR",
         "GIT_WORK_TREE",
