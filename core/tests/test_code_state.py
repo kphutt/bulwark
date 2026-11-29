@@ -346,3 +346,60 @@ def test_untracked_symlink_to_a_repo_outside_the_tree_is_captured(
     except (OSError, NotImplementedError):
         pytest.skip("this system does not allow a symlink")
     assert b"link" in capture_code_state(repo).diff
+
+
+def _wrong_git_environment(tmp_path: Path) -> dict[str, str]:
+    """Every variable the capture clears, set to a value that would change what it records."""
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q", "-b", "main")
+    (other / "x.txt").write_bytes(b"other\n")
+    git(other, "add", "-A")
+    git(other, "commit", "-q", "-m", "other")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    return {
+        "GIT_INDEX_FILE": str(tmp_path / "wrong-index"),
+        "GIT_DIR": str(other / ".git"),
+        "GIT_COMMON_DIR": str(other / ".git"),
+        "GIT_WORK_TREE": str(other),
+        "GIT_IMPLICIT_WORK_TREE": "0",
+        "GIT_PREFIX": "wrong/",
+        "GIT_OBJECT_DIRECTORY": str(empty),
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(empty),
+        "GIT_GRAFT_FILE": str(tmp_path / "wrong-grafts"),
+        "GIT_SHALLOW_FILE": str(tmp_path / "wrong-shallow"),
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_REPLACE_REF_BASE": "refs/wrong/",
+        "GIT_DIFF_OPTS": "--unified=0",
+        "GIT_CONFIG": str(tmp_path / "wrong-config"),
+        "GIT_CONFIG_PARAMETERS": "'core.autocrlf=true'",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.autocrlf",
+        "GIT_CONFIG_VALUE_0": "true",
+    }
+
+
+def test_the_callers_git_variables_never_change_what_is_captured(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_dirty(repo)
+    crlf = b"a" + bytes([13, 10]) + b"b" + bytes([13, 10])
+    (repo / "crlf.txt").write_bytes(crlf)  # `core.autocrlf=true` would store it with LF
+    # A replace ref changes what `HEAD` reads as, unless `GIT_NO_REPLACE_OBJECTS` hides it.
+    first = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "commit", "-q", "--allow-empty", "-m", "second")
+    git(repo, "replace", "HEAD", first)
+    expected = capture_code_state(repo)
+    assert b"+a" + crlf[1:3] in expected.diff  # the line end survived as CR LF
+    for name, value in _wrong_git_environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    assert capture_code_state(repo) == expected
+
+
+def test_a_foreign_index_does_not_hide_a_registered_submodule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    top = make_submodule_repo(tmp_path)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "wrong-index"))
+    assert capture_code_state(top).diff == b""
