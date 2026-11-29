@@ -17,12 +17,17 @@ from bulwark_mindustry import client, envelope, server
 from bulwark_mindustry.client import BridgeClient, Building, Observation
 
 from .conftest import RunningServer
-from .test_bridge_integration import console, host_again, wait_for_no_game
+from .test_bridge_integration import console, host_again, run_script, wait_for_no_game
 
 pytestmark = pytest.mark.integration
 
 DUO_COPPER = 35
 """A duo turret's cost in Mindustry v160.8: 35 copper and nothing else, from Blocks.duo."""
+
+SLEEP_TICKS = 60
+"""How long a building with nothing to do waits before it sleeps, in ticks: BuildingComp.timeToSleep
+in Mindustry v160.8. A sleeping building leaves Groups.build, the game's group of buildings that
+update, until it has something to do again."""
 
 STEP_TICKS = 30
 BUILD_DEADLINE_TICKS = 6000
@@ -275,9 +280,8 @@ def test_a_block_no_player_can_build_is_refused(fresh: BridgeClient) -> None:
 
 
 def test_buildings_built_out_of_row_order_still_come_in_tile_order(fresh: BridgeClient) -> None:
-    # The game keeps buildings in the order they were made. Build the higher row first, so that
-    # order and tile order differ, and the reply must still come in tile order. Duos, because a
-    # turret stays in Groups.build, where an idle conveyor or a wall would not.
+    # The game keeps its lists of buildings in the order they were made. Build the higher row
+    # first, so that order and tile order differ, and the reply must still come in tile order.
     core = core_of(fresh.observe())
     x = core.x + 4
     build(fresh, "duo", x, core.y + 3, 0)
@@ -293,16 +297,85 @@ def test_buildings_built_out_of_row_order_still_come_in_tile_order(fresh: Bridge
 
 
 def test_a_rotated_block_reports_its_rotation(fresh: BridgeClient) -> None:
-    # A conveyor turns. An empty one sleeps 60 ticks after it is built, and a sleeping building
-    # leaves Groups.build, so read each one in the first observation after it is built, which
-    # comes at most one step of 30 ticks later.
+    # A conveyor turns. Read each one as soon as it is built, and all of them again at the end,
+    # once the first ones have sat empty long enough to sleep.
     core = core_of(fresh.observe())
     x = core.x + 4
-    for rotation, y in ((1, core.y), (3, core.y + 1), (2, core.y + 2)):
+    turns = ((1, core.y), (3, core.y + 1), (2, core.y + 2))
+    for rotation, y in turns:
         seen = build(fresh, "conveyor", x, y, rotation)
         conveyor = at(seen[-1], x, y)
         assert conveyor is not None
         assert (conveyor.block, conveyor.rotation) == ("conveyor", rotation)
+    fresh.step(SLEEP_TICKS * 2)
+    later = fresh.observe()
+    for rotation, y in turns:
+        conveyor = at(later, x, y)
+        assert conveyor is not None
+        assert (conveyor.block, conveyor.rotation) == ("conveyor", rotation)
+
+
+def updates(mindustry_server: RunningServer, x: int, y: int) -> bool:
+    """Whether the building at (x, y) is in Groups.build, the game's group of buildings that update.
+
+    It is the group observe once read its buildings from, so a test that finds a building missing
+    from it shows that observe now finds the buildings the group leaves out.
+    """
+    script = (
+        f"var b = Vars.world.build({x}, {y}); "
+        "Groups.build.find(function(other){ return other == b }) != null"
+    )
+    value = run_script(mindustry_server, script)
+    assert value in ("true", "false"), value
+    return value == "true"
+
+
+def test_a_built_wall_is_listed(mindustry_server: RunningServer, fresh: BridgeClient) -> None:
+    # A wall's block never updates, so the game never puts a built wall in Groups.build.
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y
+    build(fresh, "copper-wall", x, y, 0)
+    fresh.step(SLEEP_TICKS * 2)
+    observation = fresh.observe()
+    wall = at(observation, x, y)
+    assert wall is not None
+    assert (wall.block, wall.team) == ("copper-wall", observation.team)
+    assert wall.health > 0
+    assert not updates(mindustry_server, x, y)
+    # The check above can tell: the core, which updates, is in the group.
+    assert updates(mindustry_server, core.x, core.y)
+
+
+def test_a_large_wall_is_listed_once_at_its_own_tile(
+    mindustry_server: RunningServer, fresh: BridgeClient
+) -> None:
+    # A 2 by 2 wall covers 4 tiles, and each of them points to the same building. It is listed
+    # once, at the tile observe reports for an even size: just below and to the left of its center.
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y + 2
+    observation = build(fresh, "copper-wall-large", x, y, 0)[-1]
+    covered = [(x + dx, y + dy) for dx in (0, 1) for dy in (0, 1)]
+    listed = [b for b in observation.buildings if (b.x, b.y) in covered]
+    assert [(b.block, b.x, b.y) for b in listed] == [("copper-wall-large", x, y)]
+    assert not updates(mindustry_server, x, y)
+
+
+def test_a_conveyor_idle_past_the_sleep_time_is_still_listed(
+    mindustry_server: RunningServer, fresh: BridgeClient
+) -> None:
+    # A conveyor with nothing on it sleeps once it has had nothing to do for SLEEP_TICKS, and a
+    # sleeping building leaves Groups.build. Observe must list it all the same.
+    core = core_of(fresh.observe())
+    x, y = core.x + 4, core.y
+    build(fresh, "conveyor", x, y, 1)
+    fresh.step(SLEEP_TICKS * 5)
+    observation = fresh.observe()
+    conveyor = at(observation, x, y)
+    assert conveyor is not None
+    assert (conveyor.block, conveyor.rotation, conveyor.team) == ("conveyor", 1, observation.team)
+    assert not updates(mindustry_server, x, y)
+    # A sleeping building changes nothing, so observe gives the same reply again.
+    assert fresh.call("observe") == fresh.call("observe")
 
 
 def test_a_damaged_core_reports_its_health_now(

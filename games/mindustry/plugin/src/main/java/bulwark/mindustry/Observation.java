@@ -19,6 +19,7 @@ import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
+import mindustry.world.Tile;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /**
@@ -136,9 +137,26 @@ final class Observation {
         return out;
     }
 
+    /**
+     * Every building on the map, read from the map's tiles. A building covers each tile of its
+     * block, and {@code Tile.build} points to it from all of them, so it is listed once: from the
+     * tile it sits on, its {@code Building.tile}, the one that {@code Tile.isCenter()} picks.
+     *
+     * <p>It does not read {@code Groups.build}. {@code Tile.changeBuild} adds a building there only
+     * when its block updates, so a wall is never in it, and {@code BuildingComp.sleep} takes a
+     * building out of it once it has had nothing to do for 60 ticks, such as an empty conveyor.
+     *
+     * <p>{@code Tiles} keeps its tiles row by row, so the scan already finds them in tile order.
+     * The sort keeps that order if a Mindustry version stores them another way.
+     */
     private static List<Object> buildings() {
-        List<Building> all = new ArrayList<>(Groups.build.size());
-        Groups.build.each(all::add);
+        List<Building> all = new ArrayList<>();
+        for (Tile tile : Vars.world.tiles) {
+            Building build = tile.build;
+            if (build != null && build.tile == tile) {
+                all.add(build);
+            }
+        }
         all.sort(TILE_ORDER);
         List<Object> out = new ArrayList<>(all.size());
         for (Building build : all) {
