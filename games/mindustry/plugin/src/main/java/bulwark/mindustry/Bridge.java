@@ -35,12 +35,38 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * <p>A frame the listener can answer by itself, such as a body that is not JSON, still goes
  * through the request queue as an item with its reply already made. The game thread passes it
  * straight on. So every reply, the listener's own included, leaves in the order its frame came.
+ *
+ * <p>A handler may return {@link Deferred} work that ends on a later update, such as a step that
+ * runs game ticks. Until it ends, the game thread serves no later item from the queue, on any
+ * connection, so the replies still leave in order and every later request sees the game as the
+ * work left it.
+ *
+ * <p>Whatever a handler throws, {@link #update()} returns normally, except for the errors that
+ * {@link #isFatal} names. The bridge doc's Threads section has the reasons.
  */
 final class Bridge implements ApplicationListener {
 
     /** Runs one valid request on the game thread and returns its result. */
     interface Handler {
+        /** The call's result, never null, or {@link Deferred} work whose result comes later. */
         Object handle(Protocol.Call call) throws Methods.CallError;
+    }
+
+    /** Work a handler started that ends on a later game update. */
+    interface Deferred {
+        /**
+         * Called on the game thread once per update, from the update after the handler ran, until
+         * it returns a result. Returns null while the work is still running.
+         */
+        Object poll() throws Methods.CallError;
+
+        /** Called instead of another poll when a poll threw, so the work stops. */
+        default void cancel() {}
+    }
+
+    /** One run of handler code: the handler itself, or one poll of deferred work. */
+    private interface Work {
+        Object run() throws Methods.CallError;
     }
 
     /** One item per frame read, in the order the frames came on a connection. */
@@ -49,8 +75,12 @@ final class Bridge implements ApplicationListener {
     /** A valid request, for the game thread to run. */
     private record Pending(Connection connection, Protocol.Call call) implements Inbound {}
 
-    /** A frame the listener already answered. {@code closeAfter} ends the connection once sent. */
-    private record Answered(Connection connection, String reply, boolean closeAfter) implements Inbound {}
+    /**
+     * A frame the listener already answered. {@code id} is the reply's id, or null if it has none.
+     * {@code closeAfter} ends the connection once the reply is sent.
+     */
+    private record Answered(Connection connection, Integer id, String reply, boolean closeAfter)
+            implements Inbound {}
 
     /** A reply frame, ready for the listener to send. */
     private record Outbound(Connection connection, byte[] frame, boolean closeAfter) {}
@@ -62,7 +92,7 @@ final class Bridge implements ApplicationListener {
      * a socket that still holds unread input makes the OS reset it, and a reset can destroy replies
      * the client has not read yet. Draining first lets the close go out as a normal end of stream.
      */
-    private static final long DRAIN_MILLIS = 5000;
+    static final long DRAIN_NANOS = 5_000_000_000L;
 
     /** The longest the listener waits in select, so it notices a drain that ran out of time. */
     private static final long SELECT_MILLIS = 500;
@@ -75,6 +105,10 @@ final class Bridge implements ApplicationListener {
     private final ServerSocketChannel server;
     private final Thread listener;
     private volatile boolean running = true;
+
+    /** The request whose deferred work is running, and that work. Only the game thread uses them. */
+    private Pending deferredCall;
+    private Deferred deferred;
 
     private Bridge(Handler handler, int port) throws IOException {
         this.handler = handler;
@@ -108,14 +142,29 @@ final class Bridge implements ApplicationListener {
 
     // ---- The game thread ----
 
-    /** Drain the request queue in order, on the game thread, once per game update. */
+    /**
+     * Drain the request queue in order, on the game thread, once per game update. Deferred work
+     * holds the queue until it ends.
+     */
     @Override
     public void update() {
         boolean any = false;
-        Inbound item;
-        while ((item = requests.poll()) != null) {
-            replies.add(answer(item));
+        if (deferred != null) {
+            Deferred work = deferred;
+            Outbound out = run(deferredCall, work::poll);
+            if (out == null) {
+                return;
+            }
+            replies.add(out);
             any = true;
+        }
+        Inbound item;
+        while (deferred == null && (item = requests.poll()) != null) {
+            Outbound out = answer(item);
+            if (out != null) {
+                replies.add(out);
+                any = true;
+            }
         }
         if (any) {
             selector.wakeup();
@@ -127,30 +176,88 @@ final class Bridge implements ApplicationListener {
         stop();
     }
 
+    /** The reply to one item, or null when the handler started deferred work. */
     private Outbound answer(Inbound item) {
         if (item instanceof Answered answered) {
-            return new Outbound(answered.connection(), Protocol.frame(answered.reply()), answered.closeAfter());
+            return new Outbound(answered.connection(),
+                    frameOrFallback(answered.id(), answered.reply(), "the plugin's reply"),
+                    answered.closeAfter());
         }
         Pending pending = (Pending) item;
+        return run(pending, () -> handler.handle(pending.call()));
+    }
+
+    /**
+     * Run handler code for a request and make its reply. Returns null while deferred work goes on,
+     * which the next update polls again.
+     */
+    private Outbound run(Pending pending, Work work) {
         Protocol.Call call = pending.call();
         String reply;
         try {
-            reply = Protocol.resultReply(call.id(), handler.handle(call));
+            Object result = work.run();
+            if (result instanceof Deferred started) {
+                deferredCall = pending;
+                deferred = started;
+                return null;
+            }
+            if (result == null) {
+                if (deferred != null) {
+                    return null;
+                }
+                throw new IllegalStateException("the handler returned no result");
+            }
+            reply = Protocol.resultReply(call.id(), result);
         } catch (Methods.CallError e) {
             reply = Protocol.errorReply(call.id(), e.code, e.getMessage());
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            if (isFatal(e)) {
+                throw (Error) e;
+            }
+            cancelDeferred();
             Log.err("bulwark bridge: " + Protocol.echo(call.method()) + " failed", e);
             reply = Protocol.errorReply(call.id(), Protocol.INTERNAL_ERROR,
                     "The plugin failed while running " + Protocol.echo(call.method()) + ".");
         }
-        byte[] frame;
-        try {
-            frame = Protocol.frame(reply);
-        } catch (IllegalArgumentException e) {
-            frame = Protocol.frame(Protocol.errorReply(call.id(), Protocol.INTERNAL_ERROR,
-                    "The reply to " + Protocol.echo(call.method()) + " is larger than the largest body."));
+        deferredCall = null;
+        deferred = null;
+        return new Outbound(pending.connection(),
+                frameOrFallback(call.id(), reply, "the reply to " + Protocol.echo(call.method())), false);
+    }
+
+    /** Stop the running deferred work, if any, after its poll failed. */
+    private void cancelDeferred() {
+        if (deferred == null) {
+            return;
         }
-        return new Outbound(pending.connection(), frame, false);
+        try {
+            deferred.cancel();
+        } catch (RuntimeException e) {
+            Log.err("bulwark bridge: deferred work failed to stop", e);
+        }
+    }
+
+    /**
+     * Whether a throwable from handler code must end the server rather than become an error reply.
+     *
+     * <p>A {@link VirtualMachineError} other than {@link StackOverflowError}, such as
+     * {@link OutOfMemoryError} or {@link InternalError}, says the JVM itself may be broken. The
+     * bridge rethrows it, and Mindustry's crash handler ends the server. Anything else, a
+     * {@code StackOverflowError} included, is a failure of that one request: its stack has unwound
+     * by the time the bridge catches it, so the game thread can go on.
+     */
+    static boolean isFatal(Throwable e) {
+        return e instanceof VirtualMachineError && !(e instanceof StackOverflowError);
+    }
+
+    /** The frame for a reply body, or for an internal error reply if the body is over the limit. */
+    private static byte[] frameOrFallback(Integer id, String reply, String what) {
+        try {
+            return Protocol.frame(reply);
+        } catch (IllegalArgumentException e) {
+            return Protocol.frame(Protocol.errorReply(id, Protocol.INTERNAL_ERROR,
+                    "The body of " + what + " is larger than the largest body."));
+        }
     }
 
     // ---- The listener thread ----
@@ -171,7 +278,13 @@ final class Bridge implements ApplicationListener {
                 selector.select(SELECT_MILLIS);
                 Outbound out;
                 while ((out = replies.poll()) != null) {
-                    out.connection().deliver(out);
+                    try {
+                        out.connection().deliver(out);
+                    } catch (RuntimeException e) {
+                        // A bug here ends this connection only, never the listener thread.
+                        Log.err("bulwark bridge: closing a connection after an unexpected error", e);
+                        out.connection().close();
+                    }
                 }
                 Iterator<SelectionKey> keys = selector.selectedKeys().iterator();
                 while (keys.hasNext()) {
@@ -179,7 +292,7 @@ final class Bridge implements ApplicationListener {
                     keys.remove();
                     handleKey(key);
                 }
-                long now = System.currentTimeMillis();
+                long now = System.nanoTime();
                 for (Connection connection : new ArrayList<>(connections)) {
                     connection.closeIfDrainExpired(now);
                 }
@@ -247,6 +360,15 @@ final class Bridge implements ApplicationListener {
         }
     }
 
+    /**
+     * Whether a {@link System#nanoTime()} reading is at or past a deadline on the same clock. It
+     * compares the difference, never the two values, as the {@code nanoTime} documentation says
+     * to, so it stays right when the clock's value overflows.
+     */
+    static boolean deadlinePassed(long now, long deadline) {
+        return now - deadline >= 0;
+    }
+
     private static void closeQuietly(java.io.Closeable closeable) {
         if (closeable == null) {
             return;
@@ -275,6 +397,7 @@ final class Bridge implements ApplicationListener {
         private boolean closeWhenFlushed;
         /** Every reply is out and the output is shut. Input is read and dropped until it ends. */
         private boolean draining;
+        /** When the drain ends, as a {@link System#nanoTime()} reading. */
         private long drainDeadline;
         private boolean closed;
 
@@ -333,7 +456,7 @@ final class Bridge implements ApplicationListener {
             try {
                 enqueue(new Pending(this, Protocol.readRequest(bytes)));
             } catch (Protocol.RequestError e) {
-                enqueue(new Answered(this, Protocol.errorReply(e.id, e.code, e.getMessage()), false));
+                enqueue(new Answered(this, e.id, Protocol.errorReply(e.id, e.code, e.getMessage()), false));
             }
         }
 
@@ -342,7 +465,7 @@ final class Bridge implements ApplicationListener {
             String message = "The frame's length prefix is " + size + ", outside the range "
                     + Protocol.MIN_BODY_BYTES + " to " + Protocol.MAX_BODY_BYTES
                     + ", so the plugin is closing the connection.";
-            enqueue(new Answered(this, Protocol.errorReply(null, Protocol.INVALID_REQUEST, message), true));
+            enqueue(new Answered(this, null, Protocol.errorReply(null, Protocol.INVALID_REQUEST, message), true));
         }
 
         private void enqueue(Inbound item) {
@@ -409,7 +532,7 @@ final class Bridge implements ApplicationListener {
         /** Send the end of stream after the last reply, then drop input until the client closes. */
         private void startDraining() {
             draining = true;
-            drainDeadline = System.currentTimeMillis() + DRAIN_MILLIS;
+            drainDeadline = System.nanoTime() + DRAIN_NANOS;
             try {
                 channel.shutdownOutput();
             } catch (IOException e) {
@@ -422,8 +545,9 @@ final class Bridge implements ApplicationListener {
             }
         }
 
+        /** Close if the drain has run out of time. {@code now} is a {@link System#nanoTime()} reading. */
         void closeIfDrainExpired(long now) {
-            if (draining && now >= drainDeadline) {
+            if (draining && deadlinePassed(now, drainDeadline)) {
                 close();
             }
         }
