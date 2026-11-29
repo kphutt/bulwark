@@ -403,6 +403,18 @@ def test_a_game_over_won_by_the_agents_team_is_a_win(
     assert result.observation == adapter.encode_observation(observation(10))
 
 
+def test_a_game_over_with_no_winner_has_no_outcome(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # The plugin names derelict when no team is left, so no team won.
+    game.game_over_at = 10
+    game.winner = "derelict"
+    result = started.step(10)
+    assert result == StepResult(
+        ended=True, observation=adapter.encode_observation(observation(10)), outcome=None
+    )
+
+
 def test_the_team_is_the_one_the_reset_observation_names(game: FakeGame) -> None:
     # The FakeGame always says sharded, so a reset that names another team turns its win into
     # a loss: the outcome follows the reset's team, not a fixed name.
@@ -463,6 +475,20 @@ def test_a_final_observe_behind_the_tick_the_game_ended_at_has_no_observation(
 
     game.call = call  # type: ignore[method-assign]
     assert started.step(100) == StepResult(ended=True, observation=None, outcome=Outcome.LOSS)
+
+
+def test_another_error_on_the_final_observe_raises_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    game.errors["observe"] = [remote_error(envelope.INTERNAL_ERROR)]
+    with pytest.raises(client.RemoteError):
+        started.step(10)
+    game.calls.clear()
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+    assert started.step(10) == StepResult(ended=True)
+    assert game.calls == []
 
 
 def test_a_broken_connection_on_the_final_observe_raises_and_ends_the_episode(

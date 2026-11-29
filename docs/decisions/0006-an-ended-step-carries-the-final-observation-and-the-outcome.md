@@ -62,7 +62,7 @@ class StepResult:
 - Only the step that ends the episode carries them. A later step reports `ended` alone.
 - Both fields default to None, so an adapter that cannot tell still fits the interface.
 - The outcome holds only a win or a loss for the agent. The pack maps its game's result to one of them. A tie, or a game that ended with no winner, is None until a pack needs a third value, which needs a new record.
-- The Mindustry adapter sets `outcome` to a win when the step reply's `winner` is the team its reset observation named, and a loss otherwise. On a game over it observes once more, inside `step`, for the final observation. If that observe finds the map ended or changed, the observation is None and the outcome stands. On a `-32001` error or a tick that went back, both are None.
+- The Mindustry adapter sets `outcome` to a win when the step reply's `winner` is the team its reset observation named. When the winner is `derelict`, the team the plugin names when no team is left, no team won, so the outcome is None. Any other winner is a loss. On a game over it observes once more, inside `step`, for the final observation. If that observe finds the map ended or changed, the observation is None and the outcome stands. On a `-32001` error or a tick that went back, both are None.
 
 ## Rejected
 

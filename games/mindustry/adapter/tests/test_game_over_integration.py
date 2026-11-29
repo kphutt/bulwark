@@ -195,6 +195,22 @@ def test_a_game_over_with_no_winner_counts_as_won_by_derelict(
     assert fresh.step(1).winner == "derelict"
 
 
+def test_the_adapter_reports_no_outcome_for_a_game_over_with_no_winner(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        mindustry = MindustryAdapter(bridge)
+        try:
+            mindustry.reset(MAP, 0, {})
+            run_script(mindustry_server, "Events.fire(new EventType.GameOverEvent(null)); 1")
+            ended = mindustry.step(1)
+            assert ended.ended
+            assert ended.outcome is None
+            assert ended.observation is not None
+        finally:
+            bridge.call("reset", {"map": MAP, "seed": 0})
+
+
 class RecordingBridge(BridgeClient):
     """A bridge connection that keeps each request's method, and its result or error code."""
 

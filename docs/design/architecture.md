@@ -104,7 +104,7 @@ The step that ends the episode carries what the pack knows of the end, as [decis
 
 A step that did not end the episode carries neither. Only the ending step carries them, so a later step reports `ended` alone.
 
-This is how a win or a loss is reported: the pack turns its game's result into one of the two values, and the core never sees the game's own words for it. The Mindustry adapter reports a win when the step reply's `winner` is the team its reset observation named, and a loss for any other winner. On a game over it observes once more, inside `step`, while the plugin keeps the map loaded, for the final observation. A map that ended or went part way through a step gives neither.
+This is how a win or a loss is reported: the pack turns its game's result into one of the two values, and the core never sees the game's own words for it. The Mindustry adapter reports a win when the step reply's `winner` is the team its reset observation named, no outcome when the winner is `derelict`, the team the plugin names when no team is left, and a loss for any other winner. On a game over it observes once more, inside `step`, while the plugin keeps the map loaded, for the final observation. A map that ended or went part way through a step gives neither.
 
 The loop returns the outcome with the episode. The event log and the run record do not hold it yet: version 1 of the log has no field for it, and adding one, beside the scores, is a new log version. A run the loop stops at its step limit has no outcome. That run is `stopped`, the third value in the table of what belongs in the core.
 

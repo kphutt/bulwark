@@ -36,10 +36,12 @@ check finds a map change between two calls, such as the server's console loading
 starts again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
 tick is still 0.
 
-A step that ends the episode in a game over carries the outcome, a win when the winner is the
-agent's own team and a loss otherwise, and the final observation, which the adapter reads with
-one more observe while the map is still loaded. A step that ends the episode because the map
-ended or went carries neither, since the game said nothing of a winner and its state is gone.
+A step that ends the episode in a game over carries the outcome and the final observation, which
+the adapter reads with one more observe while the map is still loaded. The outcome is a win when
+the winner is the agent's own team, None when the winner is `derelict`, which the plugin names
+when no team is left, so no team won, and a loss for any other winner. A step that ends the
+episode because the map ended or went carries neither, since the game said nothing of a winner
+and its state is gone.
 """
 
 from __future__ import annotations
@@ -74,6 +76,9 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
 """Each action type, and the params of the bridge message it sends, in the protocol's order."""
 
 _ENDED_CODES = frozenset({client.NO_GAME, client.MAP_ENDED})
+
+NO_WINNER = "derelict"
+"""The winner the plugin names for a game over with no team left, so a game no team won."""
 
 
 class Bridge(Protocol):
@@ -253,15 +258,23 @@ class MindustryAdapter:
 
         The plugin keeps the map loaded at the tick the game ended in, so one more observe reads
         the final state. If that observe finds the map ended or changed, there is no final
-        observation, and the outcome still stands.
+        observation, and the outcome still stands. If it fails in any other way, the error is
+        raised, and the episode has ended all the same.
         """
-        outcome = Outcome.WIN if reply.winner == self._team else Outcome.LOSS
+        outcome: Outcome | None
+        if reply.winner == NO_WINNER:
+            outcome = None
+        elif reply.winner == self._team:
+            outcome = Outcome.WIN
+        else:
+            outcome = Outcome.LOSS
         self._tick = reply.tick
         try:
             final: bytes | None = self.observe()
         except EpisodeEndedError:
             final = None
-        self._tick = None
+        finally:
+            self._tick = None
         return StepResult(ended=True, observation=final, outcome=outcome)
 
     def _episode_tick(self) -> int:
