@@ -593,7 +593,7 @@ A request is refused, and its reason says so, when:
 | Reason | Example |
 |---|---|
 | The team has no core | `The team has no core, so no unit can build.` |
-| The core's unit cannot build | `The core's unit, alpha, cannot build.` |
+| The core's unit cannot build. No core in the base game has such a unit, so this is for a modded core | `The core's unit, <unit>, cannot build.` |
 | The tile is past the edge of the map | `(32767, 32767) is past the edge of the map.` |
 | The tile holds no building: it is empty, or only ore, a floor or a static wall | `There is no building at (149, 51) to remove.` |
 | The building belongs to a team the agent's team cannot act on | `duo at (149, 51) belongs to crux, so sharded cannot remove it.` |
