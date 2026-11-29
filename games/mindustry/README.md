@@ -33,10 +33,10 @@ Test runs load these built-in maps by name from the server jar, so no map file i
 | Map | Game mode | Why it is here |
 |---|---|---|
 | Fork | survival | The launcher's default. Two ground spawn points, 2 daggers in wave 1, a foundation core and 200 copper |
-| Maze | survival | The lightest ground start: 1 dagger in wave 1, a shard core and 200 copper |
+| Maze | survival | A light ground start: 1 dagger in wave 1, a shard core and 200 copper. Tendrils ties it |
 | Debris Field | survival | The one air start: 1 flare in wave 1, a shard core and 100 copper |
 
-All three use survival because it is the only mode the 18 built-in maps accept: attack mode needs a core of the wave team, and the plugin refused it on every one. A reset on any of them at one seed gives the same first observation each time.
+All three use survival, the mode the test runs play. Attack mode is not an option: it needs a core of the wave team, and the plugin refused it on all 18 built-in maps. A reset on any of them at one seed gives the same first observation each time.
 
 ## Run the integration tests
 

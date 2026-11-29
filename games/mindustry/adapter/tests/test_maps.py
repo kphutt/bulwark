@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from bulwark_mindustry import maps, server
+from bulwark_mindustry import client, maps, server
 
 README = server.PACK_DIR / "README.md"
-KNOWN_MODES = {"survival", "attack", "sandbox"}
+KNOWN_MODES = set(client.MODES)
 
 
 def readme_rows(readme: Path) -> list[tuple[str, str]]:

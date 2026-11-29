@@ -28,5 +28,5 @@ TEST_MAPS: tuple[BuiltInMap, ...] = (
     BuiltInMap("Maze", "survival"),
     BuiltInMap("Debris Field", "survival"),
 )
-"""The maps test runs use, in README order. All three play in survival mode, the only mode any of
-the server's 18 built-in maps accepts, since none has a core of the wave team."""
+"""The maps test runs use, in README order. All three play in survival mode. Attack mode is not an
+option: none of the server's 18 built-in maps has a core of the wave team."""
