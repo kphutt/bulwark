@@ -63,7 +63,9 @@ def test_bad_text_in_other_fields_is_refused_before_any_folder(
     tmp_path: Path, over: dict[str, Any]
 ) -> None:
     runs = tmp_path / "runs"
-    with pytest.raises(RunRecordError, match="Unicode"):
+    with pytest.raises(
+        RunRecordError, match=r"(game|map|pack or core) holds text that is not valid Unicode"
+    ):
         make(runs, **over)
     assert not runs.exists()
 
@@ -85,3 +87,54 @@ def test_reader_refuses_overflowing_numbers_and_duplicate_keys(tmp_path: Path) -
         read_run(folder)
     path.write_text(text, encoding="utf-8")
     assert read_run(folder).settings == {"a": 1}
+
+
+def test_reader_refuses_lone_surrogate_escapes_the_writer_refuses(tmp_path: Path) -> None:
+    folder = make(tmp_path / "a", settings={"a": "x"})
+    path = folder / "run.json"
+    text = path.read_text(encoding="utf-8")
+    for old, new in (('"a": "x"', '"a": "\\ud800"'), ('"a":', '"\\udcff":'), ('"m"', '"\\ud800"')):
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        with pytest.raises(RunRecordError, match="Unicode"):
+            read_run(folder)
+
+
+def test_settings_that_hold_themselves_are_refused(tmp_path: Path) -> None:
+    loop: dict[str, Any] = {}
+    loop["self"] = loop
+    deep: Any = []
+    for _ in range(100_000):
+        deep = [deep]
+    runs = tmp_path / "runs"
+    for settings in (loop, {"x": deep}):
+        with pytest.raises(RunRecordError, match="nest too deeply, or hold themselves"):
+            make(runs, settings=settings)
+    assert not runs.exists()
+
+
+def test_deeply_nested_record_is_refused_by_the_reader(tmp_path: Path) -> None:
+    folder = make(tmp_path / "a", settings={"a": 1})
+    path = folder / "run.json"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace('"a": 1', '"a": ' + "[" * 100_000 + "]" * 100_000), encoding="utf-8"
+    )
+    with pytest.raises(RunRecordError, match="nests too deeply"):
+        read_run(folder)
+
+
+@pytest.mark.parametrize("run", ["٢٠٢٦١١٢٨-213455-3fa9c1", "20261128-٢١٣٤٥٥-3fa9c1"])
+def test_run_id_digits_are_ascii_only(tmp_path: Path, run: str) -> None:
+    runs = tmp_path / "runs"
+    with pytest.raises(RunRecordError, match="YYYYMMDD"):
+        make(runs, run=run)
+    assert not runs.exists()
+
+
+def test_format_version_with_non_ascii_digits_is_not_a_known_version(tmp_path: Path) -> None:
+    folder = make(tmp_path / "a")
+    path = folder / "run.json"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("bulwark-run/1", "bulwark-run/٢"), encoding="utf-8")
+    with pytest.raises(RunRecordError, match="not a bulwark run record"):
+        read_run(folder)

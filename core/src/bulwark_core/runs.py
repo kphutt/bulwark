@@ -23,10 +23,10 @@ RECORD_FILE = "run.json"
 DIFF_FILE = "code.diff"
 MAX_SEED = 2**53 - 1
 
-_RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+_RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_FORMAT = re.compile(r"(?P<name>[^/]+)/(?P<version>\d+)")
+_FORMAT = re.compile(r"(?P<name>[^/]+)/(?P<version>[0-9]+)")
 
 
 class RunFolderExistsError(FileExistsError):
@@ -223,13 +223,21 @@ def _check_json(value: object, label: str) -> None:
         raise RunRecordError(f"{label} holds a {type(value).__name__}, which JSON cannot hold")
 
 
-def _encode(record: RunRecord) -> str:
-    _validate(record)
+def _check_values(record: RunRecord) -> None:
+    """Check the free-form values, for the writer and the reader alike."""
     for label, text in (("game", record.game), ("map", record.map)):
         _check_json(text, label)
     for dist in (record.pack, record.core):
         _check_json([dist.name, dist.version], "pack or core")
-    _check_json(record.settings, "settings")
+    try:
+        _check_json(record.settings, "settings")
+    except RecursionError:
+        raise RunRecordError("settings nest too deeply, or hold themselves") from None
+
+
+def _encode(record: RunRecord) -> str:
+    _validate(record)
+    _check_values(record)
     diff = record.code.diff
     body = {
         "format": RUN_FORMAT,
@@ -311,6 +319,8 @@ def _decode(raw: bytes, path: Path) -> RunRecord:
             parse_float=_parse_float,
             object_pairs_hook=_no_duplicates,
         )
+    except RecursionError:
+        raise RunRecordError(f"{path}: nests too deeply to read") from None
     except ValueError as error:  # UnicodeDecodeError and JSONDecodeError are both ValueErrors
         raise RunRecordError(f"{path}: not valid JSON: {error}") from None
     if not isinstance(data, dict):
@@ -341,6 +351,7 @@ def _decode(raw: bytes, path: Path) -> RunRecord:
     )
     try:
         _validate(record)
+        _check_values(record)
     except RunRecordError as error:
         raise RunRecordError(f"{path}: {error}") from None
     return record

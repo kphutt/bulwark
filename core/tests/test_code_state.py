@@ -2,13 +2,14 @@
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from bulwark_core.code_state import NotAGitCheckoutError, capture_code_state
+from bulwark_core.code_state import DirtySubmoduleError, NotAGitCheckoutError, capture_code_state
 from bulwark_core.runs import Distribution, read_run, start_run
 
 GIT = shutil.which("git") or "git"
@@ -148,3 +149,78 @@ def test_missing_git_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     with pytest.raises(NotAGitCheckoutError, match="git is not installed or not on PATH"):
         capture_code_state(tmp_path)
+
+
+def make_submodule_repo(tmp_path: Path, name: str = "sub") -> Path:
+    inner = tmp_path / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q", "-b", "main")
+    (inner / "f.txt").write_bytes(b"one\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-q", "-m", "inner")
+    top = tmp_path / "top"
+    top.mkdir()
+    git(top, "init", "-q", "-b", "main")
+    git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), name)
+    git(top, "commit", "-q", "-m", "top")
+    return top
+
+
+def test_clean_submodule_is_a_clean_tree(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    assert capture_code_state(top).diff == b""
+
+
+def test_dirty_submodule_is_refused_by_name(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    (top / "sub" / "f.txt").write_bytes(b"two\n")
+    with pytest.raises(
+        DirtySubmoduleError,
+        match=re.escape(
+            "submodule sub has uncommitted changes or untracked files that code.diff cannot "
+            "hold. Commit or clean them, then start the run again."
+        ),
+    ):
+        capture_code_state(top)
+
+
+def test_submodule_with_an_untracked_file_is_refused(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    (top / "sub" / "new.txt").write_bytes(b"new\n")
+    with pytest.raises(DirtySubmoduleError, match="sub"):
+        capture_code_state(top)
+
+
+def test_submodule_at_a_new_commit_shows_in_the_patch(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    sub = top / "sub"
+    (sub / "f.txt").write_bytes(b"two\n")
+    git(sub, "add", "-A")
+    git(sub, "commit", "-q", "-m", "move")
+    state = capture_code_state(top)
+    assert b"Subproject commit" in state.diff
+    assert b"sub" in state.diff
+
+
+def test_renamed_file_beside_a_clean_submodule_is_not_refused(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    (top / "a.txt").write_bytes(b"content that is long enough to be a rename\n" * 5)
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "a")
+    git(top, "mv", "a.txt", "b.txt")
+    assert b"b.txt" in capture_code_state(top).diff
+
+
+def test_dirty_submodule_that_was_moved_is_refused(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path)
+    git(top, "mv", "sub", "moved")
+    (top / "moved" / "f.txt").write_bytes(b"two\n")
+    with pytest.raises(DirtySubmoduleError, match="submodule moved has"):
+        capture_code_state(top)
+
+
+def test_dirty_submodule_path_with_a_space_is_named_whole(tmp_path: Path) -> None:
+    top = make_submodule_repo(tmp_path, "my sub")
+    (top / "my sub" / "f.txt").write_bytes(b"two\n")
+    with pytest.raises(DirtySubmoduleError, match="submodule my sub has"):
+        capture_code_state(top)
