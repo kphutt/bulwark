@@ -17,6 +17,7 @@ from bulwark_core.adapter import (
     StepResult,
 )
 from bulwark_core.events import Entry, EventLogWriter, Score, read_events
+from bulwark_core.lookup import FoundAdapter
 from bulwark_core.loop import (
     Agent,
     CannotPauseError,
@@ -148,12 +149,15 @@ def scored(observation: bytes) -> tuple[Score, ...]:
     )
 
 
+FOUND = FoundAdapter("fake", Distribution("bulwark-fake", "1.0"), FakeGame)
+"""What a lookup of the fake game would find."""
+
+
 def recording(tmp_path: Path, **extra: Any) -> Recording:
     values: dict[str, Any] = {"run": RUN, "clock": lambda: 0.0, **extra}
     return Recording(
         runs_dir=tmp_path / "runs",
-        game="fake",
-        pack=Distribution("bulwark-fake", "1.0"),
+        found=FOUND,
         core=Distribution("bulwark-core", "0.1.0"),
         commit=COMMIT,
         diff=b"",
@@ -524,8 +528,7 @@ def test_a_failed_reset_records_nothing(tmp_path: Path) -> None:
 def test_a_recorded_run_gets_a_new_run_id_when_none_is_given(tmp_path: Path) -> None:
     record = Recording(
         runs_dir=tmp_path / "runs",
-        game="fake",
-        pack=Distribution("bulwark-fake", "1.0"),
+        found=FOUND,
         core=Distribution("bulwark-core", "0.1.0"),
         commit=COMMIT,
         diff=b"a change\n",

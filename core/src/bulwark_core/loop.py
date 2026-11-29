@@ -25,6 +25,7 @@ from typing import Any, Protocol
 
 from bulwark_core.adapter import Adapter, EpisodeEndedError, Outcome
 from bulwark_core.events import ActionResult, EventLogWriter, Score
+from bulwark_core.lookup import FoundAdapter
 from bulwark_core.runs import Distribution, new_run_id, start_run
 from bulwark_core.scoring import Scorer, ScoreSpec, check_specs, score_observation
 
@@ -85,13 +86,15 @@ class LoopSettings:
 class Recording:
     """Where and how to record a run. Each value goes into the run record as decision 0004 sets.
 
-    `run` is the run id, a new one when None. `agent` is the agent's configuration, which the
-    record holds under `settings.agent`. `clock` times the event log's entries.
+    `found` is what `bulwark_core.lookup.find_adapter` returned for the run's game. The record
+    takes its `game` and `pack` from it, never from the caller, and the loop refuses an adapter
+    that is not an instance of the class it found, so the record names the code that ran. `run`
+    is the run id, a new one when None. `agent` is the agent's configuration, which the record
+    holds under `settings.agent`. `clock` times the event log's entries.
     """
 
     runs_dir: Path
-    game: str
-    pack: Distribution
+    found: FoundAdapter
     core: Distribution
     commit: str
     diff: bytes
@@ -185,9 +188,16 @@ def run_episode(
 
     Raises CannotPauseError, before `reset`, if the adapter reports that the game cannot pause,
     and ValueError, before `reset` too, if the scorer's list of scores is not one the log can
-    hold. An error from the adapter, the agent or the scorer ends a recorded run with the reason
+    hold, or if the run is recorded and the adapter is not an instance of the class the lookup
+    found. An error from the adapter, the agent or the scorer ends a recorded run with the reason
     `error`, and an interrupt ends it with `stopped`. The loop then raises the error again.
     """
+    if record is not None and not isinstance(adapter, record.found.adapter_class):
+        raise ValueError(
+            f"the adapter is a {type(adapter).__name__}, not the "
+            f"{record.found.adapter_class.__name__} found for the game {record.found.game!r}, so "
+            "the run record would name the wrong code"
+        )
     if not adapter.capabilities().can_pause:
         raise CannotPauseError(
             "the game cannot pause, so a step's count may not be the steps that ran; the loop "
@@ -202,8 +212,8 @@ def run_episode(
         folder, _ = start_run(
             record.runs_dir,
             run=record.run if record.run is not None else new_run_id(),
-            game=record.game,
-            pack=record.pack,
+            game=record.found.game,
+            pack=record.found.pack,
             core=record.core,
             map=map,
             seed=seed,

@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the agent interface, the run loop and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the adapter lookup, the agent interface, the run loop and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -173,7 +173,25 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `agent` | The agent's configuration, as the `Recording` gives it |
 | `loop` | `steps_per_decision` and `max_steps` |
 
-The caller supplies the rest of the record: the game's name, the pack's and the core's distributions, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch. Looking up the adapter and its distribution is the entry point lookup's job, which is not built yet.
+The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter that is not an instance of the class the lookup found. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The caller supplies the rest of the record: the core's distribution, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
+
+### Finding and building an adapter
+
+The lookup is built, in `core/src/bulwark_core/lookup.py`, as [decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) sets. `find_adapter(game)` reads the `bulwark.adapters` entry point group and loads the one entry named `game`.
+
+- It returns the entry's name, the name and version of the distribution that declared it, and the adapter class. A recorded run writes the first as `game` and the second as `pack`.
+- When no entry has the name, it stops and lists the names that are installed.
+- When two entries claim the name, it stops and names both distributions, before it imports either.
+- When the entry loads something that is not a class, it stops. An entry whose module fails to import raises that module's own error.
+
+The lookup returns the class, not an adapter. Each game connects in its own way, so how an adapter is built is the pack's choice, and the core has no rule for it. The run loop takes an adapter that is already built, and never builds or closes one. Whoever builds the adapter closes it, and whoever starts a game server stops it.
+
+For Mindustry:
+
+- **Building.** `MindustryAdapter.connect(port, host)` connects to the plugin on a server that is already running, and returns an adapter that owns the bridge. `MindustryAdapter(bridge)` builds one on a bridge the caller opened, as the tests do with a stand-in, and owns that bridge too.
+- **Closing.** `close`, or the end of a `with` block, closes the bridge. The server keeps running. The launcher, or the test fixture, that started the server stops it.
+- **Who connects and closes the bridge.** The adapter does. It owns the bridge from the moment it is built. Decision: the adapter, because only the adapter knows the largest step request it sends, and so the read timeout the bridge needs. Data: `MindustryAdapter.step` splits a count into requests of at most `MAX_STEP_TICKS` (1,000,000) ticks, in `adapter.py`, while `BridgeClient.connect` defaults to a 10 s read timeout, in `client.py`.
+- **The read timeout for a step request.** `connect` sets 120 s, `STEP_READ_TIMEOUT_SECONDS`. Data: at the slowest of the 27 steps the benchmark timed, 40,211 ticks per second ([measured speed](mindustry-bridge.md#measured-speed)), a 1,000,000-tick request takes about 25 s, and about 14 s at the 72,000 ticks per second median. 120 s holds for any speed down to about 8,300 ticks per second, a fifth of the slowest timed step. The integration tests and the repeat check already connect with 120 s for the same request. The benchmark runs with the wave timer off, and has no figure with waves on, so a game slowed to below that rate by its units would time out on a 1,000,000-tick request.
 
 ## Scoring and comparing runs
 

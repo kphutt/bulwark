@@ -8,6 +8,7 @@ import pytest
 
 from bulwark_core.adapter import ActionResult, Capabilities, ResetResult, Seeded, StepResult
 from bulwark_core.events import EventLogError, EventLogWriter, Outcome
+from bulwark_core.lookup import FoundAdapter
 from bulwark_core.loop import LoopSettings, Recording, run_episode
 from bulwark_core.runs import Distribution, start_run
 from bulwark_core.scoring import (
@@ -376,8 +377,7 @@ def record_race(runs_dir: Path, speed: int, max_steps: int) -> Path:
         loop=LoopSettings(steps_per_decision=5, max_steps=max_steps),
         record=Recording(
             runs_dir=runs_dir,
-            game="race",
-            pack=Distribution("bulwark-race", "1.0"),
+            found=FoundAdapter("race", Distribution("bulwark-race", "1.0"), Race),
             core=Distribution("bulwark-core", "0.1.0"),
             commit=COMMIT,
             diff=b"",
