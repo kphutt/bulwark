@@ -77,14 +77,16 @@ def test_the_written_file_matches_the_decision_example(tmp_path: Path) -> None:
     with EventLogWriter(folder, clock=Clock()) as log:
         log.reset()
         log.observation(b'{"wave":1}')
+        log.actions([b"a"])
         log.results([ActionResult("refused", None)])
         log.end("done")
     assert (folder / "events.jsonl").read_bytes() == (
         b'{"format":"bulwark-events/1","run":"20261128-213455-3fa9c1"}\n'
         b'{"seq":0,"step":0,"t":0.5,"kind":"reset"}\n'
         b'{"seq":1,"step":0,"t":1.0,"kind":"observation","data":{"text":"{\\"wave\\":1}"}}\n'
-        b'{"seq":2,"step":0,"t":1.5,"kind":"results","results":[{"status":"refused","reason":null}]}\n'
-        b'{"seq":3,"step":0,"t":2.0,"kind":"end","reason":"done","message":null}\n'
+        b'{"seq":2,"step":0,"t":1.5,"kind":"actions","data":[{"text":"a"}]}\n'
+        b'{"seq":3,"step":0,"t":2.0,"kind":"results","results":[{"status":"refused","reason":null}]}\n'
+        b'{"seq":4,"step":0,"t":2.5,"kind":"end","reason":"done","message":null}\n'
     )
 
 
@@ -319,19 +321,20 @@ def test_a_refusal_with_no_reason_reads_back_and_non_ascii_text_is_written_raw(
     folder = folder_for(tmp_path)
     with EventLogWriter(folder) as log:
         log.observation("café".encode())
+        log.actions([b"a", b"b"])
         log.results([ActionResult("refused"), ActionResult("accepted")])
         log.end("done", "fin ✓")
     assert "café".encode() in (folder / "events.jsonl").read_bytes()
     assert "fin ✓".encode() in (folder / "events.jsonl").read_bytes()
     entries = read_events(folder).entries
-    assert entries[1].results == (ActionResult("refused", None), ActionResult("accepted"))
-    assert entries[2].message == "fin ✓"
+    assert entries[2].results == (ActionResult("refused", None), ActionResult("accepted"))
+    assert entries[3].message == "fin ✓"
 
 
 def test_the_records_are_frozen(tmp_path: Path) -> None:
     folder = folder_for(tmp_path)
     with EventLogWriter(folder) as log:
-        log.results([ActionResult("accepted")])
+        log.reset()
         log.end("done")
     result = read_events(folder)
     targets: list[Any] = [result, result.entries[0], ActionResult("accepted")]
@@ -394,3 +397,27 @@ def test_fields_a_kind_does_not_have_are_none(tmp_path: Path) -> None:
     for field in ("data", "actions", "results", "count"):
         assert getattr(last, field) is None
     assert ActionResult("accepted").reason is None
+
+
+def test_results_must_directly_follow_actions_and_match_their_count(tmp_path: Path) -> None:
+    folder = folder_for(tmp_path)
+    log = EventLogWriter(folder)
+    one = [ActionResult("accepted")]
+    with pytest.raises(EventLogError, match="directly follow an actions"):
+        log.results(one)
+    log.actions([b"a", b"b"])
+    for wrong in ([], one, one * 3):
+        with pytest.raises(EventLogError, match=f"{len(wrong)} results for 2 actions"):
+            log.results(wrong)
+    log.results(one * 2)
+    with pytest.raises(EventLogError, match="directly follow an actions"):
+        log.results(one * 2)  # the actions entry was already answered
+    log.actions([])
+    log.reset()
+    with pytest.raises(EventLogError, match="directly follow an actions"):
+        log.results([])  # something else came in between
+    log.actions([])
+    log.results([])  # no actions, no results
+    log.close()
+    kinds = [e.kind for e in read_events(folder).entries]
+    assert kinds == ["actions", "results", "actions", "reset", "actions", "results"]

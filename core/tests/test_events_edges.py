@@ -223,12 +223,13 @@ def test_a_lone_surrogate_in_text_is_an_error(tmp_path: Path) -> None:
 
 
 def test_a_lone_surrogate_in_a_reason_or_message_is_an_error(tmp_path: Path) -> None:
+    actions = entry(0, "actions", data=[{"text": "a"}])
     result = (
-        b'{"seq":0,"step":0,"t":0,"kind":"results",'
+        b'{"seq":1,"step":0,"t":0,"kind":"results",'
         b'"results":[{"status":"refused","reason":"\\ud800"}]}'
     )
     with pytest.raises(EventLogError, match="not valid Unicode"):
-        read_events(log_with(tmp_path / "a", result))
+        read_events(log_with(tmp_path / "a", actions, result))
     end = b'{"seq":0,"step":0,"t":0,"kind":"end","reason":"done","message":"\\ud800"}'
     with pytest.raises(EventLogError, match="not valid Unicode"):
         read_events(log_with(tmp_path / "b", end))
@@ -250,8 +251,9 @@ def test_a_lone_surrogate_in_a_reason_or_message_is_an_error(tmp_path: Path) -> 
     ],
 )
 def test_bad_results_are_errors(tmp_path: Path, results: Any) -> None:
-    with pytest.raises(EventLogError, match="line 2"):
-        read_events(log_with(tmp_path, entry(0, "results", results=results)))
+    actions = entry(0, "actions", data=[{"text": "a"}])
+    with pytest.raises(EventLogError, match="line 3"):
+        read_events(log_with(tmp_path, actions, entry(1, "results", results=results)))
 
 
 @pytest.mark.parametrize(
@@ -278,7 +280,9 @@ def test_actions_data_and_results_must_be_lists(tmp_path: Path) -> None:
     with pytest.raises(EventLogError, match="list of payloads"):
         read_events(log_with(tmp_path / "a", entry(0, "actions", data={"text": "a"})))
     with pytest.raises(EventLogError, match="results must be a list"):
-        read_events(log_with(tmp_path / "b", entry(0, "results", results={})))
+        read_events(
+            log_with(tmp_path / "b", entry(0, "actions", data=[]), entry(1, "results", results={}))
+        )
 
 
 def test_an_entry_after_end_is_an_error(tmp_path: Path) -> None:
@@ -345,7 +349,7 @@ def test_refused_writer_calls_leave_the_log_unchanged(tmp_path: Path) -> None:
     real_log, folder = make_writer(tmp_path)
     log: Any = real_log
     result: Any = ActionResult
-    log.reset()
+    log.actions([b"a"])
     before = (folder / "events.jsonl").read_bytes()
     bad: list[Any] = [
         lambda: log.observation("text"),
@@ -468,3 +472,42 @@ def test_the_step_error_says_what_was_expected(tmp_path: Path) -> None:
     body = [entry(0, "step", count=60, step=60), entry(1, "step", count=5, step=64)]
     with pytest.raises(EventLogError, match="step is 64, expected 65"):
         read_events(log_with(tmp_path, *body))
+
+
+def test_the_reader_refuses_results_that_do_not_match_the_actions_before_them(
+    tmp_path: Path,
+) -> None:
+    two = entry(0, "actions", data=[{"text": "a"}, {"text": "b"}])
+
+    def res(n: int, count: int) -> bytes:
+        return entry(n, "results", results=[{"status": "accepted"}] * count)
+
+    cases = {
+        "alone": ([res(0, 1)], "line 2: results must directly follow"),
+        "after_reset": ([entry(0), res(1, 0)], "line 3: results must directly follow"),
+        "short": ([two, res(1, 1)], "line 3: 1 results for 2 actions"),
+        "long": ([two, res(1, 3)], "line 3: 3 results for 2 actions"),
+        "twice": ([two, res(1, 2), res(2, 2)], "line 4: results must directly follow"),
+        "gap": ([two, entry(1), res(2, 2)], "line 4: results must directly follow"),
+    }
+    for name, (body, message) in cases.items():
+        with pytest.raises(EventLogError, match=message):
+            read_events(log_with(tmp_path / name, *body))
+    ok = [two, res(1, 2), entry(2, "actions", data=[]), res(3, 0)]
+    assert len(read_events(log_with(tmp_path / "ok", *ok)).entries) == 4
+
+
+def test_the_reader_refuses_a_folder_that_is_not_a_run_id(tmp_path: Path) -> None:
+    for name in ("notarun", "20261128-213455-3FA9C2", "\u0662" + RUN[1:]):
+        folder = tmp_path / name
+        folder.mkdir()
+        header = json.dumps({"format": "bulwark-events/1", "run": name}).encode() + b"\n"
+        (folder / "events.jsonl").write_bytes(header)
+        with pytest.raises(EventLogError, match="is not a run id"):
+            read_events(folder)
+    wrong = tmp_path / RUN
+    wrong.mkdir()
+    header = json.dumps({"format": "bulwark-events/1", "run": 5}).encode() + b"\n"
+    (wrong / "events.jsonl").write_bytes(header)
+    with pytest.raises(EventLogError, match="is not a run id"):
+        read_events(wrong)

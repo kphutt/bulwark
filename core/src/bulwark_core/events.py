@@ -18,6 +18,7 @@ from typing import IO, Any, Literal, Self
 
 # The strict-JSON helpers are shared with the run record, so the two files read the same way.
 from bulwark_core.runs import (
+    _RUN_ID,
     MAX_SEED,
     RunRecordError,
     _check_json,
@@ -37,7 +38,6 @@ MAX_INT = MAX_SEED  # RFC 8259: integers beyond 2^53 - 1 may not read back the s
 KINDS = ("reset", "observation", "actions", "results", "step", "end")
 END_REASONS = ("done", "stopped", "error")
 
-_RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
 _BLOB = re.compile(r"sha256:(?P<hex>[0-9a-f]{64})")
 _FORMAT = re.compile(r"(?P<name>[^/]+)/(?P<version>[0-9]+)")
 _CREATE_APPEND = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND | getattr(os, "O_BINARY", 0)
@@ -135,6 +135,7 @@ class EventLogWriter:
         self._started = clock()
         self._seq = 0
         self._step = 0
+        self._last_actions: int | None = None  # the size of the actions entry just written
         path = folder / EVENTS_FILE
         try:
             fd = os.open(path, _CREATE_APPEND)
@@ -175,7 +176,14 @@ class EventLogWriter:
         self._append("actions", {"data": [self._payload(raw) for raw in raws]})
 
     def results(self, results: list[ActionResult]) -> None:
-        """Log the adapter's answer to each action, in the same order."""
+        """Log the adapter's answer to each action, in the same order.
+
+        It must directly follow an `actions` entry and hold one result per action.
+        """
+        if self._last_actions is None:
+            raise EventLogError("results must directly follow an actions entry")
+        if len(results) != self._last_actions:
+            raise EventLogError(f"{len(results)} results for {self._last_actions} actions")
         self._append("results", {"results": [_result_json(result) for result in results]})
 
     def step(self, count: int) -> None:
@@ -236,6 +244,7 @@ class EventLogWriter:
         self._write(entry, final=final)
         self._seq += 1
         self._step += advance
+        self._last_actions = len(fields["data"]) if kind == "actions" else None
 
     def _write(self, entry: dict[str, Any], *, final: bool) -> None:
         if self._handle is None:
@@ -293,7 +302,7 @@ def read_events(folder: Path) -> EventLog:
             raise EventLogError(f"{path}: line {number}: an entry after end")
         obj = _load(line, path, number)
         try:
-            previous = entries[-1].step if entries else 0
+            previous = entries[-1] if entries else None
             entries.append(_entry(obj, len(entries), previous, folder))
         except EventLogError as error:
             raise EventLogError(f"{path}: line {number}: {error}") from None
@@ -331,13 +340,15 @@ def _check_header(header: dict[str, Any], folder: Path, path: Path) -> None:
         raise EventLogError(f"{path}: format {value!r} is not a bulwark event log")
     if set(header) != {"format", "run"}:
         raise EventLogError(f"{path}: line 1: the header must hold exactly format and run")
+    if not isinstance(header["run"], str) or not _RUN_ID.fullmatch(header["run"]):
+        raise EventLogError(f"{path}: line 1: run {header['run']!r} is not a run id")
     if header["run"] != folder.name:
         raise EventLogError(
             f"{path}: line 1: run id {header['run']!r} does not match folder {folder.name!r}"
         )
 
 
-def _entry(obj: dict[str, Any], expected_seq: int, previous_step: int, folder: Path) -> Entry:
+def _entry(obj: dict[str, Any], expected_seq: int, previous: Entry | None, folder: Path) -> Entry:
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise EventLogError(f"unknown kind {kind!r}")
@@ -352,6 +363,7 @@ def _entry(obj: dict[str, Any], expected_seq: int, previous_step: int, folder: P
         raise EventLogError(f"seq is {seq}, expected {expected_seq}")
     step = _check_int(obj["step"], "step")
     # Only a step entry moves the count, and its own step already includes its count.
+    previous_step = previous.step if previous else 0
     advance = _check_int(obj["count"], "count") if kind == "step" else 0
     if step != previous_step + advance:
         raise EventLogError(f"step is {step}, expected {previous_step + advance}")
@@ -371,6 +383,10 @@ def _entry(obj: dict[str, Any], expected_seq: int, previous_step: int, folder: P
         items = obj["results"]
         if not isinstance(items, list):
             raise EventLogError("results must be a list")
+        if previous is None or previous.kind != "actions" or previous.actions is None:
+            raise EventLogError("results must directly follow an actions entry")
+        if len(items) != len(previous.actions):
+            raise EventLogError(f"{len(items)} results for {len(previous.actions)} actions")
         return Entry(seq, step, float(t), kind, results=tuple(_read_result(i) for i in items))
     if kind == "step":
         return Entry(seq, step, float(t), kind, count=_check_int(obj["count"], "count"))
