@@ -74,7 +74,7 @@ def test_reset_result_refuses_an_observation_that_is_not_bytes(value: object) ->
 
 
 @pytest.mark.parametrize("value", [None, [("difficulty", "normal")], "difficulty"])
-def test_reset_result_refuses_settings_that_are_not_a_dict(value: object) -> None:
+def test_reset_result_refuses_settings_that_are_not_a_mapping(value: object) -> None:
     with pytest.raises(TypeError, match="settings"):
         ResetResult(settings=value, observation=b"")  # type: ignore[arg-type]
 
