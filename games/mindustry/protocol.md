@@ -145,7 +145,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 
 | Code | Name | When | Added by |
 |---|---|---|---|
-| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe) and [place](#place) use it too | [step](#step) |
+| `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe), [place](#place), [remove](#remove) and [rotate](#rotate) use it too | [step](#step) |
 | `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
@@ -188,6 +188,88 @@ Asks the plugin which protocol version it speaks and which Mindustry version it 
 ```
 
 `hello` adds no bridge-specific error codes.
+
+### reset
+
+Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes. It works whether or not a map is loaded, and it replaces the map that is.
+
+`method`: `"reset"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `map` | string | The map's name, as [Map names](#map-names) sets it |
+| `seed` | integer | The run's seed, from 0 to 9,007,199,254,740,991, which is 2^53 − 1. It must be written as an integer, with no fraction or exponent |
+| `settings` | object | Optional. The run's settings, from the table below. Leave it out, or leave a setting out, to take its default |
+
+The settings:
+
+| Setting | Type | Default | Rule |
+|---|---|---|---|
+| `mode` | string | `"survival"` | The game mode: `"survival"`, `"attack"` or `"sandbox"`. The map's own rules apply on top of the mode, as the server's `host` command applies them. `"attack"` needs a map with a core of the wave team |
+
+The settings are few on purpose. Each one is an input a run record must carry, and each one is checked. Anything else a run needs, the map's own rules set. `pvp` and `editor`, Mindustry's other modes, are left out: a run has one agent on one team, and the editor is not a game.
+
+Any other member in `params` or in `settings` gets a `-32602` error reply, and so does a missing `map` or `seed`, a `seed` out of range or not written as an integer, and a `mode` not in the list. A map the server does not have gets a `-32602` error reply whose message names the server's built-in maps. The reply's message says which rule the request broke. A refused reset changes nothing: the map that was loaded stays loaded, at the tick it was at.
+
+`result`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `map` | string | The map's name, as the request gave it |
+| `seed` | integer | The seed, as the request gave it |
+| `settings` | object | Every setting, with each default filled in, in the order the settings table lists them |
+| `observation` | object | The map's first observation, at tick 0, the same object [observe](#observe) replies with |
+
+The `map`, `seed` and `settings` are the run record's fields of the same names in [decision 0004](../../docs/decisions/0004-a-json-run-record-and-a-json-lines-event-log.md), and the reply's `settings` holds the resolved settings that decision asks for. Its seed range is this one.
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "reset", "params": {"map": "Fork", "seed": 42}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 1, "result": {"map": "Fork", "seed": 42, "settings": {"mode": "survival"}, "observation": {"tick": 0, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14400, "counting": true, "coming": []}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [], "units": []}}}
+```
+
+The observation in that reply is cut short for reading: its `coming` list holds 10 waves and its `buildings` list holds the core, as under [observe](#observe).
+
+```json
+{"jsonrpc": "2.0", "id": 2, "error": {"code": -32602, "message": "The server has no map named \"Nowhere\". Its built-in maps are Ancient Caldera, Archipelago, Debris Field, Domain, Fork, Fortress, Glacier, Islands, Labyrinth, Maze, Molten Lake, Mud Flats, Passage, Shattered, Tendrils, Triad, Veins, Wasteland."}}
+```
+
+#### Map names
+
+- A map's name is its plain name, the name Mindustry shows with its color tags taken out, such as `"Fork"` or `"Mud Flats"`.
+- It must match exactly, case and spaces included. The server's `host` command also takes `mud_flats` or `fork` for the same maps. A reset does not, so that one map has one name in a run record.
+- The plugin looks among the built-in maps first, the ones inside the server jar, then among the other maps the server has, in its `config/maps` folder. So a built-in name always means the built-in map.
+
+#### What a reset does
+
+The plugin runs these steps on the game thread, in this order, in Mindustry v160.8. The [bridge doc](../../docs/design/mindustry-bridge.md#seeding) lists every random source in the game and says why each one is or is not here.
+
+1. It checks the params and finds the map. In attack mode, it checks that the map has a core of the wave team. A request that fails a check is refused here, before anything changes.
+2. It cancels the next map that a game over scheduled, with `ServerControl.cancelPlayTask`, so the server's timer cannot replace the run's map.
+3. It ends any step, pauses the game and runs `Logic.reset`, which unloads the old map.
+4. It sets the game's counters and seeds, as the next table lists, before the map loads, because loading a map can draw random numbers.
+5. It loads the map with `World.loadMap`, applies the mode and the map's rules, and starts the game with `Logic.play`, the way the `host` command does. It does not open the game's own network port, which `host` does. The bridge needs none.
+6. It seeds the physics worlds that the map's load made, pauses the game, and reads the observation.
+
+| What | Set to |
+|---|---|
+| `Mathf.rand`, the generator nearly all of the game's random draws come from | Seeded with the seed |
+| `GlobalVars.rand`, the generator of the logic processors' `rand` operation | Seeded with the seed plus 2^53 |
+| `PhysicsProcess.PhysicsWorld.rand`, one per collision layer, which picks the direction that units stacked on one spot part in | Seeded with the seed plus (2 + the layer) × 2^53 |
+| `EntityGroup.lastId`, the next entity id. Ids seed some of the game's own draws through `Mathf.randomSeed` | 0 |
+| `Lightning.lastSeed`, the seed of the next lightning bolt | 0 |
+| `Time.time`, the game time that timers and air units' drift read | 0 |
+| `GameState.tick` | 0, since `Logic.reset` makes a new `GameState` |
+
+Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so seeds that differ only in their high bits still start unrelated sequences. A seed above 2^53 − 1 is refused, so the seeds of two generators never meet.
+
+If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, the plugin cannot reach every random source, and it refuses every reset with a `-32603` error reply before it changes anything.
+
+`reset` adds no bridge-specific error codes.
 
 ### step
 
@@ -337,6 +419,8 @@ Each building is an object with exactly these six members, in this order:
 
 A block can cover more than one tile. When its size is odd, `x` and `y` are its center tile. When its size is even, it has no center tile, and they are the tile just below and to the left of its center. So a 3 by 3 core at `(145, 51)` covers the tiles from `(144, 50)` to `(146, 52)`, and a 2 by 2 block at `(10, 10)` covers the tiles from `(10, 10)` to `(11, 11)`. No two buildings share a tile, so no two share an `x` and `y`.
 
+Every building is listed, whether or not its block does anything each tick. A wall is listed, and so is a conveyor that has sat empty for a long time.
+
 The buildings come sorted by tile, row by row: by `y` first, from the bottom, then by `x`, from the left.
 
 #### Units on the map
@@ -369,7 +453,7 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 | `wave.counting` | The test `Logic.update` makes before it takes time off the countdown: `Rules.waves`, `Rules.waveTimer`, not `GameState.gameOver`, and not `Logic.isWaitingWave()` |
 | `core` | The team's `Teams.TeamData.cores` list, through `Team.data()`. The plugin picks the core first in tile order. It does not use `Team.core()`, which returns the list's first entry: the core registered earliest, which depends on the map's history |
 | `core.items` | The core's `ItemModule`, through `ItemModule.each`, which skips items with an amount of 0. `CoreBlock.CoreBuild.onProximityUpdate` links every core of a team to one `ItemModule` |
-| `buildings` | `Groups.build`, the group of every building on the map, defined in `mindustry.entities.GroupDefs` |
+| `buildings` | The map's tiles, `World.tiles`, read row by row. Each tile's `Tile.build` is the building on it, and a building is listed only from its own tile, `Building.tile`, the one `Tile.isCenter()` picks, so a block that covers several tiles is listed once. The plugin does not read `Groups.build`, which holds only the buildings that update now: `Tile.changeBuild` adds a building to it only when its `Block.update` is set, so a wall is never in it, and `BuildingComp.sleep` takes a building out of it once it has had nothing to do for `BuildingComp.timeToSleep`, 60 ticks, such as a conveyor with nothing on it |
 | `block` | `Building.block`, and its `Block.name` |
 | `x`, `y` | `Building.tileX()` and `Building.tileY()`, the coordinates of `Building.tile`. `Block.sizeOffset` and `Tile.getLinkedTiles` set which tiles a large block covers |
 | `rotation` | `Building.rotation` |
@@ -398,7 +482,7 @@ A float's text can differ between JDK versions, so compare hashes only between r
 
 Each building costs about 80 to 95 bytes of the reply, depending on the lengths of its names and numbers. Each unit costs about 70 to 100 bytes, mostly for its position: one test put 10,842 daggers on Fork, and the reply was 774,769 bytes, about 71 bytes for each unit. A unit with a long type name and a position written to eight digits each way costs closer to 100. The coming waves cost a few kilobytes, and the rest of the reply is a few hundred bytes. So a reply holds about 170,000 buildings and units together before it reaches the [largest body](#framing) of 16 MiB. That reply took about 50 ms from the request to its last byte.
 
-Of the built-in maps, the 12 checked while writing this page each start with 5 buildings or fewer. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
+Of the 18 built-in maps, 13 start with 5 buildings or fewer, and the most, Archipelago, starts with 90. A map at the editor's largest size, 800 by 800 tiles, covered wall to wall with one-tile blocks, would hold 640,000 buildings and would not fit. To find the buildings, the plugin looks at each of the map's tiles once. That took about 0.6 ms on Archipelago, 500 by 500 tiles, and the time grows with the map's area, so it would be about 1.5 ms at 800 by 800. If a reply ever goes over the largest body, the plugin sends a `-32603` internal error reply in its place, which says the reply was too large, and the connection stays open.
 
 Each building and each unit names its members in full, rather than packing them into an array, so that a person or an agent can read a reply as it stands, and so that a later version can add a member without breaking readers of this one. If real maps ever come close to the limit, a new version of this page can pack the buildings and units into a smaller form.
 
@@ -459,7 +543,6 @@ In Mindustry only a unit builds, and a server with no player has no unit for the
 
 - The builder works on one plan at a time, in the order they were placed. It moves past a plan it cannot work on yet, such as one out of range or one the core cannot pay for, and comes back to it.
 - While a block goes up, its tile holds the game's construction block, named `build` and then the block's size, such as `"build1"` for a duo. `observe` lists it under `buildings`, and the block appears there with its own name once it is done.
-- `observe` reads `buildings` from `Groups.build`, which holds only buildings that update now. A block that never updates, such as a wall, is built but does not appear there, and a block that sleeps, such as a conveyor with nothing on it, drops out of it about 60 ticks after it last moved anything.
 - The core pays as the build goes, a share of each item at a time, so a site part way up has cost part of the block's price. When the block is done, the core has paid its whole cost, `block`'s cost times the map's build cost multiplier.
 - The plugin checks the cost only when the plan is placed. If another build uses the items in the meantime, the site waits until the core has them again.
 - A second `place` on a tile that already has a queued plan replaces that plan.
@@ -477,3 +560,117 @@ The plugin makes the checks that Mindustry v160.8's `BuilderComp.updateBuildLogi
 | The builder | The core block's `CoreBlock.unitType`, made with `UnitType.create` and controlled by `BuilderAI` with `onlyAssist` set, so it never rebuilds the team's broken blocks on its own. `UnitComp.add` kills a unit that takes its team over the unit cap |
 
 `place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+
+### remove
+
+Asks the game to deconstruct the building on a tile, under its normal rules. The deconstruction is real: the team's builder, the one [place](#place) makes, flies to the tile and takes the building down over game time, and the core is refunded as it goes. `remove` itself runs no ticks. It only checks the request and queues it, and the work happens during later [step](#step)s. It never removes a building at once.
+
+`method`: `"remove"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `x`, `y` | integer | A tile the building covers, from 0 to 32,767. For a block bigger than one tile, any tile it covers works, not only the one [observe](#buildings) reports |
+
+Both are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and the reply's message says which rule the value broke. With no map loaded, `remove` gets the `-32000` no game error.
+
+`result`: the same two shapes as [place](#place). A queued removal has the one member `accepted`, set to `true`. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
+
+```json
+{"jsonrpc": "2.0", "id": 8, "method": "remove", "params": {"x": 149, "y": 51}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 8, "result": {"accepted": true}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 9, "result": {"accepted": false, "reason": "There is no building at (149, 51) to remove."}}
+```
+
+A request is refused, and its reason says so, when:
+
+| Reason | Example |
+|---|---|
+| The team has no core | `The team has no core, so no unit can build.` |
+| The core's unit cannot build. No core in the base game has such a unit, so this is for a modded core | `The core's unit, <unit>, cannot build.` |
+| The tile is past the edge of the map | `(32767, 32767) is past the edge of the map.` |
+| The tile holds no building: it is empty, or only ore, a floor or a static wall | `There is no building at (149, 51) to remove.` |
+| The building belongs to a team the agent's team cannot act on | `duo at (149, 51) belongs to crux, so sharded cannot remove it.` |
+| The building is the team's core. The game lets a team remove a core only when the map's rules let it build and configure cores and the team has another one | `core-foundation at (145, 51) is the team's core, and the game does not let a team remove it.` |
+| Any other rule of the game | `The game's rules do not allow removing duo at (149, 51).` |
+| The team is at its unit cap, so the plugin cannot make a builder | `The team is at its unit cap, so there is no unit to build with.` |
+
+The checks run in that order, and the reason names the first one that fails. A building of the derelict team can be removed, as it can in the game.
+
+#### How the removal runs
+
+- The builder works through plans in the order they were queued, as it does for `place`. A second `remove`, or a `place`, on a tile that already has a queued plan replaces that plan.
+- When the builder reaches the building, the game swaps it for its construction site, the block named `build` and then the size, such as `"build1"`. [observe](#buildings) lists it under `buildings` while the site comes down, and nothing stands there once it is gone.
+- The site's progress falls at the builder's build speed, so a removal takes about as long as the build did. The core is paid as the progress falls: the block's cost, times the map's build cost multiplier and `Rules.deconstructRefundMultiplier`, which is 0.5 by default. Items the core has no room for are lost, as in the game.
+- A block with `instantDeconstruct` set goes the moment the builder reaches it.
+- If the builder dies, the plan it held is lost. A site that has started coming down stays, and another `remove` on its tile carries on from where it stopped.
+
+#### Where each check comes from
+
+| Check | Read from |
+|---|---|
+| The building can be removed | `Build.validBreak`, the test `BuilderComp.updateBuildLogic` makes before it starts a breaking plan: the block is not air, and `Block.canBreak`, `Tile.breakable` and `Tile.interactable` allow it. The plugin first refuses a tile with no `Tile.build`, so it never removes a static wall or ore. When `validBreak` fails, the plugin reads `Tile.interactable` and `CoreBlock` to name the cause |
+| The plan | `new BuildPlan(x, y)`, the breaking plan a player's removal queues. `BuilderComp` calls `Build.beginBreak` for it, then `ConstructBlock.ConstructBuild.deconstruct` each update, which pays the core |
+| The builder | The same unit as for `place`: the core block's `CoreBlock.unitType`, controlled by `BuilderAI` with `onlyAssist` set |
+
+`remove` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+
+### rotate
+
+Turns a placed block to face a direction, the way a player's rotate key does. It takes effect at once: `rotate` runs no ticks, uses no builder and costs nothing, and the next [observe](#buildings) reports the new `rotation`.
+
+`method`: `"rotate"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `x`, `y` | integer | A tile the building covers, from 0 to 32,767 |
+| `rotation` | integer | Which way the block should face, from 0 to 3, as for [place](#place): `0` right, `1` up, `2` left, `3` down |
+
+All three are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `rotation` outside 0 to 3. With no map loaded, `rotate` gets the `-32000` no game error.
+
+`result`: the same two shapes as [place](#place). A rotated block has the one member `accepted`, set to `true`. So does a block that already faces `rotation`, which stays as it is. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
+
+```json
+{"jsonrpc": "2.0", "id": 10, "method": "rotate", "params": {"x": 149, "y": 51, "rotation": 2}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 10, "result": {"accepted": true}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 11, "result": {"accepted": false, "reason": "duo at (149, 51) cannot be rotated."}}
+```
+
+A request is refused, and its reason says so, when:
+
+| Reason | Example |
+|---|---|
+| The tile is past the edge of the map | `(32767, 0) is past the edge of the map.` |
+| The tile holds no building | `There is no building at (149, 51) to rotate.` |
+| The building belongs to a team the agent's team cannot act on | `duo at (149, 51) belongs to crux, so sharded cannot rotate it.` |
+| The block cannot be rotated: a turret, a wall, the core, a construction site and most other blocks | `duo at (149, 51) cannot be rotated.` |
+
+The checks run in that order, and the reason names the first one that fails. Rotating needs no builder, so it works with no core.
+
+#### How the rotation runs
+
+The game turns a block one quarter at a time, so the plugin calls it once for a quarter turn, twice for a half turn, and once the other way for three quarters, and the block ends facing `rotation`.
+
+#### Where each check comes from
+
+| Check | Read from |
+|---|---|
+| The building may be rotated | The test `DesktopInput` makes before the player's rotate key calls `Call.rotateBlock`: the building is on the player's team, and its block has both `Block.rotate` and `Block.quickRotate` set. The plugin names the cause from `Building.interactable` and those two flags |
+| The turn | `Call.rotateBlock` with no player, which runs `InputHandler.rotateBlock`: it sets `Building.rotation` one quarter on, then calls `updateProximity` and `noSleep` |
+
+`rotate` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.

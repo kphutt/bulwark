@@ -41,6 +41,15 @@ MAP_ENDED = -32001
 COMING_WAVES = 10
 """How many waves an observation's coming list holds. Observation.COMING_WAVES must match."""
 
+MAX_SEED = 2**53 - 1
+"""The largest seed, as decision 0004 sets it. Reset.MAX_SEED matches."""
+
+MODES = ("survival", "attack", "sandbox")
+"""The game modes a reset takes in its settings. Reset.MODES must match, in the same order."""
+
+DEFAULT_MODE = "survival"
+"""The mode a reset uses when its settings name none. Reset.DEFAULT_MODE must match."""
+
 MAX_COORDINATE = 32_767
 """The largest tile coordinate place takes. Construction.MAX_COORDINATE must match."""
 
@@ -150,8 +159,37 @@ class Observation:
 
 
 @dataclass(frozen=True)
+class ResetResult:
+    """The reset reply: the map, seed and settings the run started with, and its first observation.
+
+    The settings have every default filled in, so they can go into a run record as they are.
+    """
+
+    map: str
+    seed: int
+    settings: dict[str, Any]
+    observation: Observation
+
+
+@dataclass(frozen=True)
 class PlaceResult:
     """The place reply: whether the game took the plan, and the reason when it did not."""
+
+    accepted: bool
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class RemoveResult:
+    """The remove reply: whether the game took the deconstruct plan, and the reason when not."""
+
+    accepted: bool
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class RotateResult:
+    """The rotate reply: whether the block was turned, and the reason when it was not."""
 
     accepted: bool
     reason: str | None
@@ -269,6 +307,19 @@ class BridgeClient:
         """
         return parse_observation(self.call("observe"))
 
+    def reset(
+        self, map_name: str, seed: int, settings: Mapping[str, Any] | None = None
+    ) -> ResetResult:
+        """Load a map by name, seed the game's random sources, and return the first observation.
+
+        The game starts paused at tick 0. The plugin refuses a map the server does not have, a
+        seed outside 0 to MAX_SEED, and any setting but `mode`, which raises RemoteError.
+        """
+        params: dict[str, Any] = {"map": map_name, "seed": seed}
+        if settings is not None:
+            params["settings"] = dict(settings)
+        return parse_reset_result(self.call("reset", params))
+
     def place(self, block: str, x: int, y: int, rotation: int) -> PlaceResult:
         """Ask the game to build `block` at tile (x, y), facing `rotation`, under its normal rules.
 
@@ -279,6 +330,27 @@ class BridgeClient:
         """
         params = {"block": block, "x": x, "y": y, "rotation": rotation}
         return parse_place_result(self.call("place", params))
+
+    def remove(self, x: int, y: int) -> RemoveResult:
+        """Ask the game to deconstruct the building on tile (x, y), under its normal rules.
+
+        It runs no ticks. An accepted plan is only queued: the team's builder takes the building
+        down during later steps, and the core is refunded as it goes. A request the game would
+        not carry out, such as an empty tile or the core, comes back with accepted False and a
+        reason. A bad param raises RemoteError with INVALID_PARAMS, and no map raises it with
+        NO_GAME.
+        """
+        return parse_remove_result(self.call("remove", {"x": x, "y": y}))
+
+    def rotate(self, x: int, y: int, rotation: int) -> RotateResult:
+        """Turn the building on tile (x, y) to face `rotation`, the way a player's rotate key does.
+
+        It takes effect at once and runs no ticks. A building that cannot turn, an empty tile or
+        another team's building comes back with accepted False and a reason. A bad param raises
+        RemoteError with INVALID_PARAMS, and no map raises it with NO_GAME.
+        """
+        params = {"x": x, "y": y, "rotation": rotation}
+        return parse_rotate_result(self.call("rotate", params))
 
     def _read_exactly(self, count: int) -> bytes:
         chunks: list[bytes] = []
@@ -304,33 +376,92 @@ def parse_step_result(result: Any) -> int:
     return tick
 
 
+def parse_reset_result(result: Any) -> ResetResult:
+    """Return the reset reply, or raise ProtocolError if it is malformed.
+
+    Besides the shape, it checks what a reset promises: the seed is in range, the mode is one the
+    plugin takes, and the first observation is at tick 0.
+    """
+    if not isinstance(result, dict) or tuple(result) != (
+        "map",
+        "seed",
+        "settings",
+        "observation",
+    ):
+        raise envelope.ProtocolError(
+            "the reset result must be an object with the members map, seed, settings and "
+            f"observation, in that order, got {result!r}"
+        )
+    map_name = result["map"]
+    if not isinstance(map_name, str) or not map_name:
+        raise envelope.ProtocolError(f"the reset result's map must be a name, got {map_name!r}")
+    seed = result["seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= MAX_SEED:
+        raise envelope.ProtocolError(
+            f"the reset result's seed must be an integer from 0 to {MAX_SEED}, got {seed!r}"
+        )
+    settings = result["settings"]
+    if not isinstance(settings, dict) or tuple(settings) != ("mode",):
+        raise envelope.ProtocolError(
+            f"the reset result's settings must be an object with the member mode, got {settings!r}"
+        )
+    if settings["mode"] not in MODES:
+        raise envelope.ProtocolError(
+            f"the reset result's mode must be one of {', '.join(MODES)}, got {settings['mode']!r}"
+        )
+    observation = parse_observation(result["observation"])
+    if observation.tick != 0:
+        raise envelope.ProtocolError(
+            f"the reset result's observation must be at tick 0, got tick {observation.tick}"
+        )
+    return ResetResult(map=map_name, seed=seed, settings=dict(settings), observation=observation)
+
+
 def parse_place_result(result: Any) -> PlaceResult:
     """Return the place result, or raise ProtocolError if it is malformed.
 
     An accepted plan has the one member accepted, set to true. A refused one has accepted, set to
     false, then a non-empty reason, in that order.
     """
+    accepted, reason = _parse_outcome(result, "place")
+    return PlaceResult(accepted=accepted, reason=reason)
+
+
+def parse_remove_result(result: Any) -> RemoveResult:
+    """Return the remove result, or raise ProtocolError if it is malformed. Same shape as place."""
+    accepted, reason = _parse_outcome(result, "remove")
+    return RemoveResult(accepted=accepted, reason=reason)
+
+
+def parse_rotate_result(result: Any) -> RotateResult:
+    """Return the rotate result, or raise ProtocolError if it is malformed. Same shape as place."""
+    accepted, reason = _parse_outcome(result, "rotate")
+    return RotateResult(accepted=accepted, reason=reason)
+
+
+def _parse_outcome(result: Any, method: str) -> tuple[bool, str | None]:
+    """Read the accepted flag and reason that place, remove and rotate all reply with."""
     if not isinstance(result, dict):
-        raise envelope.ProtocolError(f"the place result must be an object, got {result!r}")
+        raise envelope.ProtocolError(f"the {method} result must be an object, got {result!r}")
     accepted = result.get("accepted")
     if not isinstance(accepted, bool):
         raise envelope.ProtocolError(
-            f"the place result's accepted must be true or false, got {accepted!r}"
+            f"the {method} result's accepted must be true or false, got {accepted!r}"
         )
     expected = ("accepted",) if accepted else ("accepted", "reason")
     if tuple(result) != expected:
         raise envelope.ProtocolError(
-            f"the place result must have the members {', '.join(expected)}, in that order, "
+            f"the {method} result must have the members {', '.join(expected)}, in that order, "
             f"got {result!r}"
         )
     if accepted:
-        return PlaceResult(accepted=True, reason=None)
+        return True, None
     reason = result["reason"]
     if not isinstance(reason, str) or not reason:
         raise envelope.ProtocolError(
-            f"the place result's reason must be a non-empty string, got {reason!r}"
+            f"the {method} result's reason must be a non-empty string, got {reason!r}"
         )
-    return PlaceResult(accepted=False, reason=reason)
+    return False, reason
 
 
 def _fail(where: str, rule: str, value: Any) -> envelope.ProtocolError:
