@@ -1,14 +1,24 @@
 package bulwark.mindustry;
 
+import arc.func.Floatc2;
+import arc.math.Mathf;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import mindustry.Vars;
+import mindustry.ai.WaveSpawner;
+import mindustry.content.StatusEffects;
+import mindustry.game.SpawnGroup;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.gen.Groups;
+import mindustry.gen.Unit;
 import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 
 /**
@@ -16,9 +26,10 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
  * games/mindustry/protocol.md gives the shape, and where in Mindustry v160.8 each value comes from.
  *
  * <p>The reply is deterministic: the same game state always gives the same bytes. Every object's
- * members come in a fixed order, the items come in the game's item order, and the buildings come
- * sorted by tile, row by row. Nothing here depends on the order Mindustry happens to keep its
- * entities in.
+ * members come in a fixed order, the items come in the game's item order, the buildings come
+ * sorted by tile, row by row, the units come sorted by position and then by every other field, and
+ * each coming wave's enemies come sorted by type and team. Nothing here depends on the order
+ * Mindustry happens to keep its entities in, or on the order the map's wave rules list them in.
  *
  * <p>It reads game state, so call it on the game thread only.
  */
@@ -27,6 +38,23 @@ final class Observation {
     /** The order of the buildings list: by row from the bottom, then by column from the left. */
     static final Comparator<Building> TILE_ORDER =
             Comparator.comparingInt(Building::tileY).thenComparingInt(Building::tileX);
+
+    /**
+     * How many waves the coming list holds, starting with the one the countdown runs to. It is the
+     * lookahead the game's own HUD uses to warn of a guardian wave, in {@code HudFragment.build}.
+     */
+    static final int COMING_WAVES = 10;
+
+    /**
+     * The order of the units list: by position, row by row like the buildings, then by type, team
+     * and health. Two units that tie on all of these write the same text, so their order in the
+     * list cannot change the reply's bytes.
+     */
+    static final Comparator<Unit> UNIT_ORDER = Comparator.comparingDouble((Unit unit) -> unit.y)
+            .thenComparingDouble(unit -> unit.x)
+            .thenComparing(unit -> unit.type.name)
+            .thenComparing(unit -> unit.team.name)
+            .thenComparingDouble(unit -> unit.health);
 
     private Observation() {}
 
@@ -47,6 +75,7 @@ final class Observation {
         CoreBuild core = firstCore(team);
         result.put("core", core == null ? Json.NULL : core(core));
         result.put("buildings", buildings());
+        result.put("units", units());
         return result;
     }
 
@@ -70,6 +99,7 @@ final class Observation {
         wave.put("number", Vars.state.wave);
         wave.put("countdown_ticks", countdownTicks(Vars.state.wavetime));
         wave.put("counting", isCounting());
+        wave.put("coming", comingWaves());
         return wave;
     }
 
@@ -122,5 +152,169 @@ final class Observation {
             out.add(entry);
         }
         return out;
+    }
+
+    private static List<Object> units() {
+        List<Unit> all = new ArrayList<>(Groups.unit.size());
+        Groups.unit.each(all::add);
+        all.sort(UNIT_ORDER);
+        List<Object> out = new ArrayList<>(all.size());
+        for (Unit unit : all) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("type", unit.type.name);
+            // World units over tilesize, which is 8, a power of two, so the tile position is exact.
+            entry.put("x", unit.x / Vars.tilesize);
+            entry.put("y", unit.y / Vars.tilesize);
+            entry.put("health", unit.health);
+            entry.put("team", unit.team.name);
+            out.add(entry);
+        }
+        return out;
+    }
+
+    /**
+     * The next {@link #COMING_WAVES} waves, as {@code Logic.runWave} would spawn them now. The
+     * first is the wave the countdown runs to, whose number is {@code GameState.wave}.
+     */
+    private static List<Object> comingWaves() {
+        List<SpawnGroup> groups = new ArrayList<>();
+        List<Long> spawnPoints = new ArrayList<>();
+        for (SpawnGroup group : Vars.state.rules.spawns) {
+            // WaveSpawner.spawnEnemies skips a group with no type.
+            if (group.type == null) {
+                continue;
+            }
+            groups.add(group);
+            spawnPoints.add(spawnPoints(group));
+        }
+        List<Object> out = new ArrayList<>(COMING_WAVES);
+        for (int k = 0; k < COMING_WAVES; k++) {
+            long number = (long) Vars.state.wave + k;
+            // Type name, then team name, then the count. Both maps sort by name.
+            Map<String, Map<String, Long>> counts = new TreeMap<>();
+            for (int g = 0; g < groups.size(); g++) {
+                SpawnGroup group = groups.get(g);
+                long count = spawnedPerPoint(group, number) * spawnPoints.get(g);
+                if (count == 0) {
+                    continue;
+                }
+                // WaveSpawner.spawnUnit gives a group with no team the rules' wave team.
+                Team team = group.team == null ? Vars.state.rules.waveTeam : group.team;
+                counts.computeIfAbsent(group.type.name, name -> new TreeMap<>())
+                        .merge(team.name, count, Long::sum);
+            }
+            List<Object> enemies = new ArrayList<>();
+            counts.forEach((type, teams) -> teams.forEach((team, count) -> {
+                Map<String, Object> enemy = new LinkedHashMap<>();
+                enemy.put("type", type);
+                enemy.put("team", team);
+                enemy.put("count", count);
+                enemies.add(enemy);
+            }));
+            Map<String, Object> wave = new LinkedHashMap<>();
+            wave.put("number", number);
+            wave.put("enemies", enemies);
+            out.add(wave);
+        }
+        return out;
+    }
+
+    /**
+     * The units one spawn point gets from a group in the wave with this number, as
+     * {@code WaveSpawner.spawnEnemies} works it out: {@code SpawnGroup.getSpawned} of the number
+     * less 1, scaled by the campaign's difficulty on a campaign sector.
+     */
+    private static long spawnedPerPoint(SpawnGroup group, long number) {
+        long index = number - 1;
+        // A group ends at SpawnGroup.never, Integer.MAX_VALUE, at the latest, so no group spawns
+        // in a wave past it. The game's own int wave counter would overflow first.
+        if (index > Integer.MAX_VALUE) {
+            return 0;
+        }
+        int spawned = group.getSpawned((int) index);
+        if (spawned == 0) {
+            return 0;
+        }
+        if (Vars.state.isCampaign()) {
+            float multiplier = Vars.state.getPlanet().campaignRules.difficulty.enemySpawnMultiplier;
+            spawned = Math.max(1, group.effect == StatusEffects.boss
+                    ? (int) (spawned * multiplier)
+                    : Mathf.round(spawned * multiplier));
+        }
+        return spawned;
+    }
+
+    /**
+     * The number of places a group spawns at in a wave. {@code WaveSpawner.spawnEnemies} spawns a
+     * group's units once at every place that its private {@code eachFlyerSpawn} or
+     * {@code eachGroundSpawn} gives for the group's spawn filter: the map's spawn tiles, and in
+     * attack mode the wave team's cores. The plugin counts them by calling those same two methods,
+     * so the count follows every rule they apply, such as skipping a walled-in core for ground
+     * units, with no copy of those rules here.
+     */
+    private static long spawnPoints(SpawnGroup group) {
+        long[] count = {0};
+        try {
+            if (group.type.flying) {
+                Floatc2 counter = (x, y) -> count[0]++;
+                SpawnMethods.EACH_FLYER_SPAWN.invoke(Vars.spawner, group.spawn, counter);
+            } else {
+                Object counter = Proxy.newProxyInstance(
+                        WaveSpawner.class.getClassLoader(),
+                        new Class<?>[] {SpawnMethods.SPAWN_CONSUMER},
+                        (proxy, method, args) -> {
+                            if (method.getDeclaringClass() == Object.class) {
+                                return switch (method.getName()) {
+                                    case "hashCode" -> System.identityHashCode(proxy);
+                                    case "equals" -> proxy == args[0];
+                                    default -> "spawn counter";
+                                };
+                            }
+                            count[0]++;
+                            return null;
+                        });
+                SpawnMethods.EACH_GROUND_SPAWN.invoke(Vars.spawner, group.spawn, counter);
+            }
+        } catch (IllegalAccessException error) {
+            throw new IllegalStateException("cannot call WaveSpawner's spawn methods", error);
+        } catch (InvocationTargetException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error fatal) {
+                throw fatal;
+            }
+            throw new IllegalStateException("WaveSpawner's spawn method failed", cause);
+        }
+        return count[0];
+    }
+
+    /**
+     * WaveSpawner's two private spawn walks, found the first time a wave is counted. If a
+     * Mindustry version renames them, that observe fails with a LinkageError, which the bridge
+     * sends back as an internal error reply.
+     */
+    private static final class SpawnMethods {
+        static final Class<?> SPAWN_CONSUMER;
+        static final Method EACH_GROUND_SPAWN;
+        static final Method EACH_FLYER_SPAWN;
+
+        static {
+            try {
+                SPAWN_CONSUMER = Class.forName(
+                        "mindustry.ai.WaveSpawner$SpawnConsumer", false, WaveSpawner.class.getClassLoader());
+                EACH_GROUND_SPAWN = WaveSpawner.class.getDeclaredMethod(
+                        "eachGroundSpawn", int.class, SPAWN_CONSUMER);
+                EACH_FLYER_SPAWN = WaveSpawner.class.getDeclaredMethod(
+                        "eachFlyerSpawn", int.class, Floatc2.class);
+                EACH_GROUND_SPAWN.setAccessible(true);
+                EACH_FLYER_SPAWN.setAccessible(true);
+            } catch (ReflectiveOperationException error) {
+                throw new LinkageError("WaveSpawner's spawn methods are not as in Mindustry v160.8", error);
+            }
+        }
+
+        private SpawnMethods() {}
     }
 }

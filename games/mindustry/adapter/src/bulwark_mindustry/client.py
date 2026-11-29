@@ -38,6 +38,9 @@ NO_GAME = -32000
 MAP_ENDED = -32001
 """The error code for a step whose map ended before its ticks ran. Clock.MAP_ENDED must match."""
 
+COMING_WAVES = 10
+"""How many waves an observation's coming list holds. Observation.COMING_WAVES must match."""
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 _RECV_CHUNK_BYTES = 1 << 20
 
@@ -65,12 +68,33 @@ class Hello:
 
 
 @dataclass(frozen=True)
+class Enemy:
+    """How many units of one type, on one team, a coming wave spawns across the whole map."""
+
+    type: str
+    team: str
+    count: int
+
+
+@dataclass(frozen=True)
+class ComingWave:
+    """One coming wave: its number, and the units it spawns, sorted by type and then team."""
+
+    number: int
+    enemies: tuple[Enemy, ...]
+
+
+@dataclass(frozen=True)
 class Wave:
-    """The wave timer: the current wave, and the ticks left until the next one."""
+    """The wave timer, and the waves to come.
+
+    The first coming wave is the one the countdown runs to, and its number is `number`.
+    """
 
     number: int
     countdown_ticks: int
     counting: bool
+    coming: tuple[ComingWave, ...]
 
 
 @dataclass(frozen=True)
@@ -97,6 +121,20 @@ class Building:
 
 
 @dataclass(frozen=True)
+class Unit:
+    """One unit: its type, its position in tiles, its health and its team.
+
+    The position has a fraction. A unit at a whole x and y stands on the center of that tile.
+    """
+
+    type: str
+    x: float
+    y: float
+    health: float
+    team: str
+
+
+@dataclass(frozen=True)
 class Observation:
     """The observe reply. Positions are in tiles, and times are in ticks of 1/60 s."""
 
@@ -105,6 +143,7 @@ class Observation:
     wave: Wave
     core: Core | None
     buildings: tuple[Building, ...]
+    units: tuple[Unit, ...]
 
 
 class BridgeClient:
@@ -211,7 +250,8 @@ class BridgeClient:
         return parse_step_result(self.call("step", {"ticks": ticks}))
 
     def observe(self) -> Observation:
-        """Read the game's state: the core and its items, every building and the wave timer.
+        """Read the game's state: the wave timer and the coming waves, the core and its items,
+        every building and every unit.
 
         It runs no ticks. With no map loaded, the plugin refuses it with NO_GAME, which raises
         RemoteError.
@@ -268,6 +308,12 @@ def _number(value: Any, where: str) -> float:
     return float(value)
 
 
+def _list(value: Any, where: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise _fail(where, "an array", value)
+    return value
+
+
 def _name(value: Any, where: str) -> str:
     if not isinstance(value, str) or not value:
         raise _fail(where, "a non-empty string", value)
@@ -280,12 +326,48 @@ def _flag(value: Any, where: str) -> bool:
     return value
 
 
+def _parse_enemy(value: Any, where: str) -> Enemy:
+    enemy = _object(value, where, ("type", "team", "count"))
+    count = _whole(enemy["count"], f"{where} count")
+    if count == 0:
+        raise _fail(f"{where} count", "above zero", count)
+    return Enemy(
+        type=_name(enemy["type"], f"{where} type"),
+        team=_name(enemy["team"], f"{where} team"),
+        count=count,
+    )
+
+
+def _parse_coming_wave(value: Any, where: str, number: int) -> ComingWave:
+    wave = _object(value, where, ("number", "enemies"))
+    if _whole(wave["number"], f"{where} number") != number:
+        raise _fail(f"{where} number", f"{number}, counting up from the wave", wave["number"])
+    raw = _list(wave["enemies"], f"{where} enemies")
+    enemies = tuple(_parse_enemy(entry, f"{where} enemy {i}") for i, entry in enumerate(raw))
+    for i in range(1, len(enemies)):
+        before, after = enemies[i - 1], enemies[i]
+        if (before.type, before.team) >= (after.type, after.team):
+            raise envelope.ProtocolError(
+                f"the observation's {where} enemies must be sorted by type and then team, with no "
+                f"pair twice, but enemy {i} ({after.type}, {after.team}) comes after "
+                f"({before.type}, {before.team})"
+            )
+    return ComingWave(number=number, enemies=enemies)
+
+
 def _parse_wave(value: Any) -> Wave:
-    wave = _object(value, "wave", ("number", "countdown_ticks", "counting"))
+    wave = _object(value, "wave", ("number", "countdown_ticks", "counting", "coming"))
+    number = _whole(wave["number"], "wave number")
+    raw = _list(wave["coming"], "wave coming")
+    if len(raw) != COMING_WAVES:
+        raise _fail("wave coming", f"an array of {COMING_WAVES} waves", raw)
     return Wave(
-        number=_whole(wave["number"], "wave number"),
+        number=number,
         countdown_ticks=_whole(wave["countdown_ticks"], "wave countdown_ticks"),
         counting=_flag(wave["counting"], "wave counting"),
+        coming=tuple(
+            _parse_coming_wave(entry, f"coming wave {i}", number + i) for i, entry in enumerate(raw)
+        ),
     )
 
 
@@ -331,17 +413,35 @@ def _parse_building(value: Any, index: int) -> Building:
     )
 
 
+_UNIT_MEMBERS = ("type", "x", "y", "health", "team")
+
+
+def _parse_unit(value: Any, index: int) -> Unit:
+    where = f"unit {index}"
+    entry = _object(value, where, _UNIT_MEMBERS)
+    return Unit(
+        type=_name(entry["type"], f"{where} type"),
+        x=_number(entry["x"], f"{where} x"),
+        y=_number(entry["y"], f"{where} y"),
+        health=_number(entry["health"], f"{where} health"),
+        team=_name(entry["team"], f"{where} team"),
+    )
+
+
+def _unit_key(unit: Unit) -> tuple[float, float, str, str, float]:
+    return (unit.y, unit.x, unit.type, unit.team, unit.health)
+
+
 def parse_observation(result: Any) -> Observation:
     """Return the observation from an observe result, or raise ProtocolError if it is malformed.
 
     It checks the shape games/mindustry/protocol.md gives, member order included, since a
-    seeded run's observations are compared byte for byte. It also checks that the buildings come
-    in tile order, row by row, with no tile twice.
+    seeded run's observations are compared byte for byte. It also checks the orders the reference
+    sets: the buildings in tile order, row by row, with no tile twice; the units by position, then
+    type, team and health; and each coming wave's enemies by type and then team.
     """
-    observation = _object(result, "result", ("tick", "team", "wave", "core", "buildings"))
-    raw_buildings = observation["buildings"]
-    if not isinstance(raw_buildings, list):
-        raise _fail("buildings", "an array", raw_buildings)
+    observation = _object(result, "result", ("tick", "team", "wave", "core", "buildings", "units"))
+    raw_buildings = _list(observation["buildings"], "buildings")
     buildings = tuple(_parse_building(entry, i) for i, entry in enumerate(raw_buildings))
     for i in range(1, len(buildings)):
         before, after = buildings[i - 1], buildings[i]
@@ -351,10 +451,19 @@ def parse_observation(result: Any) -> Observation:
                 f"twice, but building {i} at ({after.x}, {after.y}) comes after one at "
                 f"({before.x}, {before.y})"
             )
+    raw_units = _list(observation["units"], "units")
+    units = tuple(_parse_unit(entry, i) for i, entry in enumerate(raw_units))
+    for i in range(1, len(units)):
+        if _unit_key(units[i - 1]) > _unit_key(units[i]):
+            raise envelope.ProtocolError(
+                f"the observation's units must be sorted by y, x, type, team and health, but "
+                f"unit {i} {units[i]} comes after {units[i - 1]}"
+            )
     return Observation(
         tick=_whole(observation["tick"], "tick"),
         team=_name(observation["team"], "team"),
         wave=_parse_wave(observation["wave"]),
         core=_parse_core(observation["core"]),
         buildings=buildings,
+        units=units,
     )
