@@ -109,7 +109,7 @@ Seeded has three values because the plan said yes, and the first measurement sai
 
 A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core must support both, so it never assumes a game can pause.
 
-The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 46,000 ticks per second with the wave timer on and 86,912 with it off, and sends full state.
+The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 72,000 ticks per second with the wave timer off (the benchmark cannot run with it on), and sends full state.
 
 ## Grey areas, and where they sit for now
 
