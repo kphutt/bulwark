@@ -64,6 +64,7 @@ def test_call_raises_remote_error_on_an_error_reply(
     with pytest.raises(client.RemoteError, match=r"No\. \(code -32601\)") as caught:
         bridge.call("missing")
     assert caught.value.code == envelope.METHOD_NOT_FOUND
+    assert caught.value.message == "No."
     assert caught.value.request_id == 0
 
 

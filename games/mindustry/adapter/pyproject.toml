@@ -6,6 +6,9 @@ license = "GPL-3.0-or-later"
 requires-python = ">=3.13"
 dependencies = ["bulwark-core"]
 
+[project.entry-points."bulwark.adapters"]
+mindustry = "bulwark_mindustry.adapter:MindustryAdapter"
+
 [tool.uv.sources]
 bulwark-core = { workspace = true }
 

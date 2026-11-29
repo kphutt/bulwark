@@ -1,0 +1,277 @@
+"""The Mindustry adapter: the core's `Adapter` interface, over the bridge to the plugin.
+
+    with BridgeClient.connect(port, timeout=60) as bridge:
+        mindustry = MindustryAdapter(bridge)
+        first = mindustry.reset("Fork", 42, {})
+        results = mindustry.act([b'{"type": "place", "block": "duo", "x": 149, "y": 51, '
+                                 b'"rotation": 0}'])
+        ended = mindustry.step(600).ended
+
+The pack registers this class under the `bulwark.adapters` entry point as `mindustry`, as
+decision 0003 sets. The adapter does not start or stop a server. It takes a connected bridge,
+and `close` closes that connection.
+
+One step is one game tick, 1/60 s of game time.
+
+An observation is the bridge's observe result, the object games/mindustry/protocol.md gives, as
+compact UTF-8 JSON with its members in the order the protocol lists them. The adapter checks it
+against the protocol before it hands it back.
+
+An action is a UTF-8 JSON object with a `type` member and the params of the bridge message of
+that name, and no other members:
+
+    {"type": "place", "block": "duo", "x": 149, "y": 51, "rotation": 0}
+    {"type": "remove", "x": 149, "y": 51}
+    {"type": "rotate", "x": 149, "y": 51, "rotation": 2}
+
+The adapter checks each action's shape and JSON types. The plugin checks the values, such as a
+block's name or a tile out of range, and the adapter passes its message on as the reason an
+action was refused.
+
+An episode ends when the plugin says the map ended or went (the `-32001` and `-32000` errors), or
+when the game's tick is lower than the adapter expects. The tick check finds the server's own map
+change after a game over, which loads a new map at tick 0 between two calls. It cannot see a map
+change in an episode that has not stepped yet, since its tick is still 0.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, NoReturn, Protocol
+
+from bulwark_core.adapter import (
+    ActionResult,
+    Capabilities,
+    EpisodeEndedError,
+    ResetResult,
+    Seeded,
+    StepResult,
+)
+from bulwark_mindustry import client, envelope
+
+__all__ = ["Bridge", "Command", "MindustryAdapter", "decode_action", "split_steps"]
+
+CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.NO)
+"""Seeded is NO as measured: the ground pathfinder runs on wall-clock time. BW-57 is open."""
+
+ACTION_PARAMS: dict[str, tuple[str, ...]] = {
+    "place": ("block", "x", "y", "rotation"),
+    "remove": ("x", "y"),
+    "rotate": ("x", "y", "rotation"),
+}
+"""Each action type, and the params of the bridge message it sends, in the protocol's order."""
+
+_ENDED_CODES = frozenset({client.NO_GAME, client.MAP_ENDED})
+
+
+class Bridge(Protocol):
+    """What the adapter needs from a connection to the plugin. BridgeClient fits it."""
+
+    def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any: ...
+
+    def close(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class Command:
+    """One decoded action: the bridge message to send, and its params."""
+
+    method: str
+    params: dict[str, Any]
+
+
+def _refuse(reason: str) -> ActionResult:
+    return ActionResult("refused", reason)
+
+
+def _no_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for name, value in pairs:
+        if name in result:
+            raise _Repeated(name)
+        result[name] = value
+    return result
+
+
+class _Repeated(Exception):
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.name = name
+
+
+def _no_constant(name: str) -> NoReturn:
+    raise ValueError(f"{name} is not JSON")
+
+
+def decode_action(data: bytes) -> Command | ActionResult:
+    """Read one action. Return its command, or a refused result that says what is wrong."""
+    if not isinstance(data, bytes):
+        return _refuse(f"An action must be bytes, got {type(data).__name__}.")
+    try:
+        value = json.loads(
+            data.decode("utf-8"), object_pairs_hook=_no_repeats, parse_constant=_no_constant
+        )
+    except _Repeated as repeated:
+        return _refuse(f"The action repeats the member {repeated.name}.")
+    except ValueError:
+        return _refuse("The action is not valid UTF-8 JSON.")
+    if not isinstance(value, dict):
+        return _refuse(f"The action must be a JSON object, got {type(value).__name__}.")
+    action_type = value.get("type")
+    if not isinstance(action_type, str) or action_type not in ACTION_PARAMS:
+        types = ", ".join(ACTION_PARAMS)
+        return _refuse(f"The action's type must be one of {types}, got {action_type!r}.")
+    names = ACTION_PARAMS[action_type]
+    if set(value) != {"type", *names}:
+        members = ", ".join(("type", *names))
+        return _refuse(
+            f"A {action_type} action has the members {members}, and no others, "
+            f"got {', '.join(value)}."
+        )
+    params = {name: value[name] for name in names}
+    for name, param in params.items():
+        if name == "block":
+            if not isinstance(param, str) or not param:
+                return _refuse(f"The action's block must be a name, got {param!r}.")
+        elif isinstance(param, bool) or not isinstance(param, int):
+            return _refuse(f"The action's {name} must be an integer, got {param!r}.")
+    return Command(action_type, params)
+
+
+def split_steps(count: int, limit: int) -> list[int]:
+    """Split `count` ticks into requests of at most `limit` ticks each, in order."""
+    full, rest = divmod(count, limit)
+    return [limit] * full + ([rest] if rest else [])
+
+
+def encode_observation(result: Any) -> bytes:
+    """Return an observe result as the adapter hands it out: compact UTF-8 JSON."""
+    return json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode(
+        "utf-8"
+    )
+
+
+class MindustryAdapter:
+    """The core's `Adapter` for Mindustry, over one bridge connection.
+
+    Before the first reset, and after an episode ends, there is no episode: `observe` and `act`
+    raise EpisodeEndedError, and `step` reports ended, without a request to the plugin. A refused
+    reset leaves no episode too, since the plugin may have unloaded the old map.
+
+    The bridge's read timeout must cover the longest step request, MAX_STEP_TICKS ticks, which
+    takes about 22 s at the measured speed on the launcher's map.
+    """
+
+    def __init__(self, bridge: Bridge) -> None:
+        self._bridge = bridge
+        self._tick: int | None = None
+        """The tick the episode is at, as the adapter last saw it. None when there is no episode."""
+
+    def close(self) -> None:
+        """Close the bridge connection. The server keeps running."""
+        self._bridge.close()
+
+    def capabilities(self) -> Capabilities:
+        return CAPABILITIES
+
+    def reset(self, map: str, seed: int, settings: Mapping[str, Any]) -> ResetResult:
+        """Start an episode on a built-in map. The only setting is `mode`, survival by default.
+
+        A map, seed or setting the plugin refuses raises client.RemoteError.
+        """
+        self._tick = None
+        params = {"map": map, "seed": seed, "settings": dict(settings)}
+        result = self._bridge.call("reset", params)
+        parsed = client.parse_reset_result(result)
+        self._tick = parsed.observation.tick
+        return ResetResult(
+            settings=parsed.settings, observation=encode_observation(result["observation"])
+        )
+
+    def observe(self) -> bytes:
+        expected = self._episode_tick()
+        result = self._call_or_end("observe")
+        tick = client.parse_observation(result).tick
+        self._check_tick(tick, expected)
+        return encode_observation(result)
+
+    def act(self, actions: Sequence[bytes]) -> list[ActionResult]:
+        """Send each action in order. Before it sends any, it observes once to check the episode.
+
+        The check is the only way to see that the server changed maps since the last call, since
+        the plugin's replies to place, remove and rotate say nothing of the map.
+        """
+        decoded = [decode_action(action) for action in actions]
+        self.observe()
+        return [self._send(command) for command in decoded]
+
+    def step(self, count: int) -> StepResult:
+        """Run `count` ticks, split into requests the plugin takes, and say if the episode ended."""
+        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+            raise ValueError(f"count must be a whole number of 1 or more, got {count!r}")
+        if self._tick is None:
+            return StepResult(ended=True)
+        try:
+            for ticks in split_steps(count, client.MAX_STEP_TICKS):
+                expected = self._episode_tick() + ticks
+                tick = client.parse_step_result(self._call_or_end("step", {"ticks": ticks}))
+                self._check_tick(tick, expected)
+        except EpisodeEndedError:
+            return StepResult(ended=True)
+        return StepResult(ended=False)
+
+    def _episode_tick(self) -> int:
+        if self._tick is None:
+            raise EpisodeEndedError("no episode is running: it ended, or none has started")
+        return self._tick
+
+    def _check_tick(self, tick: int, expected: int) -> None:
+        """End the episode if the tick is lower than expected: a new map has started again near 0.
+
+        A higher tick only means something else stepped the same map, such as another connection.
+        """
+        if tick < expected:
+            self._tick = None
+            raise EpisodeEndedError(
+                f"the game is at tick {tick}, before the episode's tick {expected}, so another "
+                "map has loaded"
+            )
+        self._tick = tick
+
+    def _call_or_end(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
+        """Send a request. Raise EpisodeEndedError, and end the episode, if the map ended or went.
+
+        Any other failure but a clean error reply ends the episode too, since the connection may
+        be out of step with the plugin.
+        """
+        try:
+            return self._bridge.call(method, params)
+        except client.RemoteError as error:
+            if error.code in _ENDED_CODES:
+                self._tick = None
+                raise EpisodeEndedError(error.message) from error
+            if method == "step":
+                self._tick = None
+            raise
+        except BaseException:
+            self._tick = None
+            raise
+
+    def _send(self, command: Command | ActionResult) -> ActionResult:
+        if isinstance(command, ActionResult):
+            return command
+        try:
+            result = self._call_or_end(command.method, command.params)
+        except client.RemoteError as error:
+            if error.code == envelope.INVALID_PARAMS:
+                return _refuse(error.message)
+            raise
+        if command.method == "place":
+            outcome: Any = client.parse_place_result(result)
+        elif command.method == "remove":
+            outcome = client.parse_remove_result(result)
+        else:
+            outcome = client.parse_rotate_result(result)
+        return ActionResult("accepted") if outcome.accepted else _refuse(outcome.reason)

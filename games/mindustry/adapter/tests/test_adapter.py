@@ -1,0 +1,504 @@
+"""Unit tests for MindustryAdapter, against a stand-in bridge. None of them starts a server."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+
+from bulwark_core.adapter import (
+    ActionResult,
+    Adapter,
+    Capabilities,
+    EpisodeEndedError,
+    Seeded,
+    StepResult,
+)
+from bulwark_mindustry import adapter, client, envelope
+from bulwark_mindustry.adapter import MindustryAdapter
+
+
+def observation(tick: int) -> dict[str, Any]:
+    """An observe result at `tick`, in the shape the protocol reference gives."""
+    return {
+        "tick": tick,
+        "team": "sharded",
+        "wave": {
+            "number": 1,
+            "countdown_ticks": 100,
+            "counting": True,
+            "coming": [{"number": 1 + i, "enemies": []} for i in range(client.COMING_WAVES)],
+        },
+        "core": {"block": "core-shard", "x": 5, "y": 5, "health": 1100.0, "items": {"copper": 9}},
+        "buildings": [],
+        "units": [],
+    }
+
+
+def remote_error(code: int, message: str = "It went wrong.") -> client.RemoteError:
+    return client.RemoteError(1, envelope.ErrorObject(code, message, None))
+
+
+class FakeGame:
+    """A stand-in bridge that keeps a tick, like a paused game the bridge steps.
+
+    `errors` queues an error for the next call of a method. `outcomes` queues the result of the
+    next place, remove or rotate. `change_map` acts like the server loading its next map by itself.
+    """
+
+    def __init__(self) -> None:
+        self.tick = 0
+        self.calls: list[tuple[str, dict[str, Any] | None]] = []
+        self.errors: dict[str, list[BaseException]] = {}
+        self.outcomes: list[dict[str, Any]] = []
+        self.step_overrun = 0
+        self.closed = False
+
+    def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
+        self.calls.append((method, None if params is None else dict(params)))
+        queued = self.errors.get(method)
+        if queued:
+            raise queued.pop(0)
+        if method == "reset":
+            assert params is not None
+            self.tick = 0
+            mode = params.get("settings", {}).get("mode", "survival")
+            return {
+                "map": params["map"],
+                "seed": params["seed"],
+                "settings": {"mode": mode},
+                "observation": observation(0),
+            }
+        if method == "step":
+            assert params is not None
+            self.tick += params["ticks"] + self.step_overrun
+            return {"tick": self.tick}
+        if method == "observe":
+            return observation(self.tick)
+        assert method in ("place", "remove", "rotate"), method
+        return self.outcomes.pop(0) if self.outcomes else {"accepted": True}
+
+    def close(self) -> None:
+        self.closed = True
+
+    def change_map(self) -> None:
+        self.tick = 0
+
+    def methods(self) -> list[str]:
+        return [method for method, _ in self.calls]
+
+
+@pytest.fixture
+def game() -> FakeGame:
+    return FakeGame()
+
+
+@pytest.fixture
+def started(game: FakeGame) -> MindustryAdapter:
+    """An adapter whose episode has started on Fork."""
+    mindustry = MindustryAdapter(game)
+    mindustry.reset("Fork", 7, {})
+    game.calls.clear()
+    return mindustry
+
+
+def act_json(value: Any) -> bytes:
+    return json.dumps(value).encode("utf-8")
+
+
+# ---- the interface ----
+
+
+def test_the_adapter_fits_the_core_interface(game: FakeGame) -> None:
+    fits: Adapter = MindustryAdapter(game)  # mypy checks the fit
+    assert isinstance(fits, MindustryAdapter)
+
+
+def test_the_adapter_is_registered_under_the_entry_point_group() -> None:
+    entries = importlib.metadata.entry_points(group="bulwark.adapters", name="mindustry")
+    assert [entry.value for entry in entries] == ["bulwark_mindustry.adapter:MindustryAdapter"]
+    assert next(iter(entries)).load() is MindustryAdapter
+
+
+def test_capabilities_say_the_game_pauses_steps_fixed_ticks_and_is_not_seeded(
+    game: FakeGame,
+) -> None:
+    caps = MindustryAdapter(game).capabilities()
+    assert caps == Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.NO)
+    assert game.calls == []
+
+
+def test_close_closes_the_bridge(game: FakeGame) -> None:
+    MindustryAdapter(game).close()
+    assert game.closed
+
+
+# ---- reset and observe ----
+
+
+def test_reset_sends_the_map_seed_and_settings_and_returns_the_resolved_settings(
+    game: FakeGame,
+) -> None:
+    first = MindustryAdapter(game).reset("Fork", 42, {"mode": "attack"})
+    assert game.calls == [("reset", {"map": "Fork", "seed": 42, "settings": {"mode": "attack"}})]
+    assert first.settings == {"mode": "attack"}
+    assert json.loads(first.observation) == observation(0)
+
+
+def test_reset_fills_in_the_default_mode(game: FakeGame) -> None:
+    assert MindustryAdapter(game).reset("Fork", 1, {}).settings == {"mode": "survival"}
+
+
+def test_an_observation_is_compact_utf8_json_with_its_members_in_order(
+    started: MindustryAdapter,
+) -> None:
+    expected = json.dumps(observation(0), separators=(",", ":"), ensure_ascii=False)
+    assert started.observe() == expected.encode("utf-8")
+
+
+def test_observe_returns_the_state_after_a_step(started: MindustryAdapter, game: FakeGame) -> None:
+    started.step(30)
+    assert json.loads(started.observe())["tick"] == 30
+
+
+def test_a_refused_reset_raises_and_leaves_no_episode(game: FakeGame) -> None:
+    mindustry = MindustryAdapter(game)
+    mindustry.reset("Fork", 1, {})
+    game.errors["reset"] = [remote_error(envelope.INVALID_PARAMS, "No map named Nowhere.")]
+    with pytest.raises(client.RemoteError):
+        mindustry.reset("Nowhere", 1, {})
+    with pytest.raises(EpisodeEndedError):
+        mindustry.observe()
+    assert mindustry.step(1) == StepResult(ended=True)
+
+
+def test_reset_starts_a_new_episode_after_one_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(client.MAP_ENDED)]
+    assert started.step(10).ended
+    started.reset("Fork", 7, {})
+    assert started.step(10) == StepResult(ended=False)
+    assert json.loads(started.observe())["tick"] == 10
+
+
+# ---- before the first reset ----
+
+
+def test_before_the_first_reset_there_is_no_episode(game: FakeGame) -> None:
+    mindustry = MindustryAdapter(game)
+    with pytest.raises(EpisodeEndedError):
+        mindustry.observe()
+    with pytest.raises(EpisodeEndedError):
+        mindustry.act([act_json({"type": "remove", "x": 1, "y": 2})])
+    assert mindustry.step(1) == StepResult(ended=True)
+    assert game.calls == []
+
+
+# ---- step ----
+
+
+def test_a_step_sends_its_count_as_ticks(started: MindustryAdapter, game: FakeGame) -> None:
+    assert started.step(120) == StepResult(ended=False)
+    assert game.calls == [("step", {"ticks": 120})]
+
+
+def test_a_count_over_the_bridge_limit_is_split(started: MindustryAdapter, game: FakeGame) -> None:
+    count = 2 * client.MAX_STEP_TICKS + 5
+    assert started.step(count) == StepResult(ended=False)
+    assert game.calls == [
+        ("step", {"ticks": client.MAX_STEP_TICKS}),
+        ("step", {"ticks": client.MAX_STEP_TICKS}),
+        ("step", {"ticks": 5}),
+    ]
+    assert game.tick == count
+
+
+def test_a_count_of_exactly_the_limit_is_one_request(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(client.MAX_STEP_TICKS)
+    assert game.calls == [("step", {"ticks": client.MAX_STEP_TICKS})]
+
+
+@pytest.mark.parametrize("count", [0, -1, True, 1.0, "1"])
+def test_a_count_that_is_not_a_whole_number_above_zero_is_refused(
+    started: MindustryAdapter, game: FakeGame, count: Any
+) -> None:
+    with pytest.raises(ValueError, match="count"):
+        started.step(count)
+    assert game.calls == []
+
+
+@pytest.mark.parametrize("code", [client.MAP_ENDED, client.NO_GAME])
+def test_a_step_whose_map_ended_or_went_reports_ended(
+    started: MindustryAdapter, game: FakeGame, code: int
+) -> None:
+    game.errors["step"] = [remote_error(code)]
+    assert started.step(10) == StepResult(ended=True)
+
+
+def test_a_map_that_ends_part_way_through_a_split_step_stops_the_split(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(client.MAP_ENDED)]
+    assert started.step(3 * client.MAX_STEP_TICKS) == StepResult(ended=True)
+    assert game.methods() == ["step"]
+
+
+def test_a_step_that_starts_on_a_new_map_reports_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(100)
+    game.change_map()
+    assert started.step(100) == StepResult(ended=True)
+
+
+def test_a_tick_one_short_of_the_expected_tick_reports_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(100)
+    game.step_overrun = -1
+    assert started.step(100) == StepResult(ended=True)
+
+
+def test_a_tick_past_the_expected_tick_does_not_end_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # Another connection can step the same game. The map is still the episode's.
+    game.step_overrun = 5
+    assert started.step(100) == StepResult(ended=False)
+    game.step_overrun = 0
+    assert started.step(100) == StepResult(ended=False)
+
+
+def test_once_ended_a_step_says_so_without_asking_the_bridge(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(client.MAP_ENDED)]
+    started.step(10)
+    game.calls.clear()
+    assert started.step(10) == StepResult(ended=True)
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+    with pytest.raises(EpisodeEndedError):
+        started.act([])
+    assert game.calls == []
+
+
+def test_another_error_from_a_step_raises_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(envelope.INTERNAL_ERROR)]
+    with pytest.raises(client.RemoteError):
+        started.step(10)
+    assert started.step(10) == StepResult(ended=True)
+
+
+@pytest.mark.parametrize(
+    "error", [TimeoutError("timed out"), envelope.ProtocolError("bad reply"), OSError("reset")]
+)
+def test_a_broken_connection_raises_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame, error: BaseException
+) -> None:
+    # The reply may still come later, so the connection is out of step and the adapter cannot
+    # vouch for the episode any more.
+    game.errors["observe"] = [error]
+    with pytest.raises(type(error)):
+        started.observe()
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+
+
+# ---- an episode that ends between calls ----
+
+
+def test_observe_raises_once_the_map_changed_by_itself(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(100)
+    game.change_map()
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+    assert started.step(1) == StepResult(ended=True)
+
+
+def test_observe_raises_when_no_map_is_loaded(started: MindustryAdapter, game: FakeGame) -> None:
+    game.errors["observe"] = [remote_error(client.NO_GAME)]
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+
+
+def test_act_raises_once_the_map_changed_by_itself_and_sends_no_action(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(100)
+    game.change_map()
+    game.calls.clear()
+    with pytest.raises(EpisodeEndedError):
+        started.act([act_json({"type": "remove", "x": 1, "y": 2})])
+    assert game.methods() == ["observe"]
+
+
+def test_act_raises_when_no_map_is_loaded_while_it_acts(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["remove"] = [remote_error(client.NO_GAME)]
+    with pytest.raises(EpisodeEndedError):
+        started.act([act_json({"type": "remove", "x": 1, "y": 2})])
+
+
+# ---- act ----
+
+
+def test_act_sends_each_action_in_order_and_returns_each_result(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.outcomes = [
+        {"accepted": True},
+        {"accepted": False, "reason": "There is no building at (3, 4) to remove."},
+        {"accepted": True},
+    ]
+    results = started.act(
+        [
+            act_json({"type": "place", "block": "duo", "x": 1, "y": 2, "rotation": 0}),
+            act_json({"type": "remove", "x": 3, "y": 4}),
+            act_json({"type": "rotate", "x": 5, "y": 6, "rotation": 3}),
+        ]
+    )
+    assert results == [
+        ActionResult("accepted"),
+        ActionResult("refused", "There is no building at (3, 4) to remove."),
+        ActionResult("accepted"),
+    ]
+    assert game.calls == [
+        ("observe", None),
+        ("place", {"block": "duo", "x": 1, "y": 2, "rotation": 0}),
+        ("remove", {"x": 3, "y": 4}),
+        ("rotate", {"x": 5, "y": 6, "rotation": 3}),
+    ]
+
+
+def test_act_with_no_actions_still_checks_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    assert started.act([]) == []
+    assert game.methods() == ["observe"]
+
+
+def test_an_action_the_pack_cannot_read_is_refused_and_the_rest_still_run(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    results = started.act([b"not json", act_json({"type": "remove", "x": 1, "y": 2})])
+    assert results[0].status == "refused"
+    assert results[0].reason
+    assert results[1] == ActionResult("accepted")
+    assert game.methods() == ["observe", "remove"]
+
+
+def test_an_action_the_plugin_finds_a_bad_value_in_is_refused_with_its_message(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["place"] = [remote_error(envelope.INVALID_PARAMS, "No block is named laser.")]
+    results = started.act(
+        [act_json({"type": "place", "block": "laser", "x": 1, "y": 2, "rotation": 0})]
+    )
+    assert results == [ActionResult("refused", "No block is named laser.")]
+    assert json.loads(started.observe())["tick"] == 0
+
+
+def test_another_error_from_an_action_raises(started: MindustryAdapter, game: FakeGame) -> None:
+    game.errors["rotate"] = [remote_error(envelope.INTERNAL_ERROR)]
+    with pytest.raises(client.RemoteError):
+        started.act([act_json({"type": "rotate", "x": 1, "y": 2, "rotation": 1})])
+
+
+# ---- reading an action ----
+
+
+@pytest.mark.parametrize(
+    ("value", "method", "params"),
+    [
+        (
+            {"type": "place", "block": "duo", "x": 0, "y": 32767, "rotation": 3},
+            "place",
+            {"block": "duo", "x": 0, "y": 32767, "rotation": 3},
+        ),
+        ({"y": 9, "type": "remove", "x": 8}, "remove", {"x": 8, "y": 9}),
+        (
+            {"type": "rotate", "x": 1, "y": 2, "rotation": 2},
+            "rotate",
+            {"x": 1, "y": 2, "rotation": 2},
+        ),
+    ],
+)
+def test_an_action_decodes_to_its_bridge_message(
+    value: dict[str, Any], method: str, params: dict[str, Any]
+) -> None:
+    assert adapter.decode_action(act_json(value)) == adapter.Command(method, params)
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b"\xff", "UTF-8 JSON"),
+        (b"{", "UTF-8 JSON"),
+        (b"", "UTF-8 JSON"),
+        (b'{"type": "remove", "x": NaN, "y": 2}', "UTF-8 JSON"),
+        (b'{"type": "remove", "type": "remove", "x": 1, "y": 2}', "repeats the member type"),
+        (b"[1, 2]", "a JSON object"),
+        (b'"remove"', "a JSON object"),
+        (b'{"x": 1, "y": 2}', "type must be one of place, remove, rotate"),
+        (b'{"type": "jump", "x": 1, "y": 2}', "type must be one of place, remove, rotate"),
+        (b'{"type": 3, "x": 1, "y": 2}', "type must be one of place, remove, rotate"),
+        (b'{"type": "remove", "x": 1}', "remove action has the members type, x, y"),
+        (b'{"type": "remove", "x": 1, "y": 2, "z": 3}', "remove action has the members type, x, y"),
+        (
+            b'{"type": "place", "x": 1, "y": 2, "rotation": 0}',
+            "place action has the members type, block, x, y, rotation",
+        ),
+        (b'{"type": "remove", "x": 1.0, "y": 2}', "x must be an integer"),
+        (b'{"type": "remove", "x": true, "y": 2}', "x must be an integer"),
+        (b'{"type": "remove", "x": 1, "y": "2"}', "y must be an integer"),
+        (b'{"type": "rotate", "x": 1, "y": 2, "rotation": null}', "rotation must be an integer"),
+        (b'{"type": "place", "block": 7, "x": 1, "y": 2, "rotation": 0}', "block must be a name"),
+        (b'{"type": "place", "block": "", "x": 1, "y": 2, "rotation": 0}', "block must be a name"),
+    ],
+)
+def test_an_action_the_pack_cannot_read_is_refused_with_a_reason(data: bytes, reason: str) -> None:
+    refusal = adapter.decode_action(data)
+    assert isinstance(refusal, ActionResult)
+    assert refusal.status == "refused"
+    assert refusal.reason is not None
+    assert reason in refusal.reason, refusal.reason
+
+
+def test_an_action_that_is_not_bytes_is_refused() -> None:
+    refusal = adapter.decode_action("{}")  # type: ignore[arg-type]
+    assert refusal == ActionResult("refused", "An action must be bytes, got str.")
+
+
+def test_a_value_out_of_range_is_left_for_the_plugin_to_refuse() -> None:
+    # The plugin owns the ranges, and refuses with its own message, so the pack does not copy them.
+    decoded = adapter.decode_action(act_json({"type": "remove", "x": -1, "y": 99999}))
+    assert decoded == adapter.Command("remove", {"x": -1, "y": 99999})
+
+
+# ---- splitting a step ----
+
+
+@pytest.mark.parametrize(
+    ("count", "limit", "chunks"),
+    [
+        (1, 10, [1]),
+        (10, 10, [10]),
+        (11, 10, [10, 1]),
+        (25, 10, [10, 10, 5]),
+        (30, 10, [10, 10, 10]),
+    ],
+)
+def test_split_steps(count: int, limit: int, chunks: list[int]) -> None:
+    assert adapter.split_steps(count, limit) == chunks
