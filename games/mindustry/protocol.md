@@ -17,6 +17,7 @@ This page describes protocol version 1. The plugin and the adapter are written t
 - One connection carries one client. Both ends send frames on it, and nothing else.
 - The adapter sends requests. The plugin sends only replies, one per request, in the order the requests came. The plugin never sends a message nobody asked for.
 - The adapter may send a request before the previous reply has come back. The replies still come back in request order.
+- The plugin serves requests one at a time, across every connection, in the order they came. A request that runs over several game updates, such as [step](#step), holds every later request, on any connection, until it ends.
 
 ## Framing
 
@@ -142,6 +143,11 @@ The codes from JSON-RPC 2.0 that the bridge uses:
 
 JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define. Bridge-specific errors take codes from that range, and each one is listed here when a message first needs it.
 
+| Code | Name | When | Added by |
+|---|---|---|---|
+| `-32000` | No game | The request needs a loaded map, and none is loaded | [step](#step) |
+| `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
+
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
 
 ## Binary parts
@@ -182,3 +188,44 @@ Asks the plugin which protocol version it speaks and which Mindustry version it 
 ```
 
 `hello` adds no bridge-specific error codes.
+
+### step
+
+Runs the game for a set number of ticks, then pauses it again, and replies with the game's tick count.
+
+The plugin keeps the game paused from the moment a map loads. Only a `step` unpauses it, for exactly the ticks it asks for. A tick is always exactly 1/60 of a second of game time, however long it takes on the wall clock. While a step runs, the server does not wait between frames, so the ticks run as fast as the machine allows. The plugin also pauses the game again if anything else unpauses it, such as the server's `pause off` command.
+
+`method`: `"step"`
+
+`params`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `ticks` | integer | How many ticks to run, from 1 to 1,000,000. It must be written as an integer, with no fraction or exponent |
+
+Any other member in `params` gets a `-32602` error reply, and so does a missing, out-of-range or non-integer `ticks`. The reply's message says which rule the value broke. A refused step runs no ticks.
+
+`result`:
+
+| Field | Type | Rule |
+|---|---|---|
+| `tick` | integer | The map's game time after the step, in whole ticks, rounded down. A map starts at tick 0, so on a map the plugin has run from the start this is the number of ticks run on it so far |
+
+```json
+{"jsonrpc": "2.0", "id": 3, "method": "step", "params": {"ticks": 120}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 3, "result": {"tick": 240}}
+```
+
+```json
+{"jsonrpc": "2.0", "id": 4, "error": {"code": -32602, "message": "ticks must be at least 1, got 0."}}
+```
+
+The reply comes once every tick has run. Until then, the plugin serves no later request, on any connection, so a request sent during a step sees the game as the step left it. A step of 1,000,000 ticks can take many seconds, so an adapter that sends a long step needs a read timeout to match. Nothing cancels a step once it starts, and closing the connection does not stop it.
+
+`step` adds two bridge-specific error codes:
+
+- `-32000`, no game: no map is loaded, so there is nothing to step. No ticks run.
+- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there, and the game is paused.

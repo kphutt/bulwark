@@ -111,6 +111,58 @@ def test_hello_refuses_another_protocol_version(pair: tuple[BridgeClient, socket
         bridge.hello()
 
 
+def test_step_sends_the_ticks_and_returns_the_tick(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": {"tick": 240}})
+    assert bridge.step(120) == 240
+    assert read_request(plugin) == {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "step",
+        "params": {"ticks": 120},
+    }
+
+
+def test_step_accepts_tick_zero(pair: tuple[BridgeClient, socket.socket]) -> None:
+    bridge, plugin = pair
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": {"tick": 0}})
+    assert bridge.step(1) == 0
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        [],
+        None,
+        {},
+        {"tick": True},
+        {"tick": False},
+        {"tick": -1},
+        {"tick": 1.0},
+        {"tick": "120"},
+        {"tick": None},
+    ],
+)
+def test_step_refuses_a_bad_result(
+    pair: tuple[BridgeClient, socket.socket], result: object
+) -> None:
+    bridge, plugin = pair
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": result})
+    with pytest.raises(envelope.ProtocolError, match="step result"):
+        bridge.step(1)
+
+
+def test_step_raises_remote_error_on_a_refusal(pair: tuple[BridgeClient, socket.socket]) -> None:
+    bridge, plugin = pair
+    error = {"code": -32602, "message": "ticks must be at least 1, got 0."}
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "error": error})
+    with pytest.raises(client.RemoteError, match="at least 1") as caught:
+        bridge.step(0)
+    assert caught.value.code == envelope.INVALID_PARAMS
+
+
 def test_read_reply_reports_a_closed_connection(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     plugin.close()
@@ -154,3 +206,6 @@ def test_the_plugin_and_adapter_agree_on_the_constants() -> None:
     assert java_constant("BulwarkPlugin.java", "DEFAULT_PORT") == str(client.DEFAULT_PORT)
     assert java_constant("BulwarkPlugin.java", "PORT_VARIABLE") == f'"{client.PORT_VARIABLE}"'
     assert java_constant("BulwarkPlugin.java", "LISTENING_LINE") == f'"{client.LISTENING_LINE}"'
+    assert java_constant("Clock.java", "MAX_STEP_TICKS") == f"{client.MAX_STEP_TICKS:_}"
+    assert java_constant("Clock.java", "NO_GAME") == str(client.NO_GAME)
+    assert java_constant("Clock.java", "MAP_ENDED") == str(client.MAP_ENDED)

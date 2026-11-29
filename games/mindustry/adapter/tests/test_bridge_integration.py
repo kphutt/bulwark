@@ -11,6 +11,7 @@ import json
 import socket
 import struct
 import threading
+import time
 
 import pytest
 
@@ -219,9 +220,17 @@ def test_earlier_replies_survive_a_bad_prefix_with_much_unread_data_after_it(
         with contextlib.suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             bridge.send_raw(struct.pack(">i", 0) + b"x" * (4 * 1024 * 1024))
 
-    # Send from a thread, so the replies are read while the send is still going.
+    # Send from a thread, so the plugin's close can come while the send is still going. Then wait
+    # a second before reading, so a reset, if one comes, has arrived while the replies sit unread.
+    #
+    # Only a Windows run can catch a regression here. Without the plugin's drain, the close resets
+    # the connection, and Windows throws away the replies the client has received but not yet
+    # read. Linux keeps them and hands them over before it reports the reset, so on Linux this
+    # test passes with or without the drain. With the wait, a Windows run fails every time if the
+    # drain is gone.
     sender = threading.Thread(target=send_the_rest, name="unread-data-sender")
     sender.start()
+    time.sleep(1)
     try:
         assert_hello(bridge.read_reply(), 0)
         assert_hello(bridge.read_reply(), 1)
@@ -230,6 +239,27 @@ def test_earlier_replies_survive_a_bad_prefix_with_much_unread_data_after_it(
     finally:
         sender.join(timeout=30)
     assert not sender.is_alive()
+
+
+def test_a_drain_ends_after_its_time_limit(bridge: BridgeClient) -> None:
+    # A client that keeps its socket open after a framing error must not hold the connection
+    # forever. The plugin drops what the client sends for at most 5 seconds, then closes.
+    bridge.send_raw(struct.pack(">i", 0))
+    assert_error(bridge.read_reply(), None, envelope.INVALID_REQUEST)
+    assert_closed(bridge)  # the plugin's end of stream, from its shutdownOutput
+    start = time.monotonic()
+    closed_after = None
+    while time.monotonic() - start < 12:
+        try:
+            # The plugin still reads and drops these until the limit. Once it has closed, a send
+            # fails with a reset.
+            bridge.send_raw(b"y" * 1024)
+        except OSError:
+            closed_after = time.monotonic() - start
+            break
+        time.sleep(0.05)
+    assert closed_after is not None, "the plugin never closed the drained connection"
+    assert 4.0 < closed_after < 7.5
 
 
 def test_a_partial_frame_then_a_close_leaves_the_bridge_working(
@@ -261,3 +291,140 @@ def test_two_connections_each_get_their_own_replies(mindustry_server: RunningSer
         assert_error(second.read_reply(), 0, envelope.METHOD_NOT_FOUND)
         assert_hello(first.read_reply(), 0)
         assert_hello(first.read_reply(), 1)
+
+
+# ---- step ----
+
+
+def console(mindustry_server: RunningServer, command: str) -> None:
+    """Type a command into the server's console."""
+    stdin = mindustry_server.process.stdin
+    assert stdin is not None
+    stdin.write(command + "\n")
+    stdin.flush()
+
+
+def test_two_steps_of_120_ticks_are_exactly_120_ticks_apart(bridge: BridgeClient) -> None:
+    first = bridge.step(120)
+    second = bridge.step(120)
+    assert second - first == 120
+
+
+def test_no_tick_runs_without_a_step(bridge: BridgeClient) -> None:
+    # A step of 1 on each side of the wait: if the game ran at all while it waited, the two ticks
+    # would be more than 1 apart.
+    before = bridge.step(1)
+    time.sleep(1)
+    after = bridge.step(1)
+    assert after - before == 1
+
+
+def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> None:
+    # With the server's wait between frames, 1,200 ticks take 20 seconds. Each tick is still
+    # exactly 1/60 s of game time, so the tick moves by exactly 1,200.
+    before = bridge.step(1)
+    start = time.monotonic()
+    after = bridge.step(1200)
+    elapsed = time.monotonic() - start
+    assert after - before == 1200
+    assert elapsed < 10, f"1,200 ticks took {elapsed:.1f} s"
+
+
+@pytest.mark.parametrize(
+    ("params", "reason"),
+    [
+        ({"ticks": 0}, "ticks must be at least 1, got 0."),
+        ({"ticks": -1}, "ticks must be at least 1, got -1."),
+        ({"ticks": -(10**20)}, "ticks must be at least 1, got -100000000000000000000."),
+        (
+            {"ticks": client.MAX_STEP_TICKS + 1},
+            f"ticks must be at most {client.MAX_STEP_TICKS}, got {client.MAX_STEP_TICKS + 1}.",
+        ),
+        (
+            {"ticks": 10**20},
+            f"ticks must be at most {client.MAX_STEP_TICKS}, got 100000000000000000000.",
+        ),
+        ({"ticks": 1.0}, "ticks must be an integer."),
+        ({"ticks": 1e2}, "ticks must be an integer."),
+        ({"ticks": True}, "ticks must be an integer."),
+        ({"ticks": "120"}, "ticks must be an integer."),
+        ({"ticks": None}, "ticks must be an integer."),
+        ({}, "step needs a ticks param."),
+        (None, "step needs a ticks param."),
+        ({"ticks": 1, "extra": 1}, 'step has an unknown param "extra".'),
+    ],
+)
+def test_step_refuses_a_bad_count_with_a_reason(
+    bridge: BridgeClient, params: dict[str, object] | None, reason: str
+) -> None:
+    before = bridge.step(1)
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.call("step", params)
+    assert caught.value.code == envelope.INVALID_PARAMS
+    assert str(caught.value) == f"{reason} (code {envelope.INVALID_PARAMS})"
+    # A refused step runs no ticks.
+    assert bridge.step(1) - before == 1
+
+
+def test_a_step_holds_requests_on_other_connections_until_it_ends(
+    mindustry_server: RunningServer,
+) -> None:
+    # 20,000 ticks take about half a second on an ordinary machine, so the second request is sent
+    # while the step still runs. It waits for the step to end, so its one tick comes after them.
+    ticks = 20_000
+    with (
+        BridgeClient.connect(mindustry_server.port, timeout=120) as first,
+        BridgeClient.connect(mindustry_server.port, timeout=120) as second,
+    ):
+        before = first.step(1)
+        first.send_request("step", {"ticks": ticks})
+        time.sleep(0.05)
+        after = second.step(1)
+        reply = first.read_reply()
+        assert reply.error is None, reply
+        assert client.parse_step_result(reply.result) == before + ticks
+        assert after == before + ticks + 1
+
+
+def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> None:
+    # Both frames go out in one write, so the plugin queues them together and meets the second
+    # in the same update that starts the first. The second must still wait for the first to end.
+    before = bridge.step(1)
+    frames = framing.encode_frame(envelope.encode_request(100, "step", {"ticks": 1000}))
+    frames += framing.encode_frame(envelope.encode_request(101, "step", {"ticks": 1}))
+    bridge.send_raw(frames)
+    first = bridge.read_reply()
+    second = bridge.read_reply()
+    assert (first.id, first.error, second.id, second.error) == (100, None, 101, None)
+    assert client.parse_step_result(first.result) == before + 1000
+    assert client.parse_step_result(second.result) == before + 1001
+
+
+def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    console(mindustry_server, "stop")
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            bridge.step(1)
+        except client.RemoteError as error:
+            assert error.code == client.NO_GAME
+            assert "No map is loaded" in str(error)
+            break
+        assert time.monotonic() < deadline, "the server never stopped its map"
+        time.sleep(0.1)
+
+    console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            tick = bridge.step(1)
+            break
+        except client.RemoteError as error:
+            assert error.code == client.NO_GAME
+        assert time.monotonic() < deadline, "the server never loaded the map again"
+        time.sleep(0.1)
+    # The new map starts at tick 0, and the plugin pauses it before it runs a tick, so the step's
+    # one tick is the map's first.
+    assert tick == 1

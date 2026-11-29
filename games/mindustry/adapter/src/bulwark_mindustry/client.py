@@ -29,6 +29,15 @@ PORT_VARIABLE = "BULWARK_BRIDGE_PORT"
 LISTENING_LINE = "bulwark bridge listening on "
 """The start of the line the plugin logs once it listens. BulwarkPlugin.LISTENING_LINE matches."""
 
+MAX_STEP_TICKS = 1_000_000
+"""The most ticks one step may run. Clock.MAX_STEP_TICKS must match."""
+
+NO_GAME = -32000
+"""The error code for a step sent with no map loaded. Clock.NO_GAME must match."""
+
+MAP_ENDED = -32001
+"""The error code for a step whose map ended before its ticks ran. Clock.MAP_ENDED must match."""
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 _RECV_CHUNK_BYTES = 1 << 20
 
@@ -149,6 +158,15 @@ class BridgeClient:
             )
         return Hello(protocol_version=protocol_version, mindustry_version=mindustry_version)
 
+    def step(self, ticks: int) -> int:
+        """Run exactly `ticks` game ticks, each 1/60 s of game time, and return the game's tick.
+
+        The game is paused before and after. The tick is the map's game time, in whole ticks. The
+        plugin refuses a count below 1 or above MAX_STEP_TICKS, which raises RemoteError. A long
+        step can take longer than the read timeout passed to connect.
+        """
+        return parse_step_result(self.call("step", {"ticks": ticks}))
+
     def _read_exactly(self, count: int) -> bytes:
         chunks: list[bytes] = []
         remaining = count
@@ -159,3 +177,15 @@ class BridgeClient:
             chunks.append(chunk)
             remaining -= len(chunk)
         return b"".join(chunks)
+
+
+def parse_step_result(result: Any) -> int:
+    """Return the tick from a step result, or raise ProtocolError if the result is malformed."""
+    if not isinstance(result, dict):
+        raise envelope.ProtocolError(f"the step result must be an object, got {result!r}")
+    tick = result.get("tick")
+    if isinstance(tick, bool) or not isinstance(tick, int) or tick < 0:
+        raise envelope.ProtocolError(
+            f"the step result's tick must be a whole number of ticks, got {tick!r}"
+        )
+    return tick
