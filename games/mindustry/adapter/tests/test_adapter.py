@@ -14,6 +14,7 @@ from bulwark_core.adapter import (
     Adapter,
     Capabilities,
     EpisodeEndedError,
+    Outcome,
     Seeded,
     StepResult,
 )
@@ -38,6 +39,13 @@ def observation(tick: int) -> dict[str, Any]:
     }
 
 
+def lost_at(tick: int) -> StepResult:
+    """The result of a step whose game the wave team won at `tick`, with its final observation."""
+    return StepResult(
+        ended=True, observation=adapter.encode_observation(observation(tick)), outcome=Outcome.LOSS
+    )
+
+
 def remote_error(code: int, message: str = "It went wrong.") -> client.RemoteError:
     return client.RemoteError(1, envelope.ErrorObject(code, message, None))
 
@@ -58,6 +66,7 @@ class FakeGame:
         self.outcomes: list[dict[str, Any]] = []
         self.step_overrun = 0
         self.game_over_at: int | None = None
+        self.winner = "crux"
         self.closed = False
 
     def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
@@ -83,7 +92,7 @@ class FakeGame:
             if self.game_over_at is not None and over:
                 target = max(self.tick, self.game_over_at)
             self.tick = target
-            return {"tick": self.tick, "game_over": over, "winner": "crux" if over else None}
+            return {"tick": self.tick, "game_over": over, "winner": self.winner if over else None}
         if method == "observe":
             return observation(self.tick)
         assert method in ("place", "remove", "rotate"), method
@@ -338,8 +347,9 @@ def test_a_game_over_part_way_through_a_step_reports_ended(
     started: MindustryAdapter, game: FakeGame
 ) -> None:
     game.game_over_at = 40
-    assert started.step(100) == StepResult(ended=True)
+    assert started.step(100) == lost_at(40)
     assert game.tick == 40
+    assert game.methods() == ["step", "observe"]
 
 
 def test_a_game_over_in_a_steps_last_tick_reports_ended(
@@ -347,7 +357,7 @@ def test_a_game_over_in_a_steps_last_tick_reports_ended(
 ) -> None:
     # The tick is the one the adapter expects, so only the game over flag can end the episode.
     game.game_over_at = 100
-    assert started.step(100) == StepResult(ended=True)
+    assert started.step(100) == lost_at(100)
 
 
 def test_a_step_after_the_game_ended_between_calls_reports_ended(
@@ -357,7 +367,7 @@ def test_a_step_after_the_game_ended_between_calls_reports_ended(
     # next step runs no ticks and reports it.
     started.step(100)
     game.game_over_at = 100
-    assert started.step(50) == StepResult(ended=True)
+    assert started.step(50) == lost_at(100)
     assert game.tick == 100
 
 
@@ -365,8 +375,8 @@ def test_a_game_over_part_way_through_a_split_step_stops_the_split(
     started: MindustryAdapter, game: FakeGame
 ) -> None:
     game.game_over_at = client.MAX_STEP_TICKS
-    assert started.step(3 * client.MAX_STEP_TICKS) == StepResult(ended=True)
-    assert game.methods() == ["step"]
+    assert started.step(3 * client.MAX_STEP_TICKS) == lost_at(client.MAX_STEP_TICKS)
+    assert game.methods() == ["step", "observe"]
 
 
 def test_once_the_game_is_over_the_adapter_asks_the_bridge_nothing_more(
@@ -381,6 +391,124 @@ def test_once_the_game_is_over_the_adapter_asks_the_bridge_nothing_more(
     with pytest.raises(EpisodeEndedError):
         started.act([])
     assert game.calls == []
+
+
+def test_a_game_over_won_by_the_agents_team_is_a_win(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    game.winner = "sharded"
+    result = started.step(10)
+    assert result.outcome is Outcome.WIN
+    assert result.observation == adapter.encode_observation(observation(10))
+
+
+def test_a_game_over_with_no_winner_has_no_outcome(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # The plugin names derelict when no team is left, so no team won.
+    game.game_over_at = 10
+    game.winner = "derelict"
+    result = started.step(10)
+    assert result == StepResult(
+        ended=True, observation=adapter.encode_observation(observation(10)), outcome=None
+    )
+
+
+def test_the_team_is_the_one_the_reset_observation_names(game: FakeGame) -> None:
+    # The FakeGame always says sharded, so a reset that names another team turns its win into
+    # a loss: the outcome follows the reset's team, not a fixed name.
+    mindustry = MindustryAdapter(game)
+    original = game.call
+
+    def call(method: str, params: Mapping[str, Any] | None = None) -> Any:
+        result = original(method, params)
+        if method == "reset":
+            result["observation"]["team"] = "malis"
+        return result
+
+    game.call = call  # type: ignore[method-assign]
+    mindustry.reset("Fork", 7, {})
+    game.game_over_at = 10
+    game.winner = "sharded"
+    assert mindustry.step(10).outcome is Outcome.LOSS
+
+
+@pytest.mark.parametrize("code", [client.NO_GAME, client.MAP_ENDED])
+def test_a_game_over_whose_map_went_before_the_final_observe_keeps_its_outcome(
+    started: MindustryAdapter, game: FakeGame, code: int
+) -> None:
+    game.game_over_at = 10
+    game.errors["observe"] = [remote_error(code)]
+    assert started.step(10) == StepResult(ended=True, observation=None, outcome=Outcome.LOSS)
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+
+
+def test_a_game_over_whose_map_changed_before_the_final_observe_has_no_observation(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.step(20)
+    game.game_over_at = 20
+    original = game.call
+
+    def call(method: str, params: Mapping[str, Any] | None = None) -> Any:
+        if method == "observe":
+            game.change_map()
+        return original(method, params)
+
+    game.call = call  # type: ignore[method-assign]
+    assert started.step(10) == StepResult(ended=True, observation=None, outcome=Outcome.LOSS)
+
+
+def test_a_final_observe_behind_the_tick_the_game_ended_at_has_no_observation(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # The game ended at tick 40, but the observe sees tick 10: another map loaded and ran on.
+    game.game_over_at = 40
+    original = game.call
+
+    def call(method: str, params: Mapping[str, Any] | None = None) -> Any:
+        if method == "observe":
+            game.tick = 10
+        return original(method, params)
+
+    game.call = call  # type: ignore[method-assign]
+    assert started.step(100) == StepResult(ended=True, observation=None, outcome=Outcome.LOSS)
+
+
+def test_another_error_on_the_final_observe_raises_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    game.errors["observe"] = [remote_error(envelope.INTERNAL_ERROR)]
+    with pytest.raises(client.RemoteError):
+        started.step(10)
+    game.calls.clear()
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+    assert started.step(10) == StepResult(ended=True)
+    assert game.calls == []
+
+
+def test_a_broken_connection_on_the_final_observe_raises_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    game.errors["observe"] = [OSError("connection reset")]
+    with pytest.raises(OSError, match="connection reset"):
+        started.step(10)
+    game.calls.clear()
+    assert started.step(10) == StepResult(ended=True)
+    assert game.calls == []
+
+
+def test_a_map_that_ended_in_a_step_has_no_observation_or_outcome(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(client.MAP_ENDED)]
+    assert started.step(10) == StepResult(ended=True, observation=None, outcome=None)
+    assert game.methods() == ["step"]
 
 
 def test_a_reset_after_a_game_over_starts_a_new_episode(

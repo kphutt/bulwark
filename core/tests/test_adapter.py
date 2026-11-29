@@ -11,6 +11,7 @@ from bulwark_core.adapter import (
     Adapter,
     Capabilities,
     EpisodeEndedError,
+    Outcome,
     ResetResult,
     Seeded,
     StepResult,
@@ -93,6 +94,44 @@ def test_step_result_says_whether_the_episode_ended() -> None:
 def test_step_result_refuses_ended_that_is_not_a_bool(value: object) -> None:
     with pytest.raises(TypeError, match="ended"):
         StepResult(ended=value)  # type: ignore[arg-type]
+
+
+def test_outcome_values_are_fixed() -> None:
+    # Written out, so a renamed value fails here: a run's results may store these strings.
+    assert [member.value for member in Outcome] == ["win", "loss"]
+
+
+def test_a_step_that_did_not_end_carries_no_observation_or_outcome() -> None:
+    result = StepResult(ended=False)
+    assert (result.observation, result.outcome) == (None, None)
+
+
+def test_an_ended_step_carries_the_final_observation_and_the_outcome() -> None:
+    result = StepResult(ended=True, observation=b"last", outcome=Outcome.WIN)
+    assert (result.observation, result.outcome) == (b"last", Outcome.WIN)
+    assert StepResult(ended=True, observation=b"").observation == b""
+    assert StepResult(ended=True).observation is None
+    assert StepResult(ended=True).outcome is None
+
+
+@pytest.mark.parametrize(
+    "fields", [{"observation": b"x"}, {"outcome": Outcome.LOSS}, {"observation": b""}]
+)
+def test_a_step_that_did_not_end_refuses_an_observation_or_outcome(fields: Any) -> None:
+    with pytest.raises(ValueError, match="only a step that ended"):
+        StepResult(ended=False, **fields)
+
+
+@pytest.mark.parametrize("value", ["text", bytearray(b"x"), 1])
+def test_step_result_refuses_an_observation_that_is_not_bytes(value: object) -> None:
+    with pytest.raises(TypeError, match="observation must be bytes or None"):
+        StepResult(ended=True, observation=value)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("value", ["win", 1, True])
+def test_step_result_refuses_an_outcome_that_is_not_an_outcome(value: object) -> None:
+    with pytest.raises(TypeError, match="outcome must be an Outcome or None"):
+        StepResult(ended=True, outcome=value)  # type: ignore[arg-type]
 
 
 class StandIn:

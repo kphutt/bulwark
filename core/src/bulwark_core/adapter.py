@@ -7,14 +7,17 @@ back. The architecture doc, "The adapter interface", explains each rule here.
 One episode runs like this:
 
     caps = adapter.capabilities()
-    first = adapter.reset(map, seed, settings)
+    observation = adapter.reset(map, seed, settings).observation
     while True:
-        observation = adapter.observe()
         results = adapter.act(actions)
-        if adapter.step(count).ended:
-            break
+        result = adapter.step(count)
+        if result.ended:
+            break  # result.observation and result.outcome say how it ended
+        observation = adapter.observe()
 
-After a step that ended the episode, the caller calls only `capabilities` or `reset`.
+After a step that ended the episode, the caller calls only `capabilities` or `reset`. The step's
+result carries the final observation, when the pack still has one, so the caller needs no observe
+after the end. Decision 0006 has the reasons. `bulwark_core.loop` runs this loop.
 """
 
 from collections.abc import Mapping, Sequence
@@ -30,6 +33,7 @@ __all__ = [
     "Adapter",
     "Capabilities",
     "EpisodeEndedError",
+    "Outcome",
     "ResetResult",
     "Seeded",
     "StepResult",
@@ -98,17 +102,40 @@ class ResetResult:
             raise TypeError(f"observation must be bytes, got {type(self.observation).__name__}")
 
 
+class Outcome(StrEnum):
+    """How an episode that ended came out for the agent, as the game decided it."""
+
+    WIN = "win"
+    LOSS = "loss"
+
+
 @dataclass(frozen=True)
 class StepResult:
     """What `step` returns. `ended` is True when the episode is over.
 
     An episode can end part way through a step, so some of the steps asked for may not have run.
+
+    A step that ended the episode carries what the pack knows of the end. `observation` is the
+    final observation, in the pack's schema, read as the episode ended. `outcome` is the win or
+    loss the game decided. Each is None when the pack cannot give it: the state went with the
+    map, or the episode ended with no win or loss, such as when another map loaded. A step that
+    did not end the episode carries neither, so the caller observes as usual.
     """
 
     ended: bool
+    observation: bytes | None = None
+    outcome: Outcome | None = None
 
     def __post_init__(self) -> None:
         _check_bool(self.ended, "ended")
+        if self.observation is not None and not isinstance(self.observation, bytes):
+            raise TypeError(
+                f"observation must be bytes or None, got {type(self.observation).__name__}"
+            )
+        if self.outcome is not None and not isinstance(self.outcome, Outcome):
+            raise TypeError(f"outcome must be an Outcome or None, got {self.outcome!r}")
+        if not self.ended and (self.observation is not None or self.outcome is not None):
+            raise ValueError("only a step that ended the episode carries an observation or outcome")
 
 
 class EpisodeEndedError(Exception):
@@ -153,7 +180,8 @@ class Adapter(Protocol):
         """Advance the game by `count` steps, `count` 1 or more, then return.
 
         The episode can end before every step has run, such as when the game's map ends. The
-        result then says the episode ended. It also says so when the episode ended since the
-        last call. A pack with a limit per request splits a large count itself.
+        result then says the episode ended, and carries the final observation and the outcome
+        when the pack has them. It also says so when the episode ended since the last call. A
+        pack with a limit per request splits a large count itself.
         """
         ...
