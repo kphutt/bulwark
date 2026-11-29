@@ -125,8 +125,11 @@ The first milestone proves the bridge end to end, before anything else is built 
 2. One turret is placed by a command, and the game builds it.
 3. A speed test reports game ticks per second of wall-clock time.
 
+## Measured speed
+
+With the frame wait removed, the headless server ran about 46,000 game ticks per second of wall-clock time. That is the median of 9 runs of 10,000 ticks each, on the built-in map Fork, after a 2,000-tick warm-up step. The nine runs ranged from 27,000 to 49,000. The machine had an AMD Ryzen 7 7800X3D 8-Core Processor with 16 logical cores, and ran Windows 11 (10.0.26300). One tick is 1/60 of a second of game time, so this is about 770 times real time. Reproduce it with `mise exec -- uv run python -m bulwark_mindustry.benchmark`. The run added no units or buildings, and the map ran in survival mode with its default wave timer, so enemy waves may have spawned during a run. A busier map will probably be slower.
+
 ## Open questions
 
 - Which unit builds a structure on a headless server with no player, or whether the plugin starts construction directly.
 - Whether the same seed and the same actions give the same run.
-- How fast the server runs with the frame wait removed, on an ordinary machine.
