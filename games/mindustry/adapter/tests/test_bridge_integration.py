@@ -743,3 +743,29 @@ def test_units_come_in_the_same_order_whatever_order_they_spawned_in(
         ]
     finally:
         run_script(mindustry_server, clear)
+
+
+def test_with_waves_off_the_list_still_names_what_a_forced_wave_spawns(
+    mindustry_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+        host(mindustry_server, bridge, server.DEFAULT_MAP)
+        try:
+            # With waves off, WaveSpawner spawns no ground units at the map's spawn points, but
+            # still spawns air units there. So this tells the two kinds of spawn point apart.
+            run_script(
+                mindustry_server,
+                "var flares = new SpawnGroup(UnitTypes.flare); "
+                "var daggers = new SpawnGroup(UnitTypes.dagger); "
+                "Vars.state.rules.spawns = Seq.with(flares, daggers); "
+                "Vars.state.rules.waves = false; Vars.state.rules.spawns.size",
+            )
+            before = bridge.observe()
+            assert not before.wave.counting
+            assert enemy_counts(before.wave.coming[0]) == {("flare", "crux"): 2}
+            # The server's runwave command runs the wave the same way.
+            assert run_script(mindustry_server, "Vars.logic.runWave(); Vars.state.wave") == "2"
+            after = bridge.observe()
+            assert unit_counts(after) == enemy_counts(before.wave.coming[0])
+        finally:
+            host_again(mindustry_server, bridge)
