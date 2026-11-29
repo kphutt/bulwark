@@ -224,7 +224,7 @@ class EventLogWriter:
         self, kind: str, fields: dict[str, Any], *, advance: int = 0, final: bool = False
     ) -> None:
         elapsed = self._clock() - self._started
-        if not isinstance(elapsed, int | float) or not 0 <= elapsed < float("inf"):
+        if not isinstance(elapsed, int | float) or not 0 <= elapsed <= MAX_INT:
             raise EventLogError(f"the clock gave an elapsed time of {elapsed!r}")
         entry = {
             "seq": self._seq,
@@ -254,6 +254,8 @@ class EventLogWriter:
 
 
 def _result_json(result: ActionResult) -> dict[str, Any]:
+    if not isinstance(result, ActionResult):
+        raise EventLogError(f"a result must be an ActionResult, got {type(result).__name__}")
     if result.status == "accepted":
         if result.reason is not None:
             raise EventLogError("an accepted result has no reason")
@@ -291,7 +293,8 @@ def read_events(folder: Path) -> EventLog:
             raise EventLogError(f"{path}: line {number}: an entry after end")
         obj = _load(line, path, number)
         try:
-            entries.append(_entry(obj, len(entries), folder))
+            previous = entries[-1].step if entries else 0
+            entries.append(_entry(obj, len(entries), previous, folder))
         except EventLogError as error:
             raise EventLogError(f"{path}: line {number}: {error}") from None
     complete = bool(entries) and entries[-1].kind == "end"
@@ -334,7 +337,7 @@ def _check_header(header: dict[str, Any], folder: Path, path: Path) -> None:
         )
 
 
-def _entry(obj: dict[str, Any], expected_seq: int, folder: Path) -> Entry:
+def _entry(obj: dict[str, Any], expected_seq: int, previous_step: int, folder: Path) -> Entry:
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in KINDS:
         raise EventLogError(f"unknown kind {kind!r}")
@@ -348,6 +351,10 @@ def _entry(obj: dict[str, Any], expected_seq: int, folder: Path) -> Entry:
     if seq != expected_seq:
         raise EventLogError(f"seq is {seq}, expected {expected_seq}")
     step = _check_int(obj["step"], "step")
+    # Only a step entry moves the count, and its own step already includes its count.
+    advance = _check_int(obj["count"], "count") if kind == "step" else 0
+    if step != previous_step + advance:
+        raise EventLogError(f"step is {step}, expected {previous_step + advance}")
     t = obj["t"]
     if isinstance(t, bool) or not isinstance(t, int | float) or not 0 <= t <= MAX_INT:
         raise EventLogError(f"t must be a number of seconds, got {t!r}")

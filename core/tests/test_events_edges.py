@@ -124,10 +124,25 @@ def test_a_seq_that_does_not_count_up_by_one_is_an_error(tmp_path: Path) -> None
 
 
 def test_t_and_step_edges_are_accepted(tmp_path: Path) -> None:
-    line = b'{"seq":0,"step":9007199254740991,"t":0,"kind":"reset"}'
-    got = read_events(log_with(tmp_path, line)).entries[0]
-    assert (got.t, got.step) == (0.0, 2**53 - 1)
+    top = b'{"seq":0,"step":9007199254740991,"t":0,"kind":"step","count":9007199254740991}'
+    got = read_events(log_with(tmp_path, top)).entries[0]
+    assert (got.t, got.step, got.count) == (0.0, 2**53 - 1, 2**53 - 1)
     assert isinstance(got.t, float)
+
+
+def test_step_must_follow_the_counts_before_it(tmp_path: Path) -> None:
+    cases = {
+        "backwards": [entry(0, "step", count=60, step=60), entry(1, "reset", step=5)],
+        "ahead": [entry(0, "reset", step=1)],
+        "step_entry_short": [entry(0, "step", count=60, step=59)],
+        "step_entry_long": [entry(0, "step", count=60, step=61)],
+        "step_ignores_count": [entry(0, "step", count=60), entry(1, "reset")],
+    }
+    for name, body in cases.items():
+        with pytest.raises(EventLogError, match="step is"):
+            read_events(log_with(tmp_path / name, *body))
+    ok = [entry(0, "step", count=60, step=60), entry(1, "reset", step=60)]
+    assert [e.step for e in read_events(log_with(tmp_path / "ok", *ok)).entries] == [60, 60]
 
 
 @pytest.mark.parametrize(
@@ -369,10 +384,10 @@ def test_the_step_total_cannot_pass_the_integer_limit(tmp_path: Path) -> None:
 def test_a_bad_clock_is_an_error_and_writes_nothing(tmp_path: Path) -> None:
     folder = tmp_path / RUN
     folder.mkdir()
-    values = iter([10.0, 5.0, float("inf"), float("nan"), 11.0])
+    values = iter([10.0, 5.0, float("inf"), float("nan"), 10.0 + 2.0**53, 11.0])
     log = EventLogWriter(folder, clock=lambda: next(values))
     before = (folder / "events.jsonl").read_bytes()
-    for _ in range(3):
+    for _ in range(4):
         with pytest.raises(EventLogError, match="elapsed time"):
             log.reset()
     assert (folder / "events.jsonl").read_bytes() == before
@@ -438,3 +453,18 @@ def test_a_blob_at_exactly_the_limit_is_refused(tmp_path: Path) -> None:
     line = obs({"blob": "sha256:" + HEX, "size": LIMIT})
     with pytest.raises(EventLogError, match="belongs inline"):
         read_events(log_with(tmp_path, line))
+
+
+def test_a_writer_t_at_the_integer_limit_reads_back(tmp_path: Path) -> None:
+    folder = tmp_path / RUN
+    folder.mkdir()
+    values = iter([0.0, float(2**53 - 1)])
+    with EventLogWriter(folder, clock=lambda: next(values)) as log:
+        log.reset()
+    assert read_events(folder).entries[0].t == float(2**53 - 1)
+
+
+def test_the_step_error_says_what_was_expected(tmp_path: Path) -> None:
+    body = [entry(0, "step", count=60, step=60), entry(1, "step", count=5, step=64)]
+    with pytest.raises(EventLogError, match="step is 64, expected 65"):
+        read_events(log_with(tmp_path, *body))
