@@ -159,6 +159,16 @@ def test_an_observation_is_compact_utf8_json_with_its_members_in_order(
     assert started.observe() == expected.encode("utf-8")
 
 
+def test_an_observation_keeps_a_name_outside_ascii_as_utf8(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # A modded map can name a team outside ASCII. The bytes carry it as UTF-8, not as an escape.
+    reply = observation(0)
+    reply["team"] = "défense"
+    game.call = lambda method, params=None: reply  # type: ignore[method-assign]
+    assert '"team":"défense"'.encode() in started.observe()
+
+
 def test_observe_returns_the_state_after_a_step(started: MindustryAdapter, game: FakeGame) -> None:
     started.step(30)
     assert json.loads(started.observe())["tick"] == 30
@@ -410,6 +420,20 @@ def test_an_action_the_plugin_finds_a_bad_value_in_is_refused_with_its_message(
     assert json.loads(started.observe())["tick"] == 0
 
 
+@pytest.mark.parametrize("method", ["place", "remove", "rotate"])
+def test_a_malformed_action_reply_names_its_message(
+    started: MindustryAdapter, game: FakeGame, method: str
+) -> None:
+    params: dict[str, dict[str, Any]] = {
+        "place": {"block": "duo", "rotation": 0},
+        "rotate": {"rotation": 0},
+        "remove": {},
+    }
+    game.outcomes = [{"accepted": "yes"}]
+    with pytest.raises(envelope.ProtocolError, match=f"the {method} result"):
+        started.act([act_json({"type": method, "x": 1, "y": 2, **params[method]})])
+
+
 def test_another_error_from_an_action_raises(started: MindustryAdapter, game: FakeGame) -> None:
     game.errors["rotate"] = [remote_error(envelope.INTERNAL_ERROR)]
     with pytest.raises(client.RemoteError):
@@ -454,6 +478,7 @@ def test_an_action_decodes_to_its_bridge_message(
         (b'{"x": 1, "y": 2}', "type must be one of place, remove, rotate"),
         (b'{"type": "jump", "x": 1, "y": 2}', "type must be one of place, remove, rotate"),
         (b'{"type": 3, "x": 1, "y": 2}', "type must be one of place, remove, rotate"),
+        (b'{"type": ["remove"], "x": 1, "y": 2}', "type must be one of place, remove, rotate"),
         (b'{"type": "remove", "x": 1}', "remove action has the members type, x, y"),
         (b'{"type": "remove", "x": 1, "y": 2, "z": 3}', "remove action has the members type, x, y"),
         (

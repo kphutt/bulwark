@@ -211,8 +211,6 @@ class MindustryAdapter:
         """Run `count` ticks, split into requests the plugin takes, and say if the episode ended."""
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             raise ValueError(f"count must be a whole number of 1 or more, got {count!r}")
-        if self._tick is None:
-            return StepResult(ended=True)
         try:
             for ticks in split_steps(count, client.MAX_STEP_TICKS):
                 expected = self._episode_tick() + ticks
