@@ -1,6 +1,7 @@
 package bulwark.mindustry;
 
 import arc.Events;
+import arc.struct.IntQueue;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.TaskQueue;
@@ -42,7 +43,9 @@ import mindustry.game.EventType.WorldLoadEvent;
  *
  * <p>It leaves alone what no wave unit on a built-in map uses: {@code ControlPathfinder}, for units
  * a player commands, and the refresh of a field with a positive {@code refreshRate}, which no field
- * in the v160.8 core has.
+ * that {@code getField} makes in v160.8 has: its only kind, {@code EnemyCoreField}, has a
+ * {@code refreshRate} of 0. The core's {@code PositionTarget} has one of 900, but only a mod or a
+ * script makes one.
  *
  * <p>Everything here runs on the game thread.
  */
@@ -66,6 +69,7 @@ final class Pathing {
     private final Field needsRefresh;
     private final Field lastRefreshTime;
     private final Field dirty;
+    private final Field frontier;
     private final Method updateTargets;
     private final Method updateFrontier;
 
@@ -80,6 +84,7 @@ final class Pathing {
         needsRefresh = open(Pathfinder.class, "needsRefresh");
         lastRefreshTime = open(Pathfinder.class, "lastRefreshTime");
         dirty = open(Flowfield.class, "dirty");
+        frontier = open(Flowfield.class, "frontier");
         updateTargets = Pathfinder.class.getDeclaredMethod("updateTargets", Flowfield.class);
         updateTargets.setAccessible(true);
         updateFrontier = Pathfinder.class.getDeclaredMethod("updateFrontier", Flowfield.class, long.class);
@@ -159,10 +164,10 @@ final class Pathing {
             }
             ((TaskQueue) queue.get(pathfinder)).run();
             for (Flowfield field : flowfields(threadList, pathfinder)) {
-                // One pass of Pathfinder.run, with no time limit: -1 builds the field in full. The
-                // pass checks that the field's frontier is empty too, which it always is here,
-                // since every pass empties it.
-                if (dirty.getBoolean(field)) {
+                // One pass of Pathfinder.run, with no time limit: -1 builds the field in full. As
+                // in that pass, a dirty field is retargeted only once its frontier is empty, which
+                // a field registerPath has just set up this tick is not.
+                if (dirty.getBoolean(field) && ((IntQueue) frontier.get(field)).size == 0) {
                     updateTargets.invoke(pathfinder, field);
                     dirty.setBoolean(field, false);
                 }

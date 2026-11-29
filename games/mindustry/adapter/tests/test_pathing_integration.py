@@ -183,3 +183,22 @@ def test_a_field_on_the_largest_map_is_complete_after_one_tick(
     assert not complete(mindustry_server, LEGS)
     fresh.step(1)
     assert complete(mindustry_server, LEGS)
+
+
+def test_a_field_set_up_in_the_tick_of_a_refresh_matches_one_set_up_a_tick_later(
+    fresh: BridgeClient, mindustry_server: RunningServer
+) -> None:
+    # A wall makes the next tick refresh, and the legs field is asked for before that same tick,
+    # so the refresh marks it dirty while the frontier its set-up filled is still full. The game's
+    # own pass builds it first and retargets it only once that frontier is empty.
+    build_wall(mindustry_server, *WALL_TILES[0])
+    complete(mindustry_server, LEGS)
+    fresh.step(1)
+    same_tick = weight_sum(mindustry_server, LEGS)
+
+    fresh.reset(MAP, 0)
+    build_wall(mindustry_server, *WALL_TILES[0])
+    fresh.step(1)
+    complete(mindustry_server, LEGS)
+    fresh.step(1)
+    assert weight_sum(mindustry_server, LEGS) == same_tick

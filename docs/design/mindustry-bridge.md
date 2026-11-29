@@ -142,7 +142,7 @@ So the plugin does three things:
 
 A field that a unit asks for during a tick is set up and built in full at the end of that tick, so units walk along it from the next tick on, on any machine. While a field is not ready, `getTargetTile` still hands a unit back its own tile, so the unit waits for exactly one tick. A rebuild after a tile change also ends in the tick it starts, where the game's thread could take several frames.
 
-It leaves two parts alone. `ControlPathfinder`, for units a player commands, has its own thread and wall-clock checks, but no wave unit uses it. And `getTargetTile` refreshes a field with a positive `refreshRate` on wall-clock time, but no field in the v160.8 core has one: the only kind of field there, `EnemyCoreField`, has a `refreshRate` of 0.
+It leaves two parts alone. `ControlPathfinder`, for units a player commands, has its own thread and wall-clock checks, but no wave unit uses it. And `getTargetTile` refreshes a field with a positive `refreshRate` on wall-clock time, but no field that `getField` makes in v160.8 has one: its only kind, `EnemyCoreField`, has a `refreshRate` of 0. The core's `PositionTarget` has a `refreshRate` of 900, but only a mod or a script makes one.
 
 If a Mindustry build lacks one of the fields or methods `Pathing` reaches, the plugin logs why, and every `reset` is refused with a `-32603` error reply, as for a random source it cannot reach.
 
@@ -163,7 +163,7 @@ The same measurement, `python -m bulwark_mindustry.repeat` with its defaults, wa
 
 Every run of a seed ended at the same tick, on one server or on two. The script's last line was `every pair repeats`.
 
-The integration test `test_two_runs_of_one_seed_match_at_every_step_through_five_waves`, in `test_repeat_integration.py`, runs the same check on every run of the integration tests: two runs of seed 1 on one server, in steps of 60 ticks, must match at every step through five waves. The tests in `test_pathing_integration.py` check the parts of the fix one by one: that no pathfinder thread is left after a reset, that a field asked for between two ticks is complete after the next tick, on Fork and on the largest built-in map, and that a tile change rebuilds the fields, finds their targets again, and waits 6 ticks after the last rebuild.
+The integration test `test_two_runs_of_one_seed_match_at_every_step_through_five_waves`, in `test_repeat_integration.py`, runs the same check on every run of the integration tests: two runs of seed 1 on one server, in steps of 60 ticks, must match at every step through five waves. The tests in `test_pathing_integration.py` check the parts of the fix one by one: that no pathfinder thread is left after a reset, that a field asked for between two ticks is complete after the next tick, on Fork and on the largest built-in map, that a tile change rebuilds the fields, finds their targets again, and waits 6 ticks after the last rebuild, and that a field set up in the tick of a rebuild comes out the same as one set up a tick later, as it does on the game's own thread.
 
 #### A second finding: the next map after a game over
 
