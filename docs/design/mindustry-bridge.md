@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge: the plan
 
-This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step` and the first part of `observe` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
+This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step`, `reset` and its seeding, the first part of `observe` and real construction through `place` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
 
 ## What the bridge is for
 
@@ -151,6 +151,21 @@ Construction is real, not instant. An agent's "place a turret" command asks the 
 
 A strategy tested with instant building could fail in the real game, where building takes time and resources. Real construction rules that out.
 
+This part is built, in the plugin's `Construction` class, and the [protocol reference](../../games/mindustry/protocol.md#place) has the `place` message.
+
+### Who builds on a server with no player
+
+In Mindustry only a unit builds, and a headless server with no player has no unit for the agent's team. So the plugin makes one builder unit for the team and gives it the agent's plans. This rests on Mindustry v160.8's source:
+
+- `ConstructBlock.ConstructBuild.construct` is the one method that moves a construction site's progress and takes its items from the core. Its only caller is `BuilderComp.updateBuildLogic`, part of every unit's update, which works through that unit's queue of build plans. `construct` takes the unit as its builder and reads its team, so a build cannot run without one.
+- `CoreBlock.playerSpawn` makes a unit at the core only for a player, and `UnitComp.update` removes a unit spawned by the core once no player controls it. With no player connected, the agent's team has no unit.
+- The game's own build AI does not take orders. `Logic.update` runs a team's `BaseBuilderAI` only when that team's rules turn on `buildAi`, and it picks its own blocks to plan. A core unit such as `alpha`, `beta` or `gamma` gets `BuilderAI` from its `UnitType.controller` only when `Team.isAI()` is true, which it never is for the rules' default team, the team the agent plays.
+- `Build.beginPlace` only starts a site, and `ConstructBlock.constructFinish` finishes one at once. Calling them straight would skip the cost and the time, so the plugin never does.
+
+So the builder is the unit a player would get: one of the core block's `CoreBlock.unitType`, such as `beta` for `core-foundation`, made at the core the way `CoreBlock.playerSpawn` makes one, except that it is not marked as spawned by the core, so the game keeps it with no player. Its controller is the game's own `BuilderAI`, which flies the unit to the first plan in its queue and holds it in range while `BuilderComp` builds. The plugin sets `onlyAssist`, so the builder never rebuilds the team's broken blocks on its own and builds only what the agent placed. The game's rules then apply as they do for a player's unit: the build speed, the build range, the cost and where a block may go. The plugin makes a new builder when the old one has died, as a player gets a new unit from the core.
+
+Two things differ from a player. The plugin refuses a plan when the core cannot pay what it still needs at the moment it is placed, the whole cost for a new site, where the game would start it and wait for the items. And the builder shoots at enemies in range when it has nothing to build, as `BuilderAI` does, where a player's unit shoots only when the player aims.
+
 ## Capabilities it reports
 
 | Capability | Value |
@@ -175,5 +190,4 @@ With the frame wait removed, the headless server ran about 46,000 game ticks per
 
 ## Open questions
 
-- Which unit builds a structure on a headless server with no player, or whether the plugin starts construction directly.
 - Whether the same seed and the same actions give the same run.

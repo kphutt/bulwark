@@ -50,6 +50,9 @@ MODES = ("survival", "attack", "sandbox")
 DEFAULT_MODE = "survival"
 """The mode a reset uses when its settings name none. Reset.DEFAULT_MODE must match."""
 
+MAX_COORDINATE = 32_767
+"""The largest tile coordinate place takes. Construction.MAX_COORDINATE must match."""
+
 DEFAULT_TIMEOUT_SECONDS = 10.0
 _RECV_CHUNK_BYTES = 1 << 20
 
@@ -166,6 +169,14 @@ class ResetResult:
     seed: int
     settings: dict[str, Any]
     observation: Observation
+
+
+@dataclass(frozen=True)
+class PlaceResult:
+    """The place reply: whether the game took the plan, and the reason when it did not."""
+
+    accepted: bool
+    reason: str | None
 
 
 class BridgeClient:
@@ -293,6 +304,17 @@ class BridgeClient:
             params["settings"] = dict(settings)
         return parse_reset_result(self.call("reset", params))
 
+    def place(self, block: str, x: int, y: int, rotation: int) -> PlaceResult:
+        """Ask the game to build `block` at tile (x, y), facing `rotation`, under its normal rules.
+
+        It runs no ticks. An accepted plan is only queued: the team's builder builds it during
+        later steps, and the core pays for it as it goes. A plan the game would not build comes
+        back with accepted False and a reason. A bad param, such as an unknown block, raises
+        RemoteError with INVALID_PARAMS, and so does no map, with NO_GAME.
+        """
+        params = {"block": block, "x": x, "y": y, "rotation": rotation}
+        return parse_place_result(self.call("place", params))
+
     def _read_exactly(self, count: int) -> bytes:
         chunks: list[bytes] = []
         remaining = count
@@ -356,6 +378,35 @@ def parse_reset_result(result: Any) -> ResetResult:
             f"the reset result's observation must be at tick 0, got tick {observation.tick}"
         )
     return ResetResult(map=map_name, seed=seed, settings=dict(settings), observation=observation)
+
+
+def parse_place_result(result: Any) -> PlaceResult:
+    """Return the place result, or raise ProtocolError if it is malformed.
+
+    An accepted plan has the one member accepted, set to true. A refused one has accepted, set to
+    false, then a non-empty reason, in that order.
+    """
+    if not isinstance(result, dict):
+        raise envelope.ProtocolError(f"the place result must be an object, got {result!r}")
+    accepted = result.get("accepted")
+    if not isinstance(accepted, bool):
+        raise envelope.ProtocolError(
+            f"the place result's accepted must be true or false, got {accepted!r}"
+        )
+    expected = ("accepted",) if accepted else ("accepted", "reason")
+    if tuple(result) != expected:
+        raise envelope.ProtocolError(
+            f"the place result must have the members {', '.join(expected)}, in that order, "
+            f"got {result!r}"
+        )
+    if accepted:
+        return PlaceResult(accepted=True, reason=None)
+    reason = result["reason"]
+    if not isinstance(reason, str) or not reason:
+        raise envelope.ProtocolError(
+            f"the place result's reason must be a non-empty string, got {reason!r}"
+        )
+    return PlaceResult(accepted=False, reason=reason)
 
 
 def _fail(where: str, rule: str, value: Any) -> envelope.ProtocolError:
