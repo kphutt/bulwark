@@ -230,7 +230,7 @@ BAD_RESULTS: list[tuple[str, Any, str]] = [
     ("float countdown", change(("wave", "countdown_ticks"), 7.5), "countdown_ticks must be"),
     ("counting as a number", change(("wave", "counting"), 1), "counting must be true or false"),
     ("no coming", remove(("wave", "coming")), "wave must be an object with"),
-    ("coming not a list", change(("wave", "coming"), {}), "wave coming must be an array"),
+    ("coming not a list", change(("wave", "coming"), {}), "coming must be an array, got"),
     (
         "nine coming",
         change(("wave", "coming"), coming(1)[:9]),
@@ -323,6 +323,13 @@ def test_buildings_out_of_tile_order_are_refused(result: dict[str, Any]) -> None
         client.parse_observation(result)
 
 
+def test_units_on_one_spot_sort_by_type_before_team() -> None:
+    result = sample()
+    result["units"][1]["team"] = "sharded"
+    units = client.parse_observation(result).units
+    assert [(u.type, u.team) for u in units[1:3]] == [("dagger", "sharded"), ("flare", "crux")]
+
+
 def test_units_may_stand_off_the_map_and_between_tiles() -> None:
     # A flyer spawns at the map's edge and a unit can stray past it, so x and y can be below 0.
     unit = client.parse_observation(sample()).units[0]
@@ -364,12 +371,10 @@ def enemies(*pairs: tuple[str, str]) -> dict[str, Any]:
     return result
 
 
-def test_enemies_of_one_type_on_two_teams_read() -> None:
-    wave = client.parse_observation(enemies(("dagger", "crux"), ("dagger", "sharded"))).wave
-    assert [(e.type, e.team) for e in wave.coming[0].enemies] == [
-        ("dagger", "crux"),
-        ("dagger", "sharded"),
-    ]
+def test_enemies_sort_by_type_before_team() -> None:
+    pairs = [("dagger", "crux"), ("dagger", "sharded"), ("flare", "crux")]
+    wave = client.parse_observation(enemies(*pairs)).wave
+    assert [(e.type, e.team) for e in wave.coming[0].enemies] == pairs
 
 
 @pytest.mark.parametrize(
