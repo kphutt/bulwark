@@ -1,8 +1,8 @@
 """Run folders and run records (decision 0004).
 
 Each run gets its own folder under `runs/`, named by the run id. The folder holds `run.json`, the
-run record, and `code.diff` when the working tree had uncommitted changes. The event log is not
-here yet.
+run record, and `code.diff` when the working tree had uncommitted changes. The event log is in
+`bulwark_core.events`.
 """
 
 import hashlib
