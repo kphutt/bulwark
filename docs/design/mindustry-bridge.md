@@ -43,7 +43,7 @@ This part is built, in the plugin's `Clock` class, and the [protocol reference](
 So the clock does three things.
 
 1. It replaces `Core.graphics` with a `MockGraphics` whose delta time is always 1/60 s. Every tick adds exactly 1 to `GameState.tick`, and `Time.delta` is exactly 1, however long the frame took. The frame count and frame rate still come from the app's own graphics, because `EntityGroup` and the server's `status` command read them.
-2. It is the first listener of every frame, ahead of `AsyncCore.begin` and `Logic`. When a step has a tick left to run, it sets the state to `playing`, and otherwise to `paused`, whenever a map is loaded. So the game never runs a tick outside a step, whatever else unpaused it.
+2. It is the first listener of every frame, ahead of `AsyncCore.begin` and `Logic`. When a step has a tick left to run, it sets the state to `playing`, and otherwise to `paused`, whenever a map is loaded. It sets the same state again from a `Trigger.update` handler, because `Logic.update` fires that trigger before it checks the pause and `ServerControl`'s auto-pause sets the state there. So the game never runs a tick outside a step, whatever else unpaused it.
 3. While a step runs, it sets `renderInterval` to 0, so the main loop runs frames back to back. It puts the 1/60 s wait back when the step ends, so a paused server does not spin a CPU core.
 
 The bridge serves the step's reply at the end of the frame whose update ran the last tick, and pauses the game there, before any other code sees it running.

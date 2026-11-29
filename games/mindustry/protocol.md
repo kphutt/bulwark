@@ -228,4 +228,4 @@ The reply comes once every tick has run. Until then, the plugin serves no later 
 `step` adds two bridge-specific error codes:
 
 - `-32000`, no game: no map is loaded, so there is nothing to step. No ticks run.
-- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there, and the game is paused.
+- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`.

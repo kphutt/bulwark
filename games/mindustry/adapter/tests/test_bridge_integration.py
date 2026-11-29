@@ -401,6 +401,24 @@ def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> No
     assert client.parse_step_result(second.result) == before + 1001
 
 
+def test_steps_still_run_with_auto_pause_on(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    # With autoPause on and no player online, ServerControl pauses the game in every frame, from
+    # a Trigger.update handler that runs inside Logic.update. Only the clock's own Trigger.update
+    # hold sets playing again before Logic.update checks the pause.
+    console(mindustry_server, "config autoPause true")
+    try:
+        # The console reads commands on its own thread, so give it a moment to apply the setting.
+        time.sleep(0.5)
+        first = bridge.step(1)
+        second = bridge.step(120)
+        assert second - first == 120
+    finally:
+        console(mindustry_server, "config autoPause false")
+        time.sleep(0.5)
+
+
 def wait_for_no_game(bridge: BridgeClient) -> None:
     """Step until the plugin answers no game, as it does once the map has stopped."""
     deadline = time.monotonic() + 30
