@@ -16,7 +16,7 @@ from bulwark_core.adapter import (
     Seeded,
     StepResult,
 )
-from bulwark_core.events import Entry, EventLogWriter, read_events
+from bulwark_core.events import Entry, EventLogWriter, Score, read_events
 from bulwark_core.loop import (
     Agent,
     CannotPauseError,
@@ -26,6 +26,7 @@ from bulwark_core.loop import (
     run_episode,
 )
 from bulwark_core.runs import Distribution, read_run
+from bulwark_core.scoring import Direction, Scorer, ScoreSpec
 
 RUN = "20261129-120000-abc123"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -119,6 +120,34 @@ class Scripted:
         return [b"act " + observation]
 
 
+class Counter:
+    """A fake scorer: the step number at the end of an observation, and the observation's length.
+
+    The step number is better higher, and the length better lower. `fail` makes `score` raise.
+    """
+
+    def __init__(self) -> None:
+        self.seen: list[bytes] = []
+        self.fail = False
+
+    def scores(self) -> Sequence[ScoreSpec]:
+        return [ScoreSpec("step", Direction.HIGHER), ScoreSpec("length", Direction.LOWER)]
+
+    def score(self, observation: bytes) -> Sequence[int | float]:
+        self.seen.append(observation)
+        if self.fail:
+            raise RuntimeError("score broke")
+        return [int(observation.split()[-1]), float(len(observation))]
+
+
+def scored(observation: bytes) -> tuple[Score, ...]:
+    """The scores Counter gives an observation."""
+    return (
+        Score("step", Direction.HIGHER, int(observation.split()[-1])),
+        Score("length", Direction.LOWER, float(len(observation))),
+    )
+
+
 def recording(tmp_path: Path, **extra: Any) -> Recording:
     values: dict[str, Any] = {"run": RUN, "clock": lambda: 0.0, **extra}
     return Recording(
@@ -137,10 +166,12 @@ def play(
     agent: Agent | None = None,
     settings: LoopSettings | None = None,
     record: Recording | None = None,
+    scorer: Scorer | None = None,
 ) -> Episode:
     return run_episode(
         game,
         agent if agent is not None else Scripted(),
+        scorer=scorer if scorer is not None else Counter(),
         map="map-a",
         seed=7,
         settings={"speed": 2},
@@ -199,6 +230,7 @@ def test_the_loop_runs_a_fake_adapter_until_the_episode_ends() -> None:
         steps=30,
         decisions=3,
         settings={"level": 1, "speed": 2},
+        scores=scored(b"final 25"),
     )
     assert agent.seen == [b"at 0", b"at 10", b"at 20"]
     assert game.calls == [
@@ -509,3 +541,133 @@ def test_a_recorded_run_gets_a_new_run_id_when_none_is_given(tmp_path: Path) -> 
 
 def test_a_run_that_is_not_recorded_has_no_folder() -> None:
     assert play(FakeGame(ends_at=10)).folder is None
+
+
+# ---- scoring a run ----
+
+
+def test_the_loop_scores_the_final_observation_once(tmp_path: Path) -> None:
+    scorer = Counter()
+    episode = play(FakeGame(ends_at=15), record=recording(tmp_path), scorer=scorer)
+    assert scorer.seen == [b"final 15"]
+    assert episode.scores == scored(b"final 15")
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.scores, end.outcome) == ("done", scored(b"final 15"), Outcome.WIN)
+
+
+@pytest.mark.parametrize("outcome", [Outcome.LOSS, None])
+def test_a_done_end_logs_the_outcome_the_step_gave(tmp_path: Path, outcome: Outcome | None) -> None:
+    play(FakeGame(ends_at=10, outcome=outcome), record=recording(tmp_path))
+    assert read_events(tmp_path / "runs" / RUN).entries[-1].outcome is outcome
+
+
+def test_with_no_final_observation_the_loop_scores_the_last_one_it_logged(tmp_path: Path) -> None:
+    scorer = Counter()
+    game = FakeGame(ends_at=25, outcome=Outcome.LOSS, final=False)
+    episode = play(game, record=recording(tmp_path), scorer=scorer)
+    assert scorer.seen == [b"at 20"]
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.scores, end.outcome) == (scored(b"at 20"), Outcome.LOSS)
+    assert episode.scores == scored(b"at 20")
+
+
+def test_an_episode_that_ended_between_calls_scores_the_last_observation(tmp_path: Path) -> None:
+    game = FakeGame()
+    game.gone_at = 20
+    episode = play(game, record=recording(tmp_path))
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.scores, end.outcome) == ("done", scored(b"at 10"), None)
+    assert episode.scores == scored(b"at 10")
+
+
+def test_a_run_stopped_at_max_steps_logs_its_scores_and_no_outcome(tmp_path: Path) -> None:
+    settings = LoopSettings(steps_per_decision=10, max_steps=20)
+    episode = play(FakeGame(), settings=settings, record=recording(tmp_path))
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.scores, end.outcome) == ("stopped", scored(b"at 20"), None)
+    assert episode.scores == scored(b"at 20")
+
+
+def test_an_interrupt_logs_the_scores_of_the_last_observation(tmp_path: Path) -> None:
+    class Later:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, observation: bytes) -> Sequence[bytes]:
+            self.calls += 1
+            if self.calls == 3:
+                raise KeyboardInterrupt
+            return []
+
+    with pytest.raises(KeyboardInterrupt):
+        play(FakeGame(), Later(), record=recording(tmp_path))
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.scores, end.outcome) == ("stopped", scored(b"at 20"), None)
+
+
+def test_an_interrupt_whose_scorer_fails_leaves_the_log_incomplete(tmp_path: Path) -> None:
+    class Interrupted:
+        def decide(self, observation: bytes) -> Sequence[bytes]:
+            raise KeyboardInterrupt
+
+    scorer = Counter()
+    scorer.fail = True
+    with pytest.raises(KeyboardInterrupt):
+        play(FakeGame(), Interrupted(), record=recording(tmp_path), scorer=scorer)
+    log = read_events(tmp_path / "runs" / RUN)
+    assert not log.complete
+    assert kinds(log.entries) == ["reset", "observation"]
+
+
+def test_an_error_end_holds_no_scores_and_the_scorer_is_not_called(tmp_path: Path) -> None:
+    game = FakeGame()
+    game.fail = "step"
+    scorer = Counter()
+    with pytest.raises(RuntimeError):
+        play(game, record=recording(tmp_path), scorer=scorer)
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.scores, end.outcome) == ("error", None, None)
+    assert scorer.seen == []
+
+
+def test_a_scorer_that_fails_ends_the_run_with_an_error(tmp_path: Path) -> None:
+    scorer = Counter()
+    scorer.fail = True
+    with pytest.raises(RuntimeError, match="score broke"):
+        play(FakeGame(ends_at=10), record=recording(tmp_path), scorer=scorer)
+    end = read_events(tmp_path / "runs" / RUN).entries[-1]
+    assert (end.reason, end.message) == ("error", "RuntimeError: score broke")
+
+
+class Wrong(Counter):
+    """A fake scorer whose values do not fit its list of scores."""
+
+    def score(self, observation: bytes) -> Sequence[int | float]:
+        return [1]
+
+
+def test_a_scorer_with_the_wrong_number_of_values_ends_the_run_with_an_error(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="gave 1 values for 2 scores"):
+        play(FakeGame(ends_at=10), record=recording(tmp_path), scorer=Wrong())
+    assert read_events(tmp_path / "runs" / RUN).entries[-1].reason == "error"
+
+
+class Duplicate(Counter):
+    def scores(self) -> Sequence[ScoreSpec]:
+        return [ScoreSpec("step", Direction.HIGHER), ScoreSpec("step", Direction.LOWER)]
+
+
+def test_a_scorer_whose_list_the_log_cannot_hold_is_refused_before_reset(tmp_path: Path) -> None:
+    game = FakeGame(ends_at=10)
+    with pytest.raises(ValueError, match="two scores are named 'step'"):
+        play(game, record=recording(tmp_path), scorer=Duplicate())
+    assert game.methods() == ["capabilities"]
+    assert not (tmp_path / "runs").exists()
+
+
+def test_a_run_that_is_not_recorded_still_has_scores() -> None:
+    episode = play(FakeGame(ends_at=10))
+    assert episode.folder is None
+    assert episode.scores == scored(b"final 10")

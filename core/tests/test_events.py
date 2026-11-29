@@ -13,14 +13,17 @@ import pytest
 
 from bulwark_core.events import (
     ActionResult,
+    Direction,
     EventLogError,
     EventLogWriter,
+    Score,
     UnknownEventsFormatError,
     read_events,
 )
 
 RUN = "20261128-213455-3fa9c1"
 LIMIT = 1_048_576  # written out, so a changed constant in the code fails the tests
+SCORES = (Score("waves", Direction.HIGHER, 3),)  # a done or stopped end must hold scores
 
 
 def folder_for(tmp_path: Path) -> Path:
@@ -53,7 +56,7 @@ def test_entries_read_back_in_the_order_written(tmp_path: Path) -> None:
         log.results([ActionResult("accepted"), ActionResult("refused", "Not enough copper.")])
         log.step(60)
         log.step(5)
-        log.end("stopped", "limit reached")
+        log.end("stopped", "limit reached", scores=SCORES)
     result = read_events(folder)
     assert result.run == RUN
     assert result.complete
@@ -79,14 +82,15 @@ def test_the_written_file_matches_the_decision_example(tmp_path: Path) -> None:
         log.observation(b'{"wave":1}')
         log.actions([b"a"])
         log.results([ActionResult("refused", None)])
-        log.end("done")
+        log.end("done", scores=SCORES)
     assert (folder / "events.jsonl").read_bytes() == (
-        b'{"format":"bulwark-events/1","run":"20261128-213455-3fa9c1"}\n'
+        b'{"format":"bulwark-events/2","run":"20261128-213455-3fa9c1"}\n'
         b'{"seq":0,"step":0,"t":0.5,"kind":"reset"}\n'
         b'{"seq":1,"step":0,"t":1.0,"kind":"observation","data":{"text":"{\\"wave\\":1}"}}\n'
         b'{"seq":2,"step":0,"t":1.5,"kind":"actions","data":[{"text":"a"}]}\n'
         b'{"seq":3,"step":0,"t":2.0,"kind":"results","results":[{"status":"refused","reason":null}]}\n'
-        b'{"seq":4,"step":0,"t":2.5,"kind":"end","reason":"done","message":null}\n'
+        b'{"seq":4,"step":0,"t":2.5,"kind":"end","reason":"done","message":null,'
+        b'"scores":[{"name":"waves","direction":"higher","value":3}],"outcome":null}\n'
     )
 
 
@@ -101,7 +105,7 @@ def test_an_append_never_changes_earlier_bytes(tmp_path: Path) -> None:
     snapshots.append(path.read_bytes())
     log.step(1)
     snapshots.append(path.read_bytes())
-    log.end("done")
+    log.end("done", scores=SCORES)
     snapshots.append(path.read_bytes())
     for small, big in itertools.pairwise(snapshots):
         assert big.startswith(small)
@@ -287,8 +291,10 @@ def test_step_count_follows_the_entries(tmp_path: Path) -> None:
 def test_unknown_versions_and_foreign_formats_are_refused(tmp_path: Path) -> None:
     folder = folder_for(tmp_path)
     path = folder / "events.jsonl"
-    path.write_bytes(b'{"format":"bulwark-events/2","run":"' + RUN.encode() + b'"}\n')
-    with pytest.raises(UnknownEventsFormatError, match=r"unknown version.*bulwark-events/1"):
+    path.write_bytes(b'{"format":"bulwark-events/3","run":"' + RUN.encode() + b'"}\n')
+    with pytest.raises(
+        UnknownEventsFormatError, match=r"unknown version.*bulwark-events/1, bulwark-events/2\."
+    ):
         read_events(folder)
     for value in ("bulwark-run/1", "other/1", "bulwark-events/", "bulwark-events/\u0661", 5):
         path.write_bytes(json.dumps({"format": value, "run": RUN}).encode() + b"\n")
@@ -323,7 +329,7 @@ def test_a_refusal_with_no_reason_reads_back_and_non_ascii_text_is_written_raw(
         log.observation("café".encode())
         log.actions([b"a", b"b"])
         log.results([ActionResult("refused"), ActionResult("accepted")])
-        log.end("done", "fin ✓")
+        log.end("done", "fin ✓", scores=SCORES)
     assert "café".encode() in (folder / "events.jsonl").read_bytes()
     assert "fin ✓".encode() in (folder / "events.jsonl").read_bytes()
     entries = read_events(folder).entries
@@ -335,7 +341,7 @@ def test_the_records_are_frozen(tmp_path: Path) -> None:
     folder = folder_for(tmp_path)
     with EventLogWriter(folder) as log:
         log.reset()
-        log.end("done")
+        log.end("done", scores=SCORES)
     result = read_events(folder)
     targets: list[Any] = [result, result.entries[0], ActionResult("accepted")]
     for target in targets:
@@ -381,7 +387,7 @@ def test_data_is_flushed_before_each_fsync(tmp_path: Path, monkeypatch: pytest.M
     log = EventLogWriter(folder)
     log.observation(big)
     assert [size for size, _ in seen] == [1_048_577]  # the blob, fully written, then synced
-    log.end("done")
+    log.end("done", scores=SCORES)
     assert len(seen) == 2
     assert seen[1][0] == (folder / "events.jsonl").stat().st_size
 
@@ -390,7 +396,7 @@ def test_fields_a_kind_does_not_have_are_none(tmp_path: Path) -> None:
     folder = folder_for(tmp_path)
     with EventLogWriter(folder) as log:
         log.reset()
-        log.end("done")
+        log.end("done", scores=SCORES)
     first, last = read_events(folder).entries
     for field in ("data", "actions", "results", "count", "reason", "message"):
         assert getattr(first, field) is None

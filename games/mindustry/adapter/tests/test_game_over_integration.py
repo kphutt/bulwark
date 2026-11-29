@@ -22,6 +22,7 @@ from bulwark_core.loop import LoopSettings, run_episode
 from bulwark_mindustry import adapter, client, server
 from bulwark_mindustry.adapter import MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
+from bulwark_mindustry.scoring import MindustryScorer
 
 from .conftest import RunningServer
 from .test_bridge_integration import console, run_script
@@ -285,6 +286,7 @@ def test_the_core_loop_runs_until_the_core_falls_and_reports_the_loss(
             episode = run_episode(
                 mindustry,
                 Saboteur(mindustry_server),
+                scorer=MindustryScorer(),
                 map=MAP,
                 seed=0,
                 settings={},
@@ -298,5 +300,10 @@ def test_the_core_loop_runs_until_the_core_falls_and_reports_the_loss(
             final = json.loads(episode.final_observation)
             assert final["tick"] == FALL_AFTER_TICKS
             assert final["core"] is None
+            # Scored on the real final observation: no wave has run, and no core is left.
+            assert [(s.name, s.value) for s in episode.scores] == [
+                ("waves_survived", 0),
+                ("core_health", 0.0),
+            ]
         finally:
             bridge.call("reset", {"map": MAP, "seed": 0})

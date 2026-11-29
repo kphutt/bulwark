@@ -9,8 +9,10 @@ loop" sets out. Each decision is one pass of:
     observation = result.observation if result.ended else adapter.observe()
 
 The loop runs a game that can pause only. It stops when the episode ends, or when it has asked
-for `max_steps` steps. Given a `Recording`, it writes the run folder as decision 0004 sets: the
-run record once `reset` returns, then one event log entry per call.
+for `max_steps` steps. It then scores the last observation it logged with the pack's scorer, as
+decision 0007 sets. Given a `Recording`, it writes the run folder as decision 0004 sets: the run
+record once `reset` returns, then one event log entry per call, and the scores and the outcome in
+the `end` entry.
 """
 
 import contextlib
@@ -22,8 +24,9 @@ from types import MappingProxyType
 from typing import Any, Protocol
 
 from bulwark_core.adapter import Adapter, EpisodeEndedError, Outcome
-from bulwark_core.events import ActionResult, EventLogWriter
+from bulwark_core.events import ActionResult, EventLogWriter, Score
 from bulwark_core.runs import Distribution, new_run_id, start_run
+from bulwark_core.scoring import Scorer, ScoreSpec, check_specs, score_observation
 
 __all__ = [
     "Agent",
@@ -105,7 +108,9 @@ class Episode:
     `outcome` and `final_observation` are what the ending step reported, or None when it gave
     none or the loop stopped the run. `steps` counts the steps the loop asked for. A step that
     ended the episode may have run fewer, so on such a run this can count more than ran.
-    `settings` are the adapter's resolved settings. `folder` is the run folder when recorded.
+    `settings` are the adapter's resolved settings. `scores` are the scores of the last observation
+    the loop logged: the final one when the ending step gave one. `folder` is the run folder when
+    recorded.
     """
 
     ended: bool
@@ -114,7 +119,20 @@ class Episode:
     steps: int
     decisions: int
     settings: Mapping[str, Any]
+    scores: tuple[Score, ...]
     folder: Path | None = None
+
+
+class _Scoring:
+    """The pack's scorer, its checked list of scores, and the last observation the loop logged."""
+
+    def __init__(self, scorer: Scorer, specs: tuple[ScoreSpec, ...], first: bytes) -> None:
+        self.scorer = scorer
+        self.specs = specs
+        self.last = first
+
+    def scores(self) -> tuple[Score, ...]:
+        return score_observation(self.specs, self.scorer, self.last)
 
 
 class _NoLog:
@@ -135,7 +153,14 @@ class _NoLog:
     def step(self, count: int) -> None:
         pass
 
-    def end(self, reason: str, message: str | None = None) -> None:
+    def end(
+        self,
+        reason: str,
+        message: str | None = None,
+        *,
+        scores: Sequence[Score] | None = None,
+        outcome: Outcome | None = None,
+    ) -> None:
         pass
 
     def close(self) -> None:
@@ -146,6 +171,7 @@ def run_episode(
     adapter: Adapter,
     agent: Agent,
     *,
+    scorer: Scorer,
     map: str,
     seed: int,
     settings: Mapping[str, Any],
@@ -154,16 +180,22 @@ def run_episode(
 ) -> Episode:
     """Run one episode, from `reset` until it ends or reaches `loop.max_steps`, and return it.
 
-    Raises CannotPauseError, before `reset`, if the adapter reports that the game cannot pause.
-    An error from the adapter or the agent ends a recorded run with the reason `error`, and an
-    interrupt ends it with `stopped`. The loop then raises the error again.
+    `scorer` is the pack's scorer. The loop checks its list of scores before `reset`, and scores
+    the last observation it logged once the run ends or stops.
+
+    Raises CannotPauseError, before `reset`, if the adapter reports that the game cannot pause,
+    and ValueError, before `reset` too, if the scorer's list of scores is not one the log can
+    hold. An error from the adapter, the agent or the scorer ends a recorded run with the reason
+    `error`, and an interrupt ends it with `stopped`. The loop then raises the error again.
     """
     if not adapter.capabilities().can_pause:
         raise CannotPauseError(
             "the game cannot pause, so a step's count may not be the steps that ran; the loop "
             "runs only a game that waits between calls"
         )
+    specs = check_specs(scorer.scores())
     first = adapter.reset(map, seed, settings)
+    scoring = _Scoring(scorer, specs, first.observation)
     log: EventLogWriter | _NoLog = _NoLog()
     folder: Path | None = None
     if record is not None:
@@ -185,12 +217,12 @@ def run_episode(
         )
         log = EventLogWriter(folder, clock=record.clock)
     try:
-        episode = _play(adapter, agent, first.observation, loop, log)
+        episode = _play(adapter, agent, scoring, loop, log)
     except KeyboardInterrupt:
-        _end_quietly(log, "stopped", "a person stopped the run")
+        _end_quietly(log, "stopped", "a person stopped the run", scoring)
         raise
     except BaseException as error:
-        _end_quietly(log, "error", _describe(error))
+        _end_quietly(log, "error", _describe(error), None)
         raise
     finally:
         log.close()
@@ -201,6 +233,7 @@ def run_episode(
         steps=episode.steps,
         decisions=episode.decisions,
         settings=MappingProxyType(dict(first.settings)),
+        scores=episode.scores,
         folder=folder,
     )
 
@@ -212,23 +245,28 @@ class _Played:
     final_observation: bytes | None
     steps: int
     decisions: int
+    scores: tuple[Score, ...]
 
 
 def _play(
     adapter: Adapter,
     agent: Agent,
-    observation: bytes,
+    scoring: _Scoring,
     loop: LoopSettings,
     log: EventLogWriter | _NoLog,
 ) -> _Played:
+    observation = scoring.last
     log.reset()
     log.observation(observation)
     steps = 0
     decisions = 0
     while True:
         if loop.max_steps is not None and steps >= loop.max_steps:
-            log.end("stopped", f"the run reached its limit of {loop.max_steps} steps")
-            return _Played(False, None, None, steps, decisions)
+            scores = scoring.scores()
+            log.end(
+                "stopped", f"the run reached its limit of {loop.max_steps} steps", scores=scores
+            )
+            return _Played(False, None, None, steps, decisions, scores)
         actions = _actions(agent.decide(observation))
         decisions += 1
         count = loop.steps_per_decision
@@ -249,14 +287,18 @@ def _play(
             if not result.ended:
                 observation = adapter.observe()
                 log.observation(observation)
+                scoring.last = observation
                 continue
         except EpisodeEndedError:
-            log.end("done", "the episode ended between two calls")
-            return _Played(True, None, None, steps, decisions)
+            scores = scoring.scores()
+            log.end("done", "the episode ended between two calls", scores=scores, outcome=None)
+            return _Played(True, None, None, steps, decisions, scores)
         if result.observation is not None:
             log.observation(result.observation)
-        log.end("done", None)
-        return _Played(True, result.outcome, result.observation, steps, decisions)
+            scoring.last = result.observation
+        scores = scoring.scores()
+        log.end("done", None, scores=scores, outcome=result.outcome)
+        return _Played(True, result.outcome, result.observation, steps, decisions, scores)
 
 
 def _actions(actions: Sequence[bytes]) -> list[bytes]:
@@ -275,11 +317,16 @@ def _describe(error: BaseException) -> str:
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
-def _end_quietly(log: EventLogWriter | _NoLog, reason: str, message: str) -> None:
+def _end_quietly(
+    log: EventLogWriter | _NoLog, reason: str, message: str, scoring: _Scoring | None
+) -> None:
     """End the log after a failure, if it still can be. The first error is the one that counts.
 
-    A log a failed write closed refuses the end, and a log whose clock failed cannot time it. Either
-    way the end is left out, the log reads as incomplete, and the loop raises the first error.
+    A stopped end holds the scores of the last logged observation, so `scoring` is given for it,
+    and None for an error end, which holds none. A log a failed write closed refuses the end, a
+    log whose clock failed cannot time it, and a scorer that fails gives no scores. Each way the
+    end is left out, the log reads as incomplete, and the loop raises the first error.
     """
     with contextlib.suppress(Exception):
-        log.end(reason, message)
+        scores = scoring.scores() if scoring is not None else None
+        log.end(reason, message, scores=scores)
