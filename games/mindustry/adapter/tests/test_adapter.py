@@ -47,6 +47,8 @@ class FakeGame:
 
     `errors` queues an error for the next call of a method. `outcomes` queues the result of the
     next place, remove or rotate. `change_map` acts like the server loading its next map by itself.
+    `game_over_at` is the tick the game ends in, if it does: a step stops there and reports the
+    game over, and a step after it runs no ticks, as the plugin's do.
     """
 
     def __init__(self) -> None:
@@ -55,6 +57,7 @@ class FakeGame:
         self.errors: dict[str, list[BaseException]] = {}
         self.outcomes: list[dict[str, Any]] = []
         self.step_overrun = 0
+        self.game_over_at: int | None = None
         self.closed = False
 
     def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
@@ -65,6 +68,7 @@ class FakeGame:
         if method == "reset":
             assert params is not None
             self.tick = 0
+            self.game_over_at = None
             mode = params.get("settings", {}).get("mode", "survival")
             return {
                 "map": params["map"],
@@ -74,8 +78,12 @@ class FakeGame:
             }
         if method == "step":
             assert params is not None
-            self.tick += params["ticks"] + self.step_overrun
-            return {"tick": self.tick}
+            target = self.tick + params["ticks"] + self.step_overrun
+            over = self.game_over_at is not None and target >= self.game_over_at
+            if self.game_over_at is not None and over:
+                target = max(self.tick, self.game_over_at)
+            self.tick = target
+            return {"tick": self.tick, "game_over": over, "winner": "crux" if over else None}
         if method == "observe":
             return observation(self.tick)
         assert method in ("place", "remove", "rotate"), method
@@ -321,6 +329,73 @@ def test_a_broken_connection_raises_and_ends_the_episode(
         started.observe()
     with pytest.raises(EpisodeEndedError):
         started.observe()
+
+
+# ---- a game over ----
+
+
+def test_a_game_over_part_way_through_a_step_reports_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 40
+    assert started.step(100) == StepResult(ended=True)
+    assert game.tick == 40
+
+
+def test_a_game_over_in_a_steps_last_tick_reports_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # The tick is the one the adapter expects, so only the game over flag can end the episode.
+    game.game_over_at = 100
+    assert started.step(100) == StepResult(ended=True)
+
+
+def test_a_step_after_the_game_ended_between_calls_reports_ended(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # A game over in a paused frame, such as from the server's console, comes in no step. The
+    # next step runs no ticks and reports it.
+    started.step(100)
+    game.game_over_at = 100
+    assert started.step(50) == StepResult(ended=True)
+    assert game.tick == 100
+
+
+def test_a_game_over_part_way_through_a_split_step_stops_the_split(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = client.MAX_STEP_TICKS
+    assert started.step(3 * client.MAX_STEP_TICKS) == StepResult(ended=True)
+    assert game.methods() == ["step"]
+
+
+def test_once_the_game_is_over_the_adapter_asks_the_bridge_nothing_more(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    started.step(10)
+    game.calls.clear()
+    assert started.step(10) == StepResult(ended=True)
+    with pytest.raises(EpisodeEndedError):
+        started.observe()
+    with pytest.raises(EpisodeEndedError):
+        started.act([])
+    assert game.calls == []
+
+
+def test_a_reset_after_a_game_over_starts_a_new_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.game_over_at = 10
+    assert started.step(10).ended
+    started.reset("Fork", 7, {})
+    assert started.step(10) == StepResult(ended=False)
+
+
+def test_a_malformed_step_reply_raises(started: MindustryAdapter, game: FakeGame) -> None:
+    game.call = lambda method, params=None: {"tick": 10}  # type: ignore[method-assign]
+    with pytest.raises(envelope.ProtocolError, match="step result"):
+        started.step(10)
 
 
 # ---- an episode that ends between calls ----

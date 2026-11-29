@@ -48,10 +48,10 @@ class _BridgeThatAnswers:
     def __init__(self, codes: list[int]) -> None:
         self.codes = list(codes)
 
-    def step(self, ticks: int) -> int:
+    def step(self, ticks: int) -> client.StepReply:
         if self.codes:
             raise client.RemoteError(1, envelope.ErrorObject(self.codes.pop(0), "not ready", None))
-        return ticks
+        return client.StepReply(tick=ticks, game_over=False, winner=None)
 
 
 def test_wait_for_a_step_waits_through_no_game_and_a_map_that_ends_under_it() -> None:

@@ -91,7 +91,7 @@ An episode can also end between two calls. The proof found that too: after a gam
 - `observe` and `act` raise `EpisodeEndedError` when the episode has ended since the last step.
 - `step` returns a result that says the episode ended.
 
-The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0.
+The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step, before the server's timer can load another map.
 
 How the episode ended, such as a win or a loss, is not in the interface yet. It belongs with the outcome and the scores.
 
@@ -109,7 +109,7 @@ Seeded has three values because the plan said yes, and the measurement said no. 
 
 A game that can pause runs in turns: observe, decide, act, step. A game that cannot pause runs in real time, and the agent acts while the game moves on. The core must support both, so it never assumes a game can pause.
 
-The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 46,000 ticks per second, and sends full state.
+The sketch had two more capabilities: unthrottled, for a game that runs ticks back to back, and the observation kind, full state or screen pixels. Nothing in the core reads either yet, so they are not in the interface. Mindustry is unthrottled, at about 46,000 ticks per second with the wave timer on and 86,912 with it off, and sends full state.
 
 ## Grey areas, and where they sit for now
 

@@ -127,6 +127,8 @@ The field made early is only a test, not a fix. `Pathfinder` rebuilds its fields
 
 When the core falls, the server's own game over handler, `ServerControl.gameOverListener`, loads the next map after `roundExtraTime` seconds of wall-clock time, 12 by default. The game keeps running in its game over state until then. In the control runs, the observations of seeds 2 and 3 stayed the same after the core fell, but each run stopped at a different tick, when that timer fired. If the timer fires during a step, the step ends with the `-32001` map ended error. If it fires between two steps, the next step runs on the new map with no error at all, and the only sign is that its `tick` starts again near 0. The script checks each step's tick and ends the run there. An agent that steps on after its core falls needs the same check, until the bridge stops the server from changing maps by itself.
 
+Since then, the step reply says when the game is over, and a step stops at the tick the game ended in, as the protocol reference's [When the game ends](../../games/mindustry/protocol.md#when-the-game-ends) sets out. So a run ends at the game over, at a tick that does not depend on the timer. The timer still loads the next map later, and row BW-58 turns it off.
+
 #### What a run can rely on
 
 - A reset gave the same first observation in every pair, on one server or on two.
@@ -232,7 +234,9 @@ The first milestone proves the bridge end to end, before anything else is built 
 
 ## Measured speed
 
-With the frame wait removed, the headless server ran about 46,000 game ticks per second of wall-clock time. That is the median of 9 runs of 10,000 ticks each, on the built-in map Fork, after a 2,000-tick warm-up step. The nine runs ranged from 27,000 to 49,000. The machine had an AMD Ryzen 7 7800X3D 8-Core Processor with 16 logical cores, and ran Windows 11 (10.0.26300). One tick is 1/60 of a second of game time, so this is about 770 times real time. Reproduce it with `mise exec -- uv run python -m bulwark_mindustry.benchmark`. The run added no units or buildings, and the map ran in survival mode with its default wave timer, so enemy waves may have spawned during a run. A busier map will probably be slower.
+With the frame wait removed, the headless server ran about 46,000 game ticks per second of wall-clock time. That is the median of 9 runs of 10,000 ticks each, on the built-in map Fork, after a 2,000-tick warm-up step. The nine runs ranged from 27,000 to 49,000. The machine had an AMD Ryzen 7 7800X3D 8-Core Processor with 16 logical cores, and ran Windows 11 (10.0.26300). One tick is 1/60 of a second of game time, so this is about 770 times real time. That benchmark has since changed, as the next paragraph says, so `mise exec -- uv run python -m bulwark_mindustry.benchmark` now reproduces the waves-off figure, not this one. The run added no units or buildings, and the map ran in survival mode with its default wave timer, so enemy waves may have spawned during a run. A busier map will probably be slower.
+
+The benchmark now turns the map's wave timer off after its warm-up step. A step stops at a game over, and on Fork the waves take the core within the 92,000 ticks a benchmark steps, so the later steps would run short. The benchmark refuses a step that runs short, rather than report a wrong rate. With no enemies on the map, the same machine ran a median of 86,912 ticks per second, from 66,808 to 89,936, on 2026-11-29. The figure of 46,000 above is from runs with the wave timer on.
 
 ## Proof results
 
@@ -242,7 +246,7 @@ The proof has three results. Each rests on a test or a measurement in this repo,
 |---|---|---|
 | One wave's full state comes out of the server | Done | `test_the_first_wave_brings_the_enemies_the_coming_list_named` in `test_bridge_integration.py` |
 | One turret is placed and the game builds it | Done | `test_a_turret_by_the_core_is_built_over_game_time_and_paid_for` in `test_place_integration.py` |
-| Speed is measured, and so is seeding | Speed: about 46,000 ticks per second. Seeding: a run does not yet repeat | [Measured speed](#measured-speed) and [Does a seeded run repeat](#does-a-seeded-run-repeat) |
+| Speed is measured, and so is seeding | Speed: about 46,000 ticks per second with the wave timer on, and 86,912 with it off. Seeding: a run does not yet repeat | [Measured speed](#measured-speed) and [Does a seeded run repeat](#does-a-seeded-run-repeat) |
 
 ### One wave's full state
 
@@ -262,7 +266,7 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 
 ### Speed and seeding
 
-- **Speed.** About 46,000 game ticks per second of wall-clock time, the median of nine runs. [Measured speed](#measured-speed) has the machine and the method.
+- **Speed.** About 46,000 game ticks per second of wall-clock time with the wave timer on, and 86,912 with it off, each the median of nine runs. [Measured speed](#measured-speed) has the machine and the method.
 - **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, but a seeded run does not yet repeat. In all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed. The cause is that the ground pathfinder fills its flow fields on wall-clock time. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurement and the cause. The two fixes are open work, in the next section.
 
 ### What the proof leaves open
