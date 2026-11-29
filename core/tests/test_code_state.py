@@ -412,3 +412,8 @@ def test_config_the_caller_passes_in_the_environment_still_applies(
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
     monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
     assert b"+a" + crlf[1:3] not in capture_code_state(repo).diff
+    monkeypatch.delenv("GIT_CONFIG_COUNT")
+    assert b"+a" + crlf[1:3] in capture_code_state(repo).diff
+    # `git -c name=value` reaches a hook as `GIT_CONFIG_PARAMETERS`.
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.autocrlf'='true'")
+    assert b"+a" + crlf[1:3] not in capture_code_state(repo).diff

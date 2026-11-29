@@ -40,8 +40,9 @@ class CodeState:
 # set any of them. This is the list `git rev-parse --local-env-vars` prints (git-rev-parse(1)),
 # minus `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`. Git's own submodule code clears the same
 # list, and keeps those two too. They carry config the caller set on purpose, `-c name=value` or
-# `GIT_CONFIG_COUNT` pairs, and `safe.directory` can only be given that way, so clearing them could
-# make a checkout fail with "dubious ownership". Each entry is documented in git(1), "Git
+# `GIT_CONFIG_COUNT` pairs. Git reads `safe.directory` only from system, global or command-line
+# config, so for one run these are the only way to set it, and clearing them could make a
+# checkout fail with "dubious ownership". Each entry is documented in git(1), "Git
 # Repository": `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
 # `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_PREFIX`, `GIT_SHALLOW_FILE`,
 # `GIT_GRAFT_FILE`, `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE` and
