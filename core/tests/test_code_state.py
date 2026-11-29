@@ -9,7 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from bulwark_core.code_state import DirtySubmoduleError, NotAGitCheckoutError, capture_code_state
+from bulwark_core.code_state import (
+    DirtySubmoduleError,
+    NestedRepositoryError,
+    NotAGitCheckoutError,
+    _decode_path,
+    _scan_status,
+    capture_code_state,
+)
 from bulwark_core.runs import Distribution, read_run, start_run
 
 GIT = shutil.which("git") or "git"
@@ -224,3 +231,101 @@ def test_dirty_submodule_path_with_a_space_is_named_whole(tmp_path: Path) -> Non
     (top / "my sub" / "f.txt").write_bytes(b"two\n")
     with pytest.raises(DirtySubmoduleError, match="submodule my sub has"):
         capture_code_state(top)
+
+
+def test_file_with_a_name_that_is_not_utf8_is_captured(repo: Path) -> None:
+    try:
+        (repo / os.fsdecode(b"caf\xe9.txt")).write_bytes(b"latin one\n")
+    except (OSError, UnicodeError):
+        pytest.skip("this file system refuses a name that is not UTF-8")
+    if not any(b"\xe9" in entry for entry in os.listdir(os.fsencode(repo))):
+        pytest.skip("this file system rewrote the name")
+    state = capture_code_state(repo)
+    assert b"caf\\351.txt" in state.diff  # git quotes the byte as an octal escape
+    assert b"latin one" in state.diff
+
+
+def test_status_with_a_non_utf8_name_is_read_without_an_error(tmp_path: Path) -> None:
+    out = b"? caf\xe9.txt\x001 .M S.M. 160000 160000 160000 aa bb sub\x00"
+    assert _scan_status(out, tmp_path) == (["sub"], [])
+
+
+def test_non_utf8_submodule_path_is_named_by_its_bytes(tmp_path: Path) -> None:
+    out = b"1 .M S.M. 160000 160000 160000 aa bb caf\xe9\x00"
+    assert _scan_status(out, tmp_path) == ([_decode_path(b"caf\xe9")], [])
+
+
+def test_rename_original_path_is_not_an_entry(repo: Path) -> None:
+    old = "1 x Sabc y"  # reads as a dirty submodule entry if taken as an entry of its own
+    (repo / old).write_bytes(b"content that is long enough to be a rename\n" * 5)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "old name")
+    git(repo, "mv", old, "renamed.txt")
+    assert b"renamed.txt" in capture_code_state(repo).diff
+
+
+def test_rename_original_path_is_skipped_in_status_bytes(tmp_path: Path) -> None:
+    rename = b"2 R. N... 100644 100644 100644 aa bb R100 new.txt\x001 x Sabc y\x00"
+    assert _scan_status(rename, tmp_path) == ([], [])
+    plus = rename + b"1 .M S.M. 160000 160000 160000 aa bb sub\x00"
+    assert _scan_status(plus, tmp_path) == (["sub"], [])
+
+
+def make_nested_repo(top: Path, name: str = "inner") -> Path:
+    inner = top / name
+    inner.mkdir()
+    git(inner, "init", "-q", "-b", "main")
+    (inner / "f.txt").write_bytes(b"one\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-q", "-m", "inner")
+    return inner
+
+
+def test_unregistered_nested_repo_is_refused_by_name(repo: Path) -> None:
+    inner = make_nested_repo(repo)
+    (inner / "f.txt").write_bytes(b"two\n")
+    with pytest.raises(NestedRepositoryError, match="inner is a git repository"):
+        capture_code_state(repo)
+
+
+def test_clean_unregistered_nested_repo_is_refused_too(repo: Path) -> None:
+    make_nested_repo(repo)
+    with pytest.raises(NestedRepositoryError):
+        capture_code_state(repo)
+
+
+def test_nested_repo_deep_in_an_untracked_folder_is_refused(repo: Path) -> None:
+    (repo / "outer").mkdir()
+    make_nested_repo(repo / "outer")
+    with pytest.raises(NestedRepositoryError, match="outer/inner"):
+        capture_code_state(repo)
+
+
+def test_ignored_nested_repo_is_not_refused(repo: Path) -> None:
+    make_nested_repo(repo, "runs")  # runs/ is in .gitignore
+    assert capture_code_state(repo).diff == b""
+
+
+def test_untracked_folder_without_a_git_entry_is_not_a_nested_repo(repo: Path) -> None:
+    (repo / "plain").mkdir()
+    (repo / "plain" / "x.txt").write_bytes(b"x\n")
+    assert b"plain/x.txt" in capture_code_state(repo).diff
+
+
+def test_nested_repo_whose_git_is_a_file_is_refused(repo: Path, tmp_path: Path) -> None:
+    inner = repo / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q", "-b", "main", "--separate-git-dir", str(tmp_path / "gitdir"))
+    assert (inner / ".git").is_file()
+    (inner / "f.txt").write_bytes(b"one\n")
+    with pytest.raises(NestedRepositoryError, match="inner is a git repository"):
+        capture_code_state(repo)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names are always valid text")
+def test_stray_byte_in_a_name_is_kept_exactly_on_posix() -> None:
+    assert os.fsencode(_decode_path(b"caf\xe9")) == b"caf\xe9"
+
+
+def test_stray_byte_in_a_name_never_raises() -> None:
+    assert "caf" in _decode_path(b"caf\xe9")
