@@ -38,4 +38,39 @@ The first run downloads the server jar, so it needs the network. Later runs take
 
 The plan for the plugin is in [the bridge doc](../../docs/design/mindustry-bridge.md), and its wire contract is in [the protocol reference](protocol.md).
 
+## Licenses of Mindustry's assets
+
+[Decision 0001](../../docs/decisions/0001-license-by-folder-mit-core-and-per-game-packs.md) checked Mindustry's code license only. This section records what Mindustry's own repository says about its art, sound, maps and other assets. Every link is to the `v160.8` tag, the version this pack pins. This is a reading of those files, not legal advice.
+
+| Asset | Where it lives at `v160.8` | License stated there |
+|---|---|---|
+| Built-in maps | [`core/assets/maps/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets/maps), as `.msav` files in `default`, `erekir` and `serpulo` folders | None of its own. Only the repository's license applies |
+| Art | [`core/assets-raw/sprites/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets-raw/sprites) and [`core/assets/sprites/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets/sprites) | None of its own. Only the repository's license applies |
+| Sound and music | [`core/assets/sounds/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets/sounds) and [`core/assets/music/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets/music) | None of its own. Only the repository's license applies |
+| Fonts | [`core/assets/fonts/`](https://github.com/Anuken/Mindustry/tree/v160.8/core/assets/fonts) | None of its own. The folder holds font files and no license or credit file |
+
+What the sources say:
+
+- The repository has one license file, [`LICENSE`](https://github.com/Anuken/Mindustry/blob/v160.8/LICENSE), and it is the plain GPL-3.0 text. It has no exception for assets. GitHub also detects it as GPL-3.0 ([license API](https://api.github.com/repos/Anuken/Mindustry/license)).
+- The asset folders hold no separate license, credit or notice file. The map, sound and music folders hold only data files, and the maps hold only `.msav` files.
+- The [README](https://github.com/Anuken/Mindustry/blob/v160.8/README.md#ai) says the game's art, music, sounds and icons are not AI-generated. It says nothing about their license.
+- [`CONTRIBUTING.md`](https://github.com/Anuken/Mindustry/blob/v160.8/CONTRIBUTING.md) says nothing about the license of contributed assets. It asks contributors to add their name to the [contributors list](https://github.com/Anuken/Mindustry/blob/v160.8/core/assets/contributors) for the game's credits.
+
+What the sources do not say:
+
+- No file states that the art, sound, music or maps are under the GPL, or under any other license. The GPL-3.0 reading is the natural one, since the assets sit in the same repository under the same license file. It is a reading, not a statement.
+- No file says who made each map, sound, track or font. Some may come from contributors or third parties, and nothing in the repository records their terms.
+- The GPL-3.0 text in `LICENSE` does not grant "or any later version". Only its generic appendix mentions it. So a file copied from Mindustry is GPL-3.0 as it stands. This pack's `REUSE.toml` marks `games/mindustry/**` as GPL-3.0-or-later, which would claim more for a copied file than its source grants.
+
+### May a map file be committed here?
+
+Not a copy of a Mindustry map. The sources do not clearly license maps, no file records who made each one, and a copied `.msav` file would carry a GPL-3.0 grant with no "or later". Committing one means guessing at its terms. Do not do that. The same goes for any copied art, sound, music or font.
+
+Two safe paths:
+
+1. Use the built-in maps by name. `--map` on the launcher already does this, and nothing is copied into this repo.
+2. For a map that must be committed, make it with this project: build it in Mindustry's map editor from scratch, or write it with a script from this repo. Then it is our own work, and `REUSE.toml` can mark its folder with the license the project picks. Do not start from a Mindustry map and edit it.
+
+If a committed copy of a Mindustry map is ever needed, ask Mindustry's author in writing for the map's license first, and record the answer here with a link.
+
 This pack is under GPL-3.0-or-later, because its plugin links Mindustry, which is GPL-3.0. Mindustry's source is at <https://github.com/Anuken/Mindustry>. This pack is not affiliated with or endorsed by Anuke.
