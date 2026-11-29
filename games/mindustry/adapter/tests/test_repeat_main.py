@@ -420,3 +420,32 @@ def test_runs_of_different_seeds_that_each_repeat_give_the_repeat_verdict(
         "seed 2, run 1, server 1 against server 2: repeat, 3 steps identical",
         "every pair repeats",
     ]
+
+
+def test_every_server_is_compared_with_server_1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Server 2 differs from server 1 and server 3 matches server 1, so a comparison with any other
+    # server names a difference between servers 1 and 3. Then the other way round.
+    servers = [[make_run(1)], [make_run(1, x=9.0)], [make_run(1)]]
+    code, lines, _, _ = run_main(
+        monkeypatch, capsys, servers, "--seeds", "1", "--servers", "3", "--runs", "1"
+    )
+    assert code == 0
+    assert lines[-4:] == [
+        "seed 1, run 1, server 1 against server 2: differ first at step 2 (tick 20) of 3 and 3",
+        "  units[0].x: 4.5 against 9.0",
+        "seed 1, run 1, server 1 against server 3: repeat, 3 steps identical",
+        "some pairs differ",
+    ]
+    servers = [[make_run(1)], [make_run(1)], [make_run(1, x=9.0)]]
+    code, lines, _, _ = run_main(
+        monkeypatch, capsys, servers, "--seeds", "1", "--servers", "3", "--runs", "1"
+    )
+    assert code == 0
+    assert lines[-4:] == [
+        "seed 1, run 1, server 1 against server 2: repeat, 3 steps identical",
+        "seed 1, run 1, server 1 against server 3: differ first at step 2 (tick 20) of 3 and 3",
+        "  units[0].x: 4.5 against 9.0",
+        "some pairs differ",
+    ]
