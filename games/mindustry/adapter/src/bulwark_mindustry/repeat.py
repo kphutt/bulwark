@@ -38,8 +38,7 @@ MAP = "Fork"
 TICKS = 45_000
 """How long each run lasts. Fork's first wave runs at tick 14,400 and one more every 7,200 ticks
 after it, so a run of this length sees five waves spawn. On some seeds the core falls before the
-end, and then the server's own game over handling loads another map on a wall-clock timer. A run
-stops at the first step that ends on another map."""
+end. The plugin then stops the step at the tick the game ended in, and the run stops there."""
 
 STEP_TICKS = 30
 """The ticks in each step. A run observes after every step, so this sets how finely it compares.
@@ -213,10 +212,13 @@ def play(
         if errors:
             return Run(seed, tuple(steps), f"step at tick {start}: {errors[0].message}")
         places = tuple(reply.result for reply in replies[:-2])
-        tick = client.parse_step_result(replies[-2].result)
+        step = client.parse_step_result(replies[-2].result)
+        tick = step.tick
+        if step.game_over:
+            over = f"the game is over, won by {step.winner}"
+            return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}: {over}")
         if tick != start + length:
-            # After a game over, the server loads its next map on a wall-clock timer. If that
-            # lands between two steps, the next step runs on the new map.
+            # Another map loaded between two steps, such as from the server's console.
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
         observation = replies[-1].result
         if not isinstance(observation, dict) or observation.get("tick") != tick:

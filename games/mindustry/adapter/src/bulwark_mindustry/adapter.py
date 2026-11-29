@@ -28,10 +28,13 @@ The adapter checks each action's shape and JSON types. The plugin checks the val
 block's name or a tile out of range, and the adapter passes its message on as the reason an
 action was refused.
 
-An episode ends when the plugin says the map ended or went (the `-32001` and `-32000` errors), or
-when the game's tick is lower than the adapter expects. The tick check finds the server's own map
-change after a game over, which loads a new map at tick 0 between two calls. It cannot see a map
-change in an episode that has not stepped yet, since its tick is still 0.
+An episode ends when a step reply says the game is over, when the plugin says the map ended or
+went (the `-32001` and `-32000` errors), or when the game's tick is lower than the adapter
+expects. The plugin stops a step at the tick the game ends in, so a lost or won game ends the
+episode in that step, before the server's own map change after a game over. The tick check finds
+any other map change between two calls, such as the server's console loading a map, which starts
+again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
+tick is still 0.
 """
 
 from __future__ import annotations
@@ -217,14 +220,20 @@ class MindustryAdapter:
         return [self._send(command) for command in decoded]
 
     def step(self, count: int) -> StepResult:
-        """Run `count` ticks, split into requests the plugin takes, and say if the episode ended."""
+        """Run `count` ticks, split into requests the plugin takes, and say if the episode ended.
+
+        A game over ends the episode, and the plugin runs no tick past the one the game ended in.
+        """
         if isinstance(count, bool) or not isinstance(count, int) or count < 1:
             raise ValueError(f"count must be a whole number of 1 or more, got {count!r}")
         try:
             for ticks in split_steps(count, client.MAX_STEP_TICKS):
                 expected = self._episode_tick() + ticks
-                tick = client.parse_step_result(self._call_or_end("step", {"ticks": ticks}))
-                self._check_tick(tick, expected)
+                reply = client.parse_step_result(self._call_or_end("step", {"ticks": ticks}))
+                if reply.game_over:
+                    self._tick = None
+                    return StepResult(ended=True)
+                self._check_tick(reply.tick, expected)
         except EpisodeEndedError:
             return StepResult(ended=True)
         return StepResult(ended=False)

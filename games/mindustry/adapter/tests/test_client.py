@@ -4,6 +4,7 @@ import json
 import re
 import socket
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -116,8 +117,8 @@ def test_step_sends_the_ticks_and_returns_the_tick(
     pair: tuple[BridgeClient, socket.socket],
 ) -> None:
     bridge, plugin = pair
-    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": {"tick": 240}})
-    assert bridge.step(120) == 240
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(240)})
+    assert bridge.step(120) == client.StepReply(tick=240, game_over=False, winner=None)
     assert read_request(plugin) == {
         "jsonrpc": "2.0",
         "id": 0,
@@ -126,10 +127,23 @@ def test_step_sends_the_ticks_and_returns_the_tick(
     }
 
 
+def step_result(tick: int, game_over: bool = False, winner: str | None = None) -> dict[str, Any]:
+    """A step result in the protocol's member order."""
+    return {"tick": tick, "game_over": game_over, "winner": winner}
+
+
 def test_step_accepts_tick_zero(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
-    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": {"tick": 0}})
-    assert bridge.step(1) == 0
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(0)})
+    assert bridge.step(1).tick == 0
+
+
+def test_step_returns_a_game_over_and_its_winner(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(130, True, "crux")})
+    assert bridge.step(600) == client.StepReply(tick=130, game_over=True, winner="crux")
 
 
 @pytest.mark.parametrize(
@@ -138,12 +152,24 @@ def test_step_accepts_tick_zero(pair: tuple[BridgeClient, socket.socket]) -> Non
         [],
         None,
         {},
-        {"tick": True},
-        {"tick": False},
-        {"tick": -1},
-        {"tick": 1.0},
-        {"tick": "120"},
-        {"tick": None},
+        {"tick": 0},
+        {"tick": 0, "game_over": False},
+        {"game_over": False, "tick": 0, "winner": None},
+        {"tick": 0, "game_over": False, "winner": None, "extra": 1},
+        step_result(True),
+        step_result(False),
+        step_result(-1),
+        {"tick": 1.0, "game_over": False, "winner": None},
+        {"tick": "120", "game_over": False, "winner": None},
+        {"tick": None, "game_over": False, "winner": None},
+        {"tick": 0, "game_over": None, "winner": None},
+        {"tick": 0, "game_over": 0, "winner": None},
+        {"tick": 0, "game_over": "true", "winner": "crux"},
+        step_result(0, True, None),
+        step_result(0, True, ""),
+        {"tick": 0, "game_over": True, "winner": 3},
+        step_result(0, False, "crux"),
+        {"tick": 0, "game_over": False, "winner": ""},
     ],
 )
 def test_step_refuses_a_bad_result(

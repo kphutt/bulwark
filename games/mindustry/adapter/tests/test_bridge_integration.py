@@ -306,26 +306,26 @@ def console(mindustry_server: RunningServer, command: str) -> None:
 
 
 def test_two_steps_of_120_ticks_are_exactly_120_ticks_apart(bridge: BridgeClient) -> None:
-    first = bridge.step(120)
-    second = bridge.step(120)
+    first = bridge.step(120).tick
+    second = bridge.step(120).tick
     assert second - first == 120
 
 
 def test_no_tick_runs_without_a_step(bridge: BridgeClient) -> None:
     # A step of 1 on each side of the wait: if the game ran at all while it waited, the two ticks
     # would be more than 1 apart.
-    before = bridge.step(1)
+    before = bridge.step(1).tick
     time.sleep(1)
-    after = bridge.step(1)
+    after = bridge.step(1).tick
     assert after - before == 1
 
 
 def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> None:
     # With the server's wait between frames, 1,200 ticks take 20 seconds. Each tick is still
     # exactly 1/60 s of game time, so the tick moves by exactly 1,200.
-    before = bridge.step(1)
+    before = bridge.step(1).tick
     start = time.monotonic()
-    after = bridge.step(1200)
+    after = bridge.step(1200).tick
     elapsed = time.monotonic() - start
     assert after - before == 1200
     assert elapsed < 10, f"1,200 ticks took {elapsed:.1f} s"
@@ -358,13 +358,13 @@ def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> No
 def test_step_refuses_a_bad_count_with_a_reason(
     bridge: BridgeClient, params: dict[str, object] | None, reason: str
 ) -> None:
-    before = bridge.step(1)
+    before = bridge.step(1).tick
     with pytest.raises(client.RemoteError) as caught:
         bridge.call("step", params)
     assert caught.value.code == envelope.INVALID_PARAMS
     assert str(caught.value) == f"{reason} (code {envelope.INVALID_PARAMS})"
     # A refused step runs no ticks.
-    assert bridge.step(1) - before == 1
+    assert bridge.step(1).tick - before == 1
 
 
 def test_a_step_holds_requests_on_other_connections_until_it_ends(
@@ -377,28 +377,28 @@ def test_a_step_holds_requests_on_other_connections_until_it_ends(
         BridgeClient.connect(mindustry_server.port, timeout=120) as first,
         BridgeClient.connect(mindustry_server.port, timeout=120) as second,
     ):
-        before = first.step(1)
+        before = first.step(1).tick
         first.send_request("step", {"ticks": ticks})
         time.sleep(0.05)
-        after = second.step(1)
+        after = second.step(1).tick
         reply = first.read_reply()
         assert reply.error is None, reply
-        assert client.parse_step_result(reply.result) == before + ticks
+        assert client.parse_step_result(reply.result).tick == before + ticks
         assert after == before + ticks + 1
 
 
 def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> None:
     # Both frames go out in one write, so the plugin queues them together and meets the second
     # in the same update that starts the first. The second must still wait for the first to end.
-    before = bridge.step(1)
+    before = bridge.step(1).tick
     frames = framing.encode_frame(envelope.encode_request(100, "step", {"ticks": 1000}))
     frames += framing.encode_frame(envelope.encode_request(101, "step", {"ticks": 1}))
     bridge.send_raw(frames)
     first = bridge.read_reply()
     second = bridge.read_reply()
     assert (first.id, first.error, second.id, second.error) == (100, None, 101, None)
-    assert client.parse_step_result(first.result) == before + 1000
-    assert client.parse_step_result(second.result) == before + 1001
+    assert client.parse_step_result(first.result).tick == before + 1000
+    assert client.parse_step_result(second.result).tick == before + 1001
 
 
 def test_steps_still_run_with_auto_pause_on(
@@ -411,8 +411,8 @@ def test_steps_still_run_with_auto_pause_on(
     try:
         # The console reads commands on its own thread, so give it a moment to apply the setting.
         time.sleep(0.5)
-        first = bridge.step(1)
-        second = bridge.step(120)
+        first = bridge.step(1).tick
+        second = bridge.step(120).tick
         assert second - first == 120
     finally:
         console(mindustry_server, "config autoPause false")
@@ -446,7 +446,7 @@ def wait_for_a_step(bridge: BridgeClient, wait_seconds: float = 60) -> int:
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
-            return bridge.step(1)
+            return bridge.step(1).tick
         except client.RemoteError as error:
             assert error.code in (client.NO_GAME, client.MAP_ENDED), error
         assert time.monotonic() < deadline, "the server never loaded the map"
@@ -475,8 +475,12 @@ def test_a_stop_during_a_step_ends_the_step(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
     # The console's stop command leaves the map without a reset. The step must still end, with
-    # the map-ended error, and the bridge must go on serving other connections.
-    before = bridge.step(1)
+    # the map-ended error, and the bridge must go on serving other connections. A step ends at a
+    # game over, so the test starts a fresh map, with no enemy on it, and turns the wave timer
+    # off: no wave can take the core before the stop comes.
+    bridge.reset(server.DEFAULT_MAP, 0)
+    run_script(mindustry_server, "Vars.state.rules.waveTimer = false; 1")
+    before = bridge.step(1).tick
     request_id = bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
     wait_for_ticks_to_run(mindustry_server, before)
     console(mindustry_server, "stop")
@@ -538,13 +542,13 @@ def test_every_building_carries_all_five_fields(bridge: BridgeClient) -> None:
 
 
 def test_observe_runs_no_ticks_and_repeats_exactly(bridge: BridgeClient) -> None:
-    tick = bridge.step(1)
+    tick = bridge.step(1).tick
     first = bridge.call("observe")
     second = bridge.call("observe")
     assert first["tick"] == tick
     # Same state, same bytes: member order, list order and every number match.
     assert json.dumps(first) == json.dumps(second)
-    assert bridge.step(1) == tick + 1
+    assert bridge.step(1).tick == tick + 1
 
 
 def test_the_wave_number_rises_by_one_when_the_countdown_runs_out(

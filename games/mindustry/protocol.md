@@ -273,7 +273,7 @@ If the map fails to load after the old one is gone, the reply is an error and no
 
 ### step
 
-Runs the game for a set number of ticks, then pauses it again, and replies with the game's tick count.
+Runs the game for a set number of ticks, then pauses it again, and replies with the game's tick count and whether the game is over.
 
 The plugin keeps the game paused from the moment a map loads. Only a `step` unpauses it, for exactly the ticks it asks for. A tick is always exactly 1/60 of a second of game time, however long it takes on the wall clock. While a step runs, the server does not wait between frames, so the ticks run as fast as the machine allows. The plugin also pauses the game again if anything else unpauses it, such as the server's `pause off` command.
 
@@ -292,25 +292,46 @@ Any other member in `params` gets a `-32602` error reply, and so does a missing,
 | Field | Type | Rule |
 |---|---|---|
 | `tick` | integer | The map's game time after the step, in whole ticks, rounded down. A map starts at tick 0, so on a map the plugin has run from the start this is the number of ticks run on it so far |
+| `game_over` | boolean | Whether the game on this map is over: the game ended during this step, or before it |
+| `winner` | string or null | The name of the team that won, such as `"crux"` when the agent's core fell, or the agent's own team after it won. It is `null` exactly when `game_over` is `false` |
 
 ```json
 {"jsonrpc": "2.0", "id": 3, "method": "step", "params": {"ticks": 120}}
 ```
 
 ```json
-{"jsonrpc": "2.0", "id": 3, "result": {"tick": 240}}
+{"jsonrpc": "2.0", "id": 3, "result": {"tick": 240, "game_over": false, "winner": null}}
 ```
 
 ```json
 {"jsonrpc": "2.0", "id": 4, "error": {"code": -32602, "message": "ticks must be at least 1, got 0."}}
 ```
 
-The reply comes once every tick has run. Until then, the plugin serves no later request, on any connection, so a request sent during a step sees the game as the step left it. A step of 1,000,000 ticks can take many seconds, so an adapter that sends a long step needs a read timeout to match. Nothing cancels a step once it starts, and closing the connection does not stop it.
+The reply comes once every tick has run, or once the game ends, as [When the game ends](#when-the-game-ends) sets out. Until then, the plugin serves no later request, on any connection, so a request sent during a step sees the game as the step left it. A step of 1,000,000 ticks can take many seconds, so an adapter that sends a long step needs a read timeout to match. Nothing cancels a step once it starts, and closing the connection does not stop it.
 
 `step` adds two bridge-specific error codes:
 
 - `-32000`, no game: no map is loaded, so there is nothing to step. No ticks run.
-- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`.
+- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`. A game over is not a map ending: the map stays loaded, and the step reports it in its `result`.
+
+#### When the game ends
+
+A step stops at the end of the tick in which the game ends, so it can run fewer ticks than it asked for. Its reply comes at once, with `game_over` set and the `tick` the game ended at. A step sent once the game is over runs no ticks and replies at once, with the `tick` unchanged. So the last tick of a lost or won game is the `tick` of the first reply that says `game_over`, and no step runs the game past it. A [reset](#reset) or any other map that loads starts a game that is not over.
+
+If the agent's core falls in the 10th tick of a step from tick 100, the reply is:
+
+```json
+{"jsonrpc": "2.0", "id": 6, "result": {"tick": 110, "game_over": true, "winner": "crux"}}
+```
+
+In Mindustry v160.8, every game over fires a `GameOverEvent`, which names the winner. Two things fire it:
+
+- `Logic.checkGameState` runs at the end of each `Logic.update`. Outside attack mode, it calls a game over won by the wave team, `Rules.waveTeam`, once the agent's team has no core left, and one won by the agent's team once the map's `Rules.winWave` is reached with no enemy left. In attack mode, it calls one once at most one team has a core, or the agent's team has none, won by the first active team that still has a core, or by `derelict` if none has. It runs while the game is paused, too, so a core destroyed between two steps, such as by a console script, ends the game in a frame that runs no tick. The next step then runs no ticks and reports it.
+- The server's `gameover` console command fires one, won by the wave team.
+
+The plugin keeps the first game over's winner until `Logic.reset` unloads the map. Every map load runs it first: a [reset](#reset), the server's `host` command, and the server's own next map after a game over. A game over whose event names no winner counts as won by `"derelict"`, the team Mindustry names when no team is left. After a game over, the server's own handler, `ServerControl.gameOverListener`, still loads its next map after `roundExtraTime` seconds of wall-clock time. If it loads before the next step, that step runs on the new map and reports a game that is not over, at a tick that starts again near 0.
+
+The game over is in the step reply, not in the [observation](#observe), for three reasons. The step is the request that runs the ticks the game ends in, so its reply can say both when the game ended and that it did. An adapter learns of the game over from the reply it already reads, with no extra request. And the observation stays a picture of the game's state, which a run compares byte for byte, while the game over is an event in the run.
 
 ### observe
 

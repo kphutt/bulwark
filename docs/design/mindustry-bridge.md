@@ -127,6 +127,8 @@ The field made early is only a test, not a fix. `Pathfinder` rebuilds its fields
 
 When the core falls, the server's own game over handler, `ServerControl.gameOverListener`, loads the next map after `roundExtraTime` seconds of wall-clock time, 12 by default. The game keeps running in its game over state until then. In the control runs, the observations of seeds 2 and 3 stayed the same after the core fell, but each run stopped at a different tick, when that timer fired. If the timer fires during a step, the step ends with the `-32001` map ended error. If it fires between two steps, the next step runs on the new map with no error at all, and the only sign is that its `tick` starts again near 0. The script checks each step's tick and ends the run there. An agent that steps on after its core falls needs the same check, until the bridge stops the server from changing maps by itself.
 
+Since then, the step reply says when the game is over, and a step stops at the tick the game ended in, as the protocol reference's [When the game ends](../../games/mindustry/protocol.md#when-the-game-ends) sets out. So a run ends at the game over, at a tick that does not depend on the timer. The timer still loads the next map later, and row BW-58 turns it off.
+
 #### What a run can rely on
 
 - A reset gave the same first observation in every pair, on one server or on two.

@@ -71,8 +71,8 @@ def test_a_reset_leaves_the_game_paused_at_tick_zero(
     # No tick runs between the reset and the next request: observe still sees tick 0, and a
     # step of 1 tick ends at tick 1.
     assert bridge.observe() == result.observation
-    assert bridge.step(1) == 1
-    assert bridge.step(120) == 121
+    assert bridge.step(1).tick == 1
+    assert bridge.step(120).tick == 121
 
 
 def test_an_unknown_map_is_refused_with_a_reason_and_changes_nothing(bridge: BridgeClient) -> None:
@@ -169,7 +169,7 @@ def test_a_reset_loads_a_map_when_none_is_loaded(
     console(mindustry_server, "stop")
     wait_for_no_game(bridge)
     assert bridge.reset(MAP, 5).observation.tick == 0
-    assert bridge.step(1) == 1
+    assert bridge.step(1).tick == 1
 
 
 def test_a_reset_cancels_the_next_map_a_game_over_scheduled(
@@ -181,9 +181,9 @@ def test_a_reset_cancels_the_next_map_a_game_over_scheduled(
     try:
         run_script(mindustry_server, "Events.fire(new EventType.GameOverEvent(Team.crux)); 1")
         bridge.reset(MAP, 0)
-        assert bridge.step(100) == 100
+        assert bridge.step(100).tick == 100
         time.sleep(2.5)
-        assert bridge.step(1) == 101
+        assert bridge.step(1).tick == 101
         # The reset also ends the server's wait for that next map, so a later game over is
         # handled again: the server logs it and schedules a map.
         seen = len(mindustry_server.log)

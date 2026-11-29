@@ -251,10 +251,17 @@ def test_the_verdict_counts_only_full_repeats(
 class FakeBridge:
     """Answers place, step and observe as the plugin would, with the ticks a test chooses."""
 
-    def __init__(self, step_ticks: list[int], observe_ticks: list[int], id_shift: int = 0) -> None:
+    def __init__(
+        self,
+        step_ticks: list[int],
+        observe_ticks: list[int],
+        id_shift: int = 0,
+        game_over_tick: int | None = None,
+    ) -> None:
         self.step_ticks = step_ticks
         self.observe_ticks = observe_ticks
         self.id_shift = id_shift
+        self.game_over_tick = game_over_tick
         self.sent: list[tuple[int, str]] = []
         self.next_id = 0
 
@@ -272,7 +279,9 @@ class FakeBridge:
         if method == "place":
             result: Any = {"accepted": True}
         elif method == "step":
-            result = {"tick": self.step_ticks.pop(0)}
+            tick = self.step_ticks.pop(0)
+            over = tick == self.game_over_tick
+            result = {"tick": tick, "game_over": over, "winner": "crux" if over else None}
         else:
             result = observation(self.observe_ticks.pop(0))
         return envelope.Reply(id=request_id + self.id_shift, result=result, error=None)
@@ -298,6 +307,14 @@ def test_a_run_stops_when_a_step_ends_on_another_map() -> None:
     played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
     assert [s.tick for s in played.steps] == [0, 10]
     assert played.ended == "step at tick 10 ended at tick 3"
+
+
+def test_a_run_stops_at_a_game_over() -> None:
+    # The game ends in the step's last tick, so only the game over flag stops the run.
+    bridge = FakeBridge([10, 20], [10, 20], game_over_tick=20)
+    played = repeat.play(bridge, "Fork", 1, [], 30, 10)  # type: ignore[arg-type]
+    assert [s.tick for s in played.steps] == [0, 10]
+    assert played.ended == "step at tick 10 ended at tick 20: the game is over, won by crux"
 
 
 def test_a_run_stops_when_an_observe_is_of_another_tick() -> None:

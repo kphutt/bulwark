@@ -13,8 +13,10 @@ import java.util.Map;
 import mindustry.Vars;
 import mindustry.core.GameState;
 import mindustry.core.GameState.State;
+import mindustry.game.EventType.GameOverEvent;
 import mindustry.game.EventType.ResetEvent;
 import mindustry.game.EventType.Trigger;
+import mindustry.game.Team;
 
 /**
  * The game's clock under the bridge. The game stays paused, and {@code step} runs a set number of
@@ -41,6 +43,14 @@ import mindustry.game.EventType.Trigger;
  * before it checks the pause, so a handler registered before it, such as {@code ServerControl}'s
  * auto-pause, cannot unpause the frame. And while a step runs, it sets the frame wait to zero, so
  * the ticks run back to back.
+ *
+ * <p>The clock also keeps the map's game over. Every game over in Mindustry v160.8 fires a
+ * {@code GameOverEvent}: {@code Logic.checkGameState}, at the end of {@code Logic.update}, when the
+ * agent's team has no core left or a team has won, and the server's {@code gameover} command. The
+ * clock keeps the first one's winner until {@code Logic.reset} unloads the map, which every map
+ * load runs first: a reset, the {@code host} command and the server's next map. A step stops
+ * at the end of the tick in which the game ends, and a step on a game that is already over runs no
+ * ticks. Both report the game over in their result.
  *
  * <p>Everything here runs on the game thread.
  */
@@ -75,6 +85,8 @@ final class Clock implements ApplicationListener {
     private boolean interrupted;
     /** Whether this frame runs one of a step's ticks. Set by {@link #update()}. */
     private boolean ticking;
+    /** The team that won the map's game over, or null while the game is not over. */
+    private Team winner;
 
     private Clock(Field renderInterval, long normalInterval) {
         this.renderInterval = renderInterval;
@@ -106,6 +118,7 @@ final class Clock implements ApplicationListener {
     void install() {
         Core.graphics = new FixedStepGraphics(Core.graphics);
         Events.on(ResetEvent.class, event -> onReset());
+        Events.on(GameOverEvent.class, this::onGameOver);
         // Arc fires handlers in the order they were added, so this one runs after those that
         // Mindustry added at start-up, such as ServerControl's auto-pause.
         Events.run(Trigger.update, this::holdState);
@@ -137,12 +150,16 @@ final class Clock implements ApplicationListener {
 
     /**
      * Start a step of {@code ticks} ticks. The game thread polls the result once per later frame.
+     * If the game is already over, no tick runs, and the result comes back at once.
      *
      * @throws Methods.CallError if no map is loaded
      */
-    Bridge.Deferred step(int ticks) throws Methods.CallError {
+    Object step(int ticks) throws Methods.CallError {
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(NO_GAME, "No map is loaded, so there is no game to step.");
+        }
+        if (winner != null) {
+            return result();
         }
         remaining = ticks;
         ran = 0;
@@ -172,12 +189,20 @@ final class Clock implements ApplicationListener {
             throw new Methods.CallError(MAP_ENDED,
                     "The map ended after " + done + " of the " + total + " ticks, so the step stopped.");
         }
-        if (remaining > 0) {
+        // The bridge polls after Logic.update, so a game over is seen in the tick that ended it.
+        if (remaining > 0 && winner == null) {
             return null;
         }
         finish();
+        return result();
+    }
+
+    /** A step's result: the tick, and whether the game is over and who won. */
+    private Map<String, Object> result() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("tick", wholeTicks(Vars.state.tick));
+        result.put("game_over", winner != null);
+        result.put("winner", winner == null ? Json.NULL : winner.name);
         return result;
     }
 
@@ -204,9 +229,21 @@ final class Clock implements ApplicationListener {
 
     /** Logic.reset fires this when it unloads a map, as the host command does before loading one. */
     private void onReset() {
+        winner = null;
         if (asked > 0) {
             interrupted = true;
             remaining = 0;
+        }
+    }
+
+    /**
+     * Keep the first game over's winner. Logic fires one game over per map, but the server's
+     * {@code gameover} command can fire more. A game over with no winner counts as won by
+     * {@code derelict}, the team Logic names when no team is left.
+     */
+    private void onGameOver(GameOverEvent event) {
+        if (winner == null) {
+            winner = event.winner == null ? Team.derelict : event.winner;
         }
     }
 

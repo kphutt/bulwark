@@ -81,6 +81,18 @@ class Hello:
 
 
 @dataclass(frozen=True)
+class StepReply:
+    """The step reply: the game's tick, and whether the game is over and which team won.
+
+    `winner` is a team's name when `game_over` is true, and None when it is false.
+    """
+
+    tick: int
+    game_over: bool
+    winner: str | None
+
+
+@dataclass(frozen=True)
 class Enemy:
     """How many units of one type, on one team, a coming wave spawns across the whole map."""
 
@@ -290,12 +302,14 @@ class BridgeClient:
             )
         return Hello(protocol_version=protocol_version, mindustry_version=mindustry_version)
 
-    def step(self, ticks: int) -> int:
-        """Run exactly `ticks` game ticks, each 1/60 s of game time, and return the game's tick.
+    def step(self, ticks: int) -> StepReply:
+        """Run `ticks` game ticks, each 1/60 s of game time, and return the game's tick.
 
         The game is paused before and after. The tick is the map's game time, in whole ticks. The
-        plugin refuses a count below 1 or above MAX_STEP_TICKS, which raises RemoteError. A long
-        step can take longer than the read timeout passed to connect.
+        step stops early at the tick the game ends in, and runs no tick on a game that is already
+        over: the reply's game_over says so. The plugin refuses a count below 1 or above
+        MAX_STEP_TICKS, which raises RemoteError. A long step can take longer than the read
+        timeout passed to connect.
         """
         return parse_step_result(self.call("step", {"ticks": ticks}))
 
@@ -365,16 +379,40 @@ class BridgeClient:
         return b"".join(chunks)
 
 
-def parse_step_result(result: Any) -> int:
-    """Return the tick from a step result, or raise ProtocolError if the result is malformed."""
-    if not isinstance(result, dict):
-        raise envelope.ProtocolError(f"the step result must be an object, got {result!r}")
-    tick = result.get("tick")
+STEP_MEMBERS = ("tick", "game_over", "winner")
+"""The step result's members, in the protocol's order."""
+
+
+def parse_step_result(result: Any) -> StepReply:
+    """Return the step reply, or raise ProtocolError if the result is malformed.
+
+    Besides the shape, it checks that a winner comes with a game over and only with one.
+    """
+    if not isinstance(result, dict) or tuple(result) != STEP_MEMBERS:
+        raise envelope.ProtocolError(
+            "the step result must be an object with the members tick, game_over and winner, in "
+            f"that order, got {result!r}"
+        )
+    tick = result["tick"]
     if isinstance(tick, bool) or not isinstance(tick, int) or tick < 0:
         raise envelope.ProtocolError(
             f"the step result's tick must be a whole number of ticks, got {tick!r}"
         )
-    return tick
+    game_over = result["game_over"]
+    if not isinstance(game_over, bool):
+        raise envelope.ProtocolError(
+            f"the step result's game_over must be true or false, got {game_over!r}"
+        )
+    winner = result["winner"]
+    if game_over and (not isinstance(winner, str) or not winner):
+        raise envelope.ProtocolError(
+            f"the step result's winner must be a team's name after a game over, got {winner!r}"
+        )
+    if not game_over and winner is not None:
+        raise envelope.ProtocolError(
+            f"the step result's winner must be null while the game is not over, got {winner!r}"
+        )
+    return StepReply(tick=tick, game_over=game_over, winner=winner)
 
 
 def parse_reset_result(result: Any) -> ResetResult:
