@@ -13,13 +13,13 @@ import pytest
 
 from bulwark_core.adapter import Outcome
 from bulwark_core.code_state import capture_code_state
+from bulwark_core.lookup import find_adapter
 from bulwark_core.loop import Agent, LoopSettings, Recording, run_episode
 from bulwark_core.runs import Distribution
 from bulwark_core.scoring import compare_runs, read_scores
 from bulwark_mindustry import server
 from bulwark_mindustry.adapter import MindustryAdapter
 from bulwark_mindustry.agents import IdleAgent, ScriptedAgent
-from bulwark_mindustry.client import BridgeClient
 from bulwark_mindustry.scoring import MindustryScorer
 
 from .conftest import RunningServer
@@ -38,17 +38,16 @@ def record(mindustry_server: RunningServer, agent: Agent, runs_dir: Path) -> Pat
     code = capture_code_state(Path(__file__).parent)
     recording = Recording(
         runs_dir=runs_dir,
-        game="mindustry",
-        pack=Distribution("bulwark-mindustry", version("bulwark-mindustry")),
+        found=find_adapter("mindustry"),
         core=Distribution("bulwark-core", version("bulwark-core")),
         commit=code.commit,
         diff=code.diff,
         agent={"name": type(agent).__name__},
     )
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with MindustryAdapter.connect(mindustry_server.port) as mindustry:
         try:
             episode = run_episode(
-                MindustryAdapter(bridge),
+                mindustry,
                 agent,
                 scorer=MindustryScorer(),
                 map=MAP,
@@ -58,7 +57,7 @@ def record(mindustry_server: RunningServer, agent: Agent, runs_dir: Path) -> Pat
                 record=recording,
             )
         finally:
-            bridge.call("reset", {"map": server.DEFAULT_MAP, "seed": 0})
+            mindustry.reset(server.DEFAULT_MAP, 0, {})
     assert episode.folder is not None
     return episode.folder
 
