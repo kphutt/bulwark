@@ -199,7 +199,7 @@ If this Mindustry build lacks one of those fields, the plugin refuses every rese
 | Before the fix | 66 | 46 | Tick 14,400, in all 20 that differ |
 | With the fix | 66 | 66 | None |
 
-Before the fix, the second run on each server differed from every other run, and the other ten all matched.
+Before the fix, the second run on each server differed from the other ten, which all matched each other. The two second runs matched each other too.
 
 `python -m bulwark_mindustry.repeat` with its defaults, run again with the fix, printed `every pair repeats`: 6 pairs in one process and 6 across two. A finished build no longer draws, so some runs take another path than the one [After the fix](#after-the-fix) recorded. Seed 2 now ends at tick 35,351, after 1,180 steps, not at tick 34,876. Seeds 1 and 3 end as that table says. With the fix, the debug build's log of `Mathf.rand`, the next entity id and every unit was the same at every tick in four scripted runs to the loss on one server, the first run on the fresh server included.
 

@@ -4,7 +4,8 @@ They are marked `integration`, so a plain pytest run and the hooks leave them ou
 for the command that runs them.
 
 Two pieces of server state used to outlive a reset, and each could make two runs of one seed, with
-the same actions, differ. The bridge doc's "What the server ran before" has the measurements.
+the same actions, differ. The bridge doc's "A third finding: what the server ran before" has the
+measurements.
 
 - The place sound. `ConstructBlock.constructFinish` drew from `Mathf.rand`, for the sound's pitch,
   only when 480 ms of wall-clock time had passed since the last finished build, on any map. So a

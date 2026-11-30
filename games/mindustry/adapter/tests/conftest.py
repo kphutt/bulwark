@@ -158,14 +158,16 @@ def fresh_server(tmp_path: Path) -> Iterator[RunningServer]:
     """A server of the test's own, which has run nothing before the test.
 
     It runs in a folder of its own, so it does not overwrite the plugin jar or the settings of the
-    session's server while that one runs. The server jar is copied from the launcher's folder when
-    it is there, so it is downloaded at most once.
+    session's server while that one runs. The server jar is fetched into the launcher's folder, if
+    it is not there yet, and copied from there, so it is downloaded at most once.
     """
     server_dir = tmp_path / "server"
     server_dir.mkdir()
-    jar = server.SERVER_DIR / f"server-{server.MINDUSTRY_VERSION}.jar"
-    if jar.is_file():
-        shutil.copyfile(jar, server_dir / jar.name)
+    try:
+        jar = server.ensure_server_jar(server.SERVER_DIR)
+    except server.LauncherError as error:
+        pytest.fail(f"the launcher could not get the server jar: {error}")
+    shutil.copyfile(jar, server_dir / jar.name)
     with start_server(server_dir) as running:
         yield running
 
