@@ -111,7 +111,8 @@ Rules block from kphutt/skills backlogs at 0515446
 
 ### Rules for this repo
 
-- **Closing.** A PR names the item it finishes with a `Closes: BW-12` line in its body, or `Closes: none`, which becomes the squash commit body. After merge, the backlog step moves the row to the archive with the PR and the commit.
-- **IDs.** Every item has a permanent ID that never changes and is never reused. The `BW-` prefix keeps GitHub from reading it as an issue or PR number. Only the backlog step assigns IDs. It takes the `Next ID` near the top of this file and raises it in the same commit.
-- **Order.** A row's position is its order, and the top row goes first. The next item is the top row of In progress, or else the top row of Ready to build. The Features table ranks Ready to build: rows of a higher feature come first, except where a row waits on another.
-- **Seeding.** A backlog PR from `main` may also add or re-plan many rows at once, for example to turn the design docs into a build plan. Such a PR need not be small or follow a merge. It follows every other rule here, and it assigns IDs as the backlog step does.
+Each rule here changes or adds to the block above.
+
+- **Closing.** In this repo, the `Closes:` line becomes the squash commit body, and the archive row carries the PR and the commit, with no version.
+- **Order.** In this repo, rows of a higher feature come first in Ready to build, except where a row waits on another.
+- **Seeding.** In this repo, a seeding PR need not be small or follow a merge, and it assigns IDs as the backlog step does.
