@@ -15,7 +15,7 @@ from bulwark_core.adapter import (
     Seeded,
     StepResult,
 )
-from bulwark_core.events import EventLogWriter, Score
+from bulwark_core.events import EventLogWriter, Score, read_events
 from bulwark_core.lookup import FoundAdapter
 from bulwark_core.loop import LoopSettings, Recording, run_episode
 from bulwark_core.replay import Mismatch, Replay, ReplayError, replay_run
@@ -45,6 +45,7 @@ class Game:
         can_pause: bool = True,
         seeded: Seeded = Seeded.YES,
         gone_at: int | None = None,
+        interrupt: tuple[str, int] | None = None,
     ) -> None:
         self.ends_at = ends_at
         self.outcome = outcome
@@ -55,6 +56,7 @@ class Game:
         self.can_pause = can_pause
         self.seeded = seeded
         self.gone_at = gone_at
+        self.interrupt = interrupt
         self.steps = 0
         self.seed = 0
         self.calls: list[str] = []
@@ -76,13 +78,20 @@ class Game:
         if self.gone_at is not None and self.steps >= self.gone_at:
             raise EpisodeEndedError("another map loaded")
 
+    def _interrupt(self, method: str) -> None:
+        """Raise KeyboardInterrupt on the nth call of `method`, as a person pressing Ctrl-C."""
+        if self.interrupt == (method, self.calls.count(method)):
+            raise KeyboardInterrupt
+
     def observe(self) -> bytes:
         self.calls.append("observe")
+        self._interrupt("observe")
         self._gone()
         return self._view()
 
     def act(self, actions: Sequence[bytes]) -> list[ActionResult]:
         self.calls.append("act")
+        self._interrupt("act")
         self._gone()
         return [
             ActionResult("refused", "no") if a == self.refuse else ActionResult("accepted")
@@ -139,6 +148,13 @@ def record(tmp_path: Path, game: Game, max_steps: int | None = None) -> Path:
     )
     assert episode.folder is not None
     return episode.folder
+
+
+def record_interrupted(tmp_path: Path, game: Game) -> Path:
+    """Record a run that a person stops partway through a call, and return its folder."""
+    with pytest.raises(KeyboardInterrupt):
+        record(tmp_path, game)
+    return tmp_path / "runs" / RUN
 
 
 def replay(folder: Path, game: Game, **extra: Any) -> Replay:
@@ -441,3 +457,26 @@ def test_an_episode_that_ends_when_the_replay_acts_matches_a_log_that_ended_ther
 
     folder = write_folder(tmp_path, {"adapter": {"level": 1}}, build)
     assert replay(folder, Game(gone_at=0)).matches
+
+
+def test_a_run_stopped_partway_through_act_replays(tmp_path: Path) -> None:
+    folder = record_interrupted(tmp_path, Game(interrupt=("act", 2)))
+    end = read_events(folder).entries[-1]
+    assert (end.seq, end.reason) == (7, "stopped")
+    assert read_events(folder).entries[-2].kind == "actions"
+    assert replay(folder, Game()) == Replay(RUN, 8, None)
+
+
+def test_a_run_stopped_partway_through_observe_replays(tmp_path: Path) -> None:
+    folder = record_interrupted(tmp_path, Game(interrupt=("observe", 2)))
+    end = read_events(folder).entries[-1]
+    assert (end.seq, end.reason) == (9, "stopped")
+    assert read_events(folder).entries[-2].kind == "step"
+    assert replay(folder, Game()) == Replay(RUN, 10, None)
+
+
+def test_a_run_stopped_partway_whose_replay_ended_is_still_a_mismatch(tmp_path: Path) -> None:
+    folder = record_interrupted(tmp_path, Game(interrupt=("observe", 2)))
+    assert replay(folder, Game(ends_at=20)).mismatch == Mismatch(
+        9, "end", "the replay's episode ended, and the log's run was stopped"
+    )

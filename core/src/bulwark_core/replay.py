@@ -126,6 +126,10 @@ def _check(adapter: Adapter, state: _State, entry: Entry) -> str | None:
         return None if entry.seq == 0 else "a reset after the first entry"
     if entry.kind == "observation":
         return _observation(state, entry.data)
+    if entry.kind == "end" and entry.reason == "stopped":
+        # A person can stop the run partway through a call, so the log may lack that call's
+        # results or observation. A stopped end only checks that the episode is still running.
+        return _end(state, entry)
     if state.observation is not None:
         return f"the replay gave an observation the log has none of, before {entry.kind}"
     if state.results is not None and entry.kind != "results":
