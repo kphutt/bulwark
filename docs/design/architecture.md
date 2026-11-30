@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the adapter lookup, the agent interface, the run loop and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the adapter lookup, the agent interface, the run loop, replay and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -174,6 +174,16 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `loop` | `steps_per_decision` and `max_steps` |
 
 The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter whose type is not exactly the class the lookup found. A subclass is refused too, since it can run code from another distribution than the one the record would name. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The caller supplies the rest of the record: the core's distribution, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
+
+### Replaying a run
+
+`bulwark_core.replay.replay_run` replays a run folder through an adapter. [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md)'s "Repeating a run" gives a new run the same inputs. A replay also sends the same actions, so it can check the game's side of the log:
+
+- It resets with the record's `map`, `seed` and `settings.adapter`, and the settings `reset` resolves must equal those.
+- It sends each logged `actions` entry with `act`, and each logged `step` count with `step`, then observes as the loop did. It needs no agent, so it works for any pack and any agent.
+- Every observation must be the same bytes as the log's, at the same place, and every `act` must give the logged results. A `done` end must find the episode ended with the logged outcome, and a `stopped` end must find it still running.
+
+It returns the first entry that differs, or none. It stops there, because the game no longer follows the log after it. Before `reset`, it refuses a run it cannot repeat: one whose installed game, pack or core differ from the record, whose adapter is not exactly the class found, whose log has no end or ended in an error, or whose adapter cannot pause or does not report seeded runs as repeating.
 
 ### Finding and building an adapter
 
