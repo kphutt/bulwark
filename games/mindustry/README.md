@@ -11,7 +11,7 @@ The game pack for Mindustry, Anuke's open-source tower-defense and factory game.
 | Folder | What it contains |
 |---|---|
 | `plugin/` | The Java plugin that runs on the headless Mindustry server, built with the Gradle wrapper in that folder. It listens on the loopback address and answers the messages in the [protocol reference](protocol.md) |
-| `adapter/` | The Python package `bulwark_mindustry`: the server launcher, a client that frames messages as the protocol sets, and `MindustryAdapter`, which provides the core's adapter interface over that client. Its module docstring gives the schema of its observations and actions |
+| `adapter/` | The Python package `bulwark_mindustry`: the server launcher, a client that frames messages as the protocol sets, `MindustryAdapter`, which provides the core's adapter interface over that client, and the scripted agents in `bulwark_mindustry.agents`. The adapter's module docstring gives the schema of its observations and actions |
 | `server/` | Made by the launcher and ignored by git: the downloaded server jar and the server's `config/` folder |
 | `maps/` | Not used. No map file is committed here, because Mindustry's map files have no license of their own. Test runs load the built-in maps by name, listed under [Test maps](#test-maps) |
 | `knowledge/` | Planned: game facts an agent can use, such as block costs and enemy types |
@@ -37,6 +37,26 @@ Test runs load these built-in maps by name from the server jar, so no map file i
 | Debris Field | survival | The one air start: 1 flare in wave 1, a shard core and 100 copper |
 
 All three use survival, the mode the test runs play. Attack mode is not an option: it needs a core of the wave team, and the plugin refused it on all 18 built-in maps. A reset on any of them at one seed gives the same first observation each time.
+
+## The scripted agent
+
+`ScriptedAgent` in `bulwark_mindustry.agents` is the baseline that later agents are measured against. `IdleAgent`, next to it, sends no actions.
+
+Maze has no copper ore, only sand, so no drill can mine copper and no turret can get ammo. The 200 copper the core starts with is all the agent ever has. The agent works with two things that cost almost nothing:
+
+- **The builder.** The plugin makes one builder unit with the first accepted `place`, and a new one after it dies. Its gun reaches farther than a dagger's.
+- **A wall shield.** In the runs measured, a dagger with a building of the agent's team in range stopped there and shot it. Three large copper walls east of the core stop the daggers there, out of range of the core and of the builder parked behind the shield, and the builder shoots them.
+
+The game's builder AI keeps the builder about 25 tiles from whatever it is building, and leaves it where its last build ended. So the agent keeps one more wall, the anchor, about 25 tiles from the builder's post. When the builder strays, the agent removes the anchor or places it again, and that pulls the builder back. The module docstring gives the rules in order.
+
+On Maze, with `steps_per_decision` 600 and `max_steps` 60,000, measured through the core loop with `MindustryScorer`:
+
+| Agent | Seeds | `waves_run` | Outcome | `core_health` at the end |
+|---|---|---|---|---|
+| `IdleAgent` | 0, 1 and 2 | 2 | loss, at tick 23,168 on seed 0 | 0 |
+| `ScriptedAgent` | 0 to 7 | 7 | none: the run reached `max_steps` | 398 to 740, of 1,100 |
+
+With no `max_steps`, the scripted agent's core falls on seed 0 in the decision that ends at tick 65,400, with 8 waves run. `test_agents_integration.py` records both runs at seed 0 and checks that the scripted one ranks higher.
 
 ## Run the integration tests
 
