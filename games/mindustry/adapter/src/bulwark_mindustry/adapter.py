@@ -1,15 +1,16 @@
 """The Mindustry adapter: the core's `Adapter` interface, over the bridge to the plugin.
 
-    with BridgeClient.connect(port, timeout=60) as bridge:
-        mindustry = MindustryAdapter(bridge)
+    with MindustryAdapter.connect(port) as mindustry:
         first = mindustry.reset("Fork", 42, {})
         results = mindustry.act([b'{"type": "place", "block": "duo", "x": 149, "y": 51, '
                                  b'"rotation": 0}'])
         ended = mindustry.step(600).ended
 
 The pack registers this class under the `bulwark.adapters` entry point as `mindustry`, as
-decision 0003 sets. The adapter does not start or stop a server. It takes a connected bridge,
-and `close` closes that connection.
+decision 0003 sets. The adapter does not start or stop a server: whoever started the server
+stops it. The adapter owns its bridge connection. `connect` opens one with a read timeout that
+covers the longest step request, and `close`, or the end of a `with` block, closes it. An adapter
+built on a bridge the caller opened owns that bridge too, and closes it.
 
 One step is one game tick, 1/60 s of game time.
 
@@ -49,7 +50,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, NoReturn, Protocol
+from types import TracebackType
+from typing import Any, NoReturn, Protocol, Self
 
 from bulwark_core.adapter import (
     ActionResult,
@@ -62,7 +64,14 @@ from bulwark_core.adapter import (
 )
 from bulwark_mindustry import client, envelope
 
-__all__ = ["Bridge", "Command", "MindustryAdapter", "decode_action", "split_steps"]
+__all__ = [
+    "STEP_READ_TIMEOUT_SECONDS",
+    "Bridge",
+    "Command",
+    "MindustryAdapter",
+    "decode_action",
+    "split_steps",
+]
 
 CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
 """Seeded is YES as measured: two runs of one seed repeat at every step through five waves, since
@@ -74,6 +83,12 @@ ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "rotate": ("x", "y", "rotation"),
 }
 """Each action type, and the params of the bridge message it sends, in the protocol's order."""
+
+STEP_READ_TIMEOUT_SECONDS = 120.0
+"""The read timeout `connect` sets on the bridge. It must cover the longest step request,
+MAX_STEP_TICKS ticks: about 25 s at the slowest step the benchmark timed (40,211 ticks per second),
+so 120 s holds for any speed down to about 8,300 ticks per second. The architecture doc's
+"Finding and building an adapter" has the data."""
 
 _ENDED_CODES = frozenset({client.NO_GAME, client.MAP_ENDED})
 
@@ -184,9 +199,29 @@ class MindustryAdapter:
     raise EpisodeEndedError, and `step` reports ended, without a request to the plugin. A refused
     reset leaves no episode too, since the plugin may have unloaded the old map.
 
-    The bridge's read timeout must cover the longest step request, MAX_STEP_TICKS ticks, which
-    takes about 22 s at the measured speed on the launcher's map.
+    The adapter owns `bridge` from here on, and `close` closes it. A bridge the caller opens
+    needs a read timeout that covers the longest step request, MAX_STEP_TICKS ticks, as
+    STEP_READ_TIMEOUT_SECONDS does. `connect` opens one with it.
     """
+
+    @classmethod
+    def connect(cls, port: int = client.DEFAULT_PORT, host: str = client.DEFAULT_HOST) -> Self:
+        """Connect to the plugin on a running server, and return an adapter that owns the bridge.
+
+        The bridge's read timeout is STEP_READ_TIMEOUT_SECONDS.
+        """
+        return cls(client.BridgeClient.connect(port, host, timeout=STEP_READ_TIMEOUT_SECONDS))
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def __init__(self, bridge: Bridge) -> None:
         self._bridge = bridge
