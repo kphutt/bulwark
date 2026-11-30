@@ -114,5 +114,5 @@ Rules block from kphutt/skills backlogs at 0515446
 Each rule here changes or adds to the block above.
 
 - **Closing.** In this repo, the `Closes:` line becomes the squash commit body, and the archive row carries the PR and the commit, with no version.
-- **Order.** In this repo, rows of a higher feature come first in Ready to build, except where a row waits on another.
+- **Order.** In this repo, a row that waits on another comes after it, whatever its feature.
 - **Seeding.** In this repo, a seeding PR need not be small or follow a merge, and it assigns IDs as the backlog step does.
