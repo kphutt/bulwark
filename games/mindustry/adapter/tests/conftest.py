@@ -8,14 +8,17 @@ hooks never start a server. Run them with the pinned JDK on PATH:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
@@ -106,21 +109,22 @@ def _stop(process: subprocess.Popen[str]) -> None:
         process.wait(STOP_TIMEOUT_SECONDS)
 
 
-@pytest.fixture(scope="session")
-def mindustry_server() -> Iterator[RunningServer]:
-    """Start one server for the session through the launcher, on ports the OS picks.
+@contextlib.contextmanager
+def start_server(server_dir: Path = server.SERVER_DIR) -> Iterator[RunningServer]:
+    """Start a server through the launcher, in `server_dir`, on ports the OS picks, and stop it on
+    exit.
 
     The bridge port is picked by the plugin. The game port is picked here and passed to the server,
-    so two sessions on one machine do not both open Mindustry's fixed 6567.
+    so two servers on one machine do not both open Mindustry's fixed 6567.
     """
     try:
-        command = server.prepare(game_port=free_game_port())
+        command = server.prepare(server_dir=server_dir, game_port=free_game_port())
     except server.LauncherError as error:
         pytest.fail(f"the launcher could not prepare the server: {error}")
     env = dict(os.environ, **{client.PORT_VARIABLE: "0"})
     process = subprocess.Popen(  # noqa: S603
         command,
-        cwd=server.SERVER_DIR,
+        cwd=server_dir,
         env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -140,6 +144,30 @@ def mindustry_server() -> Iterator[RunningServer]:
         yield RunningServer(process=process, host=host, port=port, log=log)
     finally:
         _stop(process)
+
+
+@pytest.fixture(scope="session")
+def mindustry_server() -> Iterator[RunningServer]:
+    """One server for the whole test session."""
+    with start_server() as running:
+        yield running
+
+
+@pytest.fixture
+def fresh_server(tmp_path: Path) -> Iterator[RunningServer]:
+    """A server of the test's own, which has run nothing before the test.
+
+    It runs in a folder of its own, so it does not overwrite the plugin jar or the settings of the
+    session's server while that one runs. The server jar is copied from the launcher's folder when
+    it is there, so it is downloaded at most once.
+    """
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    jar = server.SERVER_DIR / f"server-{server.MINDUSTRY_VERSION}.jar"
+    if jar.is_file():
+        shutil.copyfile(jar, server_dir / jar.name)
+    with start_server(server_dir) as running:
+        yield running
 
 
 @pytest.fixture

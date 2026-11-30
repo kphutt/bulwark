@@ -2,6 +2,10 @@ package bulwark.mindustry;
 
 import arc.math.Mathf;
 import arc.math.Rand;
+import arc.struct.ObjectMap;
+import arc.struct.Seq;
+import arc.util.pooling.Pool;
+import arc.util.pooling.Pools;
 import arc.util.Time;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -15,8 +19,10 @@ import mindustry.entities.Lightning;
 import mindustry.game.EventType.RulesLoadEvent;
 import mindustry.game.Gamemode;
 import mindustry.game.Rules;
+import mindustry.gen.Groups;
 import mindustry.logic.GlobalVars;
 import mindustry.maps.MapException;
+import mindustry.world.blocks.ConstructBlock;
 
 /**
  * The {@code reset} message: load a map by name, seed every random source the plugin can reach,
@@ -194,12 +200,24 @@ final class Reset {
         private final Field physicsWorlds;
         /** {@code PhysicsProcess.PhysicsWorld.rand}: each world's generator for stacked bodies. */
         private final Field physicsRand;
+        /**
+         * {@code ConstructBlock.lastPlayed}: the wall-clock time of the last build sound. It
+         * decides whether a finished build draws from {@code Mathf.rand}. See {@link #beforeLoad}.
+         */
+        private final Field buildSoundTime;
+        /** {@code Groups.freeQueue}: removed pooled entities, returned to their pools next tick. */
+        private final Field freeQueue;
+        /** {@code Pools.typePools}: every pool that {@code Pools.obtain} keeps, by class. */
+        private final Field pools;
 
         private Seeds() throws ReflectiveOperationException {
             entityId = open(EntityGroup.class, "lastId");
             lightningSeed = open(Lightning.class, "lastSeed");
             physicsWorlds = open(PhysicsProcess.class, "physics");
             physicsRand = open(PhysicsProcess.PhysicsWorld.class, "rand");
+            buildSoundTime = open(ConstructBlock.class, "lastPlayed");
+            freeQueue = open(Groups.class, "freeQueue");
+            pools = open(Pools.class, "typePools");
         }
 
         static Seeds get() throws Methods.CallError {
@@ -225,9 +243,18 @@ final class Reset {
         /** Set the sources the map's load reads, after Logic.reset has cleared the old map. */
         void beforeLoad(long seed) {
             try {
+                emptyPools();
                 // Entity ids feed Mathf.randomSeed and the air units' drift, so they start again at 0.
                 entityId.setInt(null, 0);
                 lightningSeed.setInt(null, 0);
+                // ConstructBlock.constructFinish plays the place sound only when shouldPlay finds
+                // 32 ms of wall-clock time since the last one, and its pitch, calcPitch, draws
+                // from Mathf.rand only when 480 ms have passed since the last build. Both run on
+                // a headless server too, so how fast the server ran, and what it ran before this
+                // reset, decided whether a build drew. With the time at the largest long, the
+                // time since it is always negative: shouldPlay is never true, and nothing sets the
+                // time again. A headless server plays no sound, so nothing else changes.
+                buildSoundTime.setLong(null, Long.MAX_VALUE);
             } catch (IllegalAccessException e) {
                 throw new IllegalStateException(e);
             }
@@ -236,6 +263,29 @@ final class Reset {
             // The map's generation filters draw from Mathf.rand while the map loads.
             Mathf.rand.setSeed(seed);
             GlobalVars.rand.setSeed(stream(seed, 1));
+        }
+
+        /**
+         * Start every pool empty, as on a fresh server, so the old map's entities cannot change
+         * the new map's ids.
+         *
+         * <p>A pooled entity, such as a bullet, takes a new id from
+         * {@code EntityGroup.nextId} twice: once when it is made, and again in its {@code reset},
+         * each time it goes back to its pool. {@code Bullet.create} takes one from the pool when
+         * the pool has one. So how many ids the game used by a given tick, and so every later
+         * unit's id, depended on how full the pools were when the map loaded. And
+         * {@code Groups.clear}, which {@code Logic.reset} runs, leaves {@code Groups.freeQueue}
+         * as it is: the entities removed in the old map's last tick went back to their pools in
+         * the new map's first tick, and each reset took an id there.
+         */
+        @SuppressWarnings("unchecked")
+        private void emptyPools() throws IllegalAccessException {
+            ((Seq<Object>) freeQueue.get(null)).clear();
+            synchronized (Pools.class) {
+                for (Pool<?> pool : ((ObjectMap<Class<?>, Pool<?>>) pools.get(null)).values()) {
+                    pool.clear();
+                }
+            }
         }
 
         /** Set the sources the map's load made: the physics worlds, one per layer. */
