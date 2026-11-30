@@ -1,7 +1,7 @@
-<!-- backlog-format: 3 -->
+<!-- backlog-format: 4 -->
 # bulwark notes
 
-What git can't show: facts that are neither a design decision (those go in `docs/decisions/`; dated decision lines backed by data go here) nor a how-to (those go in AGENTS.md). Written only by the backlog step.
+What git can't show: facts, and dated decisions, that are not a how-to (those go in `AGENTS.md` or `CONTRIBUTING.md`). A design decision with long reasoning still gets its own decision record in `docs/decisions/`, and its line here links to it. Written only by the backlog step.
 
 - **The pre-merge reviewer's configuration lives outside this repo.** It is set up per repo by the maintainer, so the repo holds no trace of it (see BW-3).
 
