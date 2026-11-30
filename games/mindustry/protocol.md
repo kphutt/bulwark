@@ -262,6 +262,8 @@ The plugin runs these steps on the game thread, in this order, in Mindustry v160
 | `EntityGroup.lastId`, the next entity id. Ids seed some of the game's own draws through `Mathf.randomSeed` | 0 |
 | `Lightning.lastSeed`, the seed of the next lightning bolt | 0 |
 | `Time.time`, the game time that timers and air units' drift read | 0 |
+| `Groups.freeQueue`, the entities the old map removed that have not gone back to their pools yet, and every pool that `Pools` keeps. A pooled entity, such as a bullet, takes a new id each time it goes back to its pool | Empty, as on a fresh server, so the old map's entities take no ids in the new one |
+| `ConstructBlock.lastPlayed`, the wall-clock time of the last place sound. A finished build plays the sound, and draws from `Mathf.rand` for its pitch, depending on how much wall-clock time has passed since then | The largest long, so the sound never plays and a finished build never draws. A headless server plays no sound |
 | `GameState.tick` | 0, since `Logic.reset` makes a new `GameState` |
 
 Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so seeds that differ only in their high bits still start unrelated sequences. A seed above 2^53 − 1 is refused, so the seeds of two generators never meet.

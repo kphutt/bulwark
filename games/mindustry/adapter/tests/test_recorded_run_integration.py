@@ -17,12 +17,10 @@ Each run goes on until the game ends, so its `end` entry is `done` and holds an 
 well past the measured end, tick 65,400 for the scripted agent, keeps a run that never ends from
 running on.
 
-The scripted agent's run does not always replay. As measured, two runs of it with the same map,
-seed and actions can differ at tick 14,400, where wave 1's daggers stand at other positions, and
-which runs differ depends on what the server ran before. A run that places nothing repeats. So
-the replay of the scripted run is an expected failure until that is fixed, and the replay that
-must pass is of a run that sends no actions, which still checks every observation through the
-game's end.
+Both the scripted run and a run that sends no actions must replay. The scripted run used not to
+always replay: two runs of it could differ at tick 14,400, depending on what the server ran
+before, until a reset turned off the place sound's wall-clock draw and emptied the entity pools.
+The bridge doc's "A third finding" has the measurements.
 
 They are marked `integration`, so a plain pytest run and the hooks leave them out. See conftest.py
 for the command that runs them. To keep the run folders for reading, pass pytest a `--basetemp`.
@@ -205,9 +203,6 @@ def test_a_run_that_sends_no_actions_replays_every_entry(
     assert replayed.checked == len(read_events(idle.folder).entries)
 
 
-@pytest.mark.xfail(
-    reason="two scripted runs of one seed can differ at tick 14,400, depending on server history"
-)
 def test_a_scripted_run_replays_every_entry(
     mindustry_server: RunningServer, scripted_run: Recorded
 ) -> None:

@@ -75,7 +75,9 @@ __all__ = [
 
 CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
 """Seeded is YES as measured: two runs of one seed repeat at every step through five waves, since
-the plugin runs the ground pathfinder on game time. The bridge doc has the measurement."""
+the plugin runs the ground pathfinder on game time, and whatever the server ran before, since a
+reset turns off the place sound's wall-clock draw and empties the entity pools. The bridge doc has
+the measurements."""
 
 ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "place": ("block", "x", "y", "rotation"),

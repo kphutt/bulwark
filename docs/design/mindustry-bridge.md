@@ -64,6 +64,8 @@ Seeding is meant to make a run repeat: the same map, seed, settings and actions 
 | Entity ids | `mindustry.entities.EntityGroup.lastId`, a private static counter | Ids are not random, but they keep counting across maps, and many draws are seeded from them: `Mathf.randomSeed(id)`, `FlyingAI`'s target choice when waves are off, and an air unit's drift in `UnitComp.update` |
 | Lightning seeds | `mindustry.entities.Lightning.lastSeed`, a private static counter | Each bolt seeds its own path from it, and it keeps counting across maps |
 | `Time.time` | `arc.util.Time`, set through `Time.setInternalTime` | Not random, but it keeps counting across maps, and timers and drift read it: `BuildingComp`'s heal and damage times, and an air unit's drift. It runs only while the game is unpaused, so after a reset it moves in step with the tick |
+| The entity pools | `arc.util.pooling.Pools.typePools`, and `mindustry.gen.Groups.freeQueue`, both private and static | Not random, but they outlive a map. A pooled entity, such as a bullet, takes a new entity id each time it goes back to its pool, so the pools' contents moved every later id. A reset empties them. See [A third finding](#a-third-finding-what-the-server-ran-before) |
+| The place sound's time | `mindustry.world.blocks.ConstructBlock.lastPlayed`, a private static wall-clock time | Not random, but a finished build draws from `Mathf.rand` for the sound's pitch depending on the wall-clock time since the last one. A reset sets it so the sound never plays. Same section |
 
 ### Not random state: each use draws from a fixed seed
 
@@ -87,10 +89,12 @@ These generators are seeded again at every use, from a value the game state fixe
 Seeding the random sources is not the whole of a repeatable run. These parts of v160.8 can still make two runs differ, and the repeat measurement is where they show up:
 
 - The ground pathfinder, `Pathfinder`, builds its flow fields on its own thread, with a budget of wall-clock time per update (`Time.timeSinceNanos`) and a refresh by wall-clock milliseconds (`Time.millis`). How far a field has got by a given tick can depend on the machine's speed. The plugin now runs that work on the game thread, on tick counts: see [The fix](#the-fix-flow-fields-on-game-time). `ControlPathfinder`, for units that players command, works the same way, and the plugin leaves it alone, because no wave unit uses it.
+- A finished build plays its place sound, even on a headless server, and the sound's pitch draws from `Mathf.rand` or not depending on how much wall-clock time has passed since the last finished build, on any map. A reset now turns the sound off. See [A third finding](#a-third-finding-what-the-server-ran-before).
+- The pools of reused entities, such as bullets, outlive a map, and a pooled entity takes a new id each time it goes back to its pool. So the ids of a new map's entities depended on the fights of the old one. A reset now empties the pools. See the same section.
 - The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
 - Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs.
 
-The first measurement below found the first of these at work. In the runs it made, it saw no sign of the other two, and neither did the measurement after the fix.
+The first measurement below found the first of these at work, and a scripted run on Maze later found the second and third. No measurement has seen a sign of the last two.
 
 ### Does a seeded run repeat
 
@@ -171,12 +175,43 @@ When the core falls, the server's own game over handler, `ServerControl.gameOver
 
 Since then, the step reply says when the game is over, and a step stops at the tick the game ended in, as the protocol reference's [When the game ends](../../games/mindustry/protocol.md#when-the-game-ends) sets out. So a run ends at the game over, at a tick that does not depend on the timer. And the plugin now turns the timer off: it sets `ServerControl.gameOverListener` to null when it starts, which the server's own `GameOverEvent` handler skips. That listener is the only caller of `ServerControl.play`, the method that schedules the next map, so the map stays loaded after a game over until the next `reset`.
 
+#### A third finding: what the server ran before
+
+The recorded-run proof found two scripted runs that did not repeat. Each was a run of `ScriptedAgent` on Maze at seed 0, through the core loop, with 600 ticks per decision, and both sent the same actions. They gave the same observations until tick 14,400, where wave 1's dagger stood about 2 world units apart. Which runs differed depended on what the server had run before: the first scripted run on a fresh server differed from every later one, and the later ones repeated each other. A run that sent no actions always repeated, and so did the scripted agent at 60 ticks per decision.
+
+To find why, a debug build of the plugin, never committed, logged at the end of every tick the state of `Mathf.rand`, the next entity id, and a hash of every unit's id, position and rotation, plus the caller of every draw from `Mathf.rand`. Three scripted runs to tick 60,000 on one server reproduced the finding: runs 2 and 3 matched each other at every step, and run 1, the server's first, differed from both at tick 14,400. The logs found two causes.
+
+**The place sound draws on wall-clock time.** The logs of runs 1 and 2 first differ at tick 145, when the agent's first wall finishes: in run 1 alone, `Mathf.rand` moves, drawn by `ConstructBlock.calcPitch`. In v160.8, `ConstructBlock.constructFinish` plays the block's place sound whenever `shouldPlay` finds 32 ms of wall-clock time since the last sound, with no check for a headless server. `calcPitch` then picks the pitch. If less than 480 ms of wall-clock time have passed since the last finished build, it counts up a step and draws nothing. Otherwise it draws `Mathf.random(0.7f, 1.3f)` from the shared generator. Both times are static fields, so they outlive a reset. On a fresh server the last build was never, so the first build drew. A run that started right after another, whose last build finished near its end, did not draw. One draw more or less moved every later draw, and the first draw that shows in an observation is where wave 1's units spawn, at a random offset from the spawn point, at tick 14,400. A run that builds nothing never reaches the sound. The runs at 60 ticks per decision take more wall-clock time per tick, so their builds are likely to land more than 480 ms apart and draw alike, but that was not measured. Either way, whether they draw is down to timing.
+
+**The entity pools outlive a map.** With the sound fixed, the observations of every run matched, but the logs still differed: from tick 1, the next entity id was 3 in the server's first run and 6 in the runs after a full game. A debugger watch on `EntityGroup.lastId` caught the three extra ids: `Groups.updatePooling`, at the start of the new map's first tick, returned three bullets to their pool, and `Bullet.reset` takes a new id each time. `Logic.reset` runs `Groups.clear`, which empties the entity groups but not `Groups.freeQueue`, so the bullets removed in the old map's last tick went back to their pool in the new map. The pools also keep their entities across maps, and a pooled entity takes an id when it is made and again each time it goes back, while one taken from a pool takes none. So how many ids the game had used by a given tick depended on the fights of earlier maps. On Maze, the ids moved together and no observation showed it, but ids feed the game: an air unit drifts by its id, and `Mathf.randomSeed` draws from it.
+
+**The fix.** At every reset, before the map loads, the plugin now does two more things, in `Reset.Seeds`:
+
+- It sets `ConstructBlock.lastPlayed` to the largest long, so the time since it is always negative, `shouldPlay` is never true, and nothing sets the time again. The place sound never plays, so a finished build never draws. A headless server plays no sound, so nothing else changes.
+- It empties `Groups.freeQueue` and every pool that `Pools` keeps, as on a fresh server, before it sets the next entity id to 0.
+
+If this Mindustry build lacks one of those fields, the plugin refuses every reset, as it does for the other fields `Reset.Seeds` reaches.
+
+**After the fix.** The measurement started two fresh servers, one after the other, and on each ran the scripted agent on Maze at seed 0, 600 ticks per decision, to its loss six times. Other runs and pauses came between them, in this order: scripted, scripted, a pause of 1 s, scripted, a run of Maze with no actions, scripted, a run of Debris Field with no actions, scripted, a run of Fork with no actions, a pause of 1 s, scripted. Each run was compared step by step, by a SHA-256 of each observation and of the results of the actions sent before it. Each scripted run ended in a loss after 109 decisions, at tick 65,400.
+
+| Code | Pairs of scripted runs | Matched at every step | First step that differs |
+|---|---|---|---|
+| Before the fix | 66 | 46 | Tick 14,400, in all 20 that differ |
+| With the fix | 66 | 66 | None |
+
+Before the fix, the second run on each server differed from the other ten, which all matched each other. The two second runs matched each other too.
+
+`python -m bulwark_mindustry.repeat` with its defaults, run again with the fix, printed `every pair repeats`: 6 pairs in one process and 6 across two. A finished build no longer draws, so some runs take another path than the one [After the fix](#after-the-fix) recorded. Seed 2 now ends at tick 35,351, after 1,180 steps, not at tick 34,876. Seeds 1 and 3 end as that table says. With the fix, the debug build's log of `Mathf.rand`, the next entity id and every unit was the same at every tick in four scripted runs to the loss on one server, the first run on the fresh server included.
+
+The integration tests in `test_history_integration.py` each start a server of their own. One runs the scripted agent on Maze to its loss three times: first on the fresh server, then at once, then after a pause of a second. The other runs Debris Field with no actions on the fresh server, then the scripted agent on Maze, then Debris Field again. Every run must match the first at every step.
+
 #### What a run can rely on
 
 - A reset gave the same first observation in every pair, on one server or on two.
 - Since the fix, every step of every pair repeated exactly, through five waves, with the duos firing, buildings destroyed and, for some seeds, the core lost at the same tick.
+- Since a reset also turns off the place sound and empties the entity pools, a run does not depend on what the server ran before it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them.
 - So a seeded run repeats, as measured, on the pinned JDK. Comparing two runs, or replaying one, is exact.
-- The measurement covers Fork in survival mode, with its own waves. A map whose waves need `ControlPathfinder`, or a rule such as `randomWaveAI` with waves off, is outside it. [Seeding](#seeding) lists what a reset cannot reach.
+- The measurements cover Fork and Maze in survival mode, with their own waves. A map whose waves need `ControlPathfinder`, or a rule such as `randomWaveAI` with waves off, is outside them. [Seeding](#seeding) lists what a reset cannot reach.
 
 ## Messages
 
@@ -262,7 +297,7 @@ These are the capabilities the core's [adapter interface](architecture.md#capabi
 |---|---|
 | Can pause | Yes |
 | Fixed step | Yes, one tick |
-| Seeded | Yes, as measured. Two runs of one seed repeat at every step through five waves, on one server or on two. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
+| Seeded | Yes, as measured. Two runs of one seed repeat at every step through five waves, on one server or on two, whatever the server ran before. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
 
 The bridge is also unthrottled, and sends full state. The interface has no capability for either yet.
 
