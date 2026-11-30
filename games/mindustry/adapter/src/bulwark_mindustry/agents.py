@@ -30,7 +30,7 @@ Each decision, in order:
 1. With no core, send nothing: no builder can be made.
 2. Place each shield wall that is missing, or is still a construction site.
 3. With no builder, make one: place the anchor if it is not up, and if it is, a conveyor, which
-   costs 1 copper, on the first free spare tile.
+   costs 1 copper, on the first spare tile that no building of any team is listed at.
 4. With a builder that is more than the layout's tolerance from its post and no shield wall to
    place, move it: remove the anchor if it stands, and place it otherwise.
 
@@ -77,7 +77,12 @@ class Layout:
     """How far, in tiles, the builder may stand from `post` before the agent moves it."""
 
     spare: tuple[tuple[int, int], ...]
-    """Free tiles for a 1-copper conveyor, which makes a new builder when nothing else is due."""
+    """Tiles for a 1-copper conveyor, which makes a new builder when nothing else is due.
+
+    The agent skips a spare tile that any building, of any team, is listed at. The observation
+    gives no block sizes, so it cannot see a tile that a larger block covers from another tile.
+    A layout must keep its spare tiles clear of blocks bigger than one tile, or the agent sends a
+    `place` there that the game refuses, every decision."""
 
 
 MAZE = Layout(
@@ -120,8 +125,9 @@ def decide(layout: Layout, observation: client.Observation) -> list[dict[str, ob
             return actions
         if not anchor_up:
             return [_place(anchor)]
+        taken = {(b.x, b.y) for b in observation.buildings}
         for x, y in layout.spare:
-            if (x, y) not in ours:
+            if (x, y) not in taken:
                 return [{"type": "place", "block": "conveyor", "x": x, "y": y, "rotation": 0}]
         return []
     if actions:

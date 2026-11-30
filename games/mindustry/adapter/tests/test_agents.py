@@ -156,10 +156,19 @@ def test_with_no_builder_and_everything_up_a_conveyor_makes_one_on_a_free_spare_
     assert decide(LAYOUT, state(SHIELD_UP + ANCHOR_UP)) == [conveyor(5, 5)]
     used = [("conveyor", 5, 5)]
     assert decide(LAYOUT, state(SHIELD_UP + ANCHOR_UP + used)) == [conveyor(6, 5)]
-    # Another team's building on a spare tile does not block it, since the agent only skips its
-    # own; the game refuses that place, and the next decision tries again.
-    others = [building("copper-wall", 5, 5, team="derelict")]
-    assert decide(LAYOUT, state(SHIELD_UP + ANCHOR_UP, others=others)) == [conveyor(5, 5)]
+
+
+@pytest.mark.parametrize("team", ["crux", "derelict"])
+def test_a_spare_tile_another_teams_building_is_listed_at_is_taken(team: str) -> None:
+    others = [building("copper-wall", 5, 5, team=team)]
+    assert decide(LAYOUT, state(SHIELD_UP + ANCHOR_UP, others=others)) == [conveyor(6, 5)]
+
+
+def test_a_spare_tile_covered_by_a_larger_block_listed_elsewhere_still_looks_free() -> None:
+    # The documented limit: a 2 by 2 wall at (4, 4) covers (5, 5), but the observation lists it
+    # only at (4, 4) and gives no size, so the agent cannot tell. A layout keeps spares clear.
+    built = [*SHIELD_UP, *ANCHOR_UP, ("copper-wall-large", 4, 4)]
+    assert decide(LAYOUT, state(built)) == [conveyor(5, 5)]
 
 
 def test_with_no_builder_and_every_spare_tile_used_the_agent_sends_nothing() -> None:
