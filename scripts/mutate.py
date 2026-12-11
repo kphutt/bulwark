@@ -19,12 +19,14 @@ edits to tracked files included, and keeps each function that holds a changed li
 mutates functions and methods only, so a function is the finest scope it has. A changed line
 outside every function is listed, and not mutated.
 
-Each run starts from an empty `mutants/` folder, so no result is left over from another branch.
+Each run starts from an empty copy folder (the member's `mutants_dir`), so no result is left
+over from another branch.
 mutmut runs the member's whole test suite once before it mutates anything, so even a small run
 takes minutes. It is slow, so it is a command to run before opening a pull request, not a hook.
 
-Exit codes: 0 when every mutant is killed, 1 when one survives or is not killed for any other
-reason, 2 on a usage or setup error, 3 when changed source exists but no mutant covers it.
+Exit codes: 0 when every mutant is killed; 1 when one survives or is not killed for any other
+reason, a timeout included; 2 on a usage or setup error; 3 when changed source exists but no
+mutant covers it.
 """
 
 from __future__ import annotations
