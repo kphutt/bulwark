@@ -56,7 +56,23 @@ REPO = Path(__file__).resolve().parent.parent
 # it. A "timeout" does not count: on a busy machine a mutant can pass its time limit while its
 # process is still starting, before any test runs, so a timeout proves nothing by itself.
 KILLED = {"killed", "segfault", "caught by type check"}
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# The lines git can print between a file's `diff --git` line and its first hunk.
+HEADER = (
+    "--- ",
+    "index ",
+    "old mode ",
+    "new mode ",
+    "deleted file mode ",
+    "new file mode ",
+    "similarity index ",
+    "dissimilarity index ",
+    "rename from ",
+    "rename to ",
+    "copy from ",
+    "copy to ",
+    "Binary files ",
+)
 RESULT = re.compile(r"^\s+(\S+): (.+)$")
 # mutmut's name for a method joins the class and the method with this character.
 SEPARATOR = "ǁ"
@@ -136,32 +152,74 @@ def member_of(path: PurePosixPath, listed: list[PurePosixPath]) -> PurePosixPath
 def changed_lines(base: str) -> dict[PurePosixPath, set[int]]:
     """Map each changed Python file to the line numbers the diff adds or changes."""
     merge_base = git("merge-base", base, "HEAD").strip()
-    return parse_diff(
-        git("diff", "--unified=0", "--no-color", "--no-renames", merge_base, "--", "*.py")
+    # Each option pins the format parse_diff reads, whatever the user's git config says: file
+    # names unquoted (git quotes a non-ASCII name by default), a `b/` prefix on the new side,
+    # and git's own diff, never an external tool or a text conversion.
+    diff = git(
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--unified=0",
+        "--no-color",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--dst-prefix=b/",
+        merge_base,
+        "--",
+        "*.py",
     )
+    return parse_diff(diff)
 
 
 def parse_diff(diff: str) -> dict[PurePosixPath, set[int]]:
     """Map each file in a `--unified=0` diff to the new-side line numbers of its hunks.
 
-    A deletion maps to the lines on each side of the gap it left.
+    A deletion maps to the lines on each side of the gap it left. The parser counts each hunk's
+    lines, so an added line that looks like a header stays in its hunk, and it stops with a
+    usage error at any line it cannot place, rather than skip a change.
     """
     lines: dict[PurePosixPath, set[int]] = {}
     current: PurePosixPath | None = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
+    in_file = in_header = False
+    old_left = new_left = 0
+    rows = diff.split("\n")
+    if rows[-1] == "":
+        rows.pop()
+    for line in rows:
+        if old_left and line.startswith("-"):
+            old_left -= 1
+        elif new_left and line.startswith("+"):
+            new_left -= 1
+        elif old_left or new_left:
+            raise UsageError(f"git diff ended a hunk early, at: {line!r}")
+        elif in_file and line.startswith("\\ "):
+            pass  # "\ No newline at end of file", about the line before it
+        elif line.startswith("diff --git "):
+            current, in_file, in_header = None, True, True
+        elif in_header and line.startswith("+++ "):
             name = line[4:]
-            current = PurePosixPath(name[2:]) if name.startswith("b/") else None
-            continue
-        match = HUNK.match(line)
-        if match and current is not None:
-            start = int(match.group(1))
-            count = int(match.group(2)) if match.group(2) is not None else 1
+            if name.startswith("b/"):
+                current = PurePosixPath(name[2:])
+            elif name != "/dev/null":
+                raise UsageError(f"git diff gave a file name the script cannot read: {name}")
+        elif in_header and line.startswith(HEADER):
+            pass
+        elif in_file and (match := HUNK.match(line)):
+            in_header = False
+            old_left = int(match.group(1) or 1)
+            start = int(match.group(2))
+            new_left = int(match.group(3) or 1)
             # A hunk that only deletes adds no line: git gives the line before the gap as its
             # start. Keep that line and the one after, so the function the deletion was in is
             # still mutated. Taking a neighbour by mistake only runs extra mutants.
-            added = range(start, start + count) if count else (start, start + 1)
-            lines.setdefault(current, set()).update(added)
+            added = range(start, start + new_left) if new_left else (start, start + 1)
+            if current is not None:
+                lines.setdefault(current, set()).update(added)
+        else:
+            raise UsageError(f"git diff printed a line the script cannot place: {line!r}")
+    if old_left or new_left:
+        raise UsageError("git diff ended in the middle of a hunk.")
     return lines
 
 

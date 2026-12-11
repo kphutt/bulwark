@@ -38,6 +38,10 @@ def guard(value: int) -> int:
 MODULE = PurePosixPath("pkg/src/pkg/mod.py")
 TOOL = PurePosixPath("scripts/tool.py")
 GUARD = "pkg.mod.x_guard__mutmut_*"
+DELETED = (
+    "diff --git a/gone.py b/gone.py\ndeleted file mode 100644\nindex 1..0\n"
+    "--- a/gone.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n"
+)
 BIG = "pkg.mod.xǁBoxǁbig__mutmut_*"
 TOOL_PATTERN = "scripts.tool.x_tool__mutmut_*"
 PKG = PurePosixPath("pkg")
@@ -75,6 +79,19 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 Call = tuple[PurePosixPath, list[str], int]
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@$")
+
+
+def diff_of(path: str | PurePosixPath, *hunks: str) -> str:
+    """A `--unified=0` diff of one file, as git prints it, with a line for each the hunk counts."""
+    out = [f"diff --git a/{path} b/{path}", "index 1111111..2222222 100644", f"--- a/{path}"]
+    out.append(f"+++ b/{path}")
+    for hunk in hunks:
+        match = HUNK.match(hunk)
+        assert match, hunk
+        old, new = (int(count or 1) for count in match.groups())
+        out += [hunk, *["-old"] * old, *["+new"] * new]
+    return "\n".join(out) + "\n"
 
 
 def fake_git(diff: str, bases: list[str] | None = None) -> object:
@@ -116,7 +133,7 @@ def test_a_deletion_inside_a_function_mutates_that_function(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # The new file lost two lines after line 10, inside guard(): a removed check, say.
-    code, calls = run_main(monkeypatch, f"+++ b/{MODULE}\n@@ -11,2 +10,0 @@\n")
+    code, calls = run_main(monkeypatch, diff_of(MODULE, "@@ -11,2 +10,0 @@"))
 
     assert calls == [(PKG, [GUARD], 3)]
     assert code == 3
@@ -127,7 +144,7 @@ def test_a_deletion_outside_every_function_is_listed(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Two lines removed between the class and guard(), at new line 8.
-    code, calls = run_main(monkeypatch, f"+++ b/{MODULE}\n@@ -9,2 +8,0 @@\n")
+    code, calls = run_main(monkeypatch, diff_of(MODULE, "@@ -9,2 +8,0 @@"))
 
     assert (code, calls) == (3, [])
     assert capsys.readouterr().out == (
@@ -142,7 +159,7 @@ def test_the_report_counts_and_lists_every_mutant_not_killed(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Lines 7 (in big, which mutmut skips), 8 and 9 (between the two) and 12 (in guard).
-    diff = f"+++ b/{MODULE}\n@@ -7 +7 @@\n@@ -0,0 +8,2 @@\n@@ -12 +12 @@\n"
+    diff = diff_of(MODULE, "@@ -7 +7 @@", "@@ -0,0 +8,2 @@", "@@ -12 +12 @@")
     listing = (
         "    pkg.mod.x_guard__mutmut_1: killed\n"
         "    pkg.mod.x_guard__mutmut_2: survived\n"
@@ -181,7 +198,7 @@ def test_a_survivor_without_a_timeout_gives_no_timeout_hint(
 ) -> None:
     listing = "    pkg.mod.x_guard__mutmut_1: survived\n"
 
-    code, _ = run_main(monkeypatch, f"+++ b/{MODULE}\n@@ -12 +12 @@\n", {PKG: listing})
+    code, _ = run_main(monkeypatch, diff_of(MODULE, "@@ -12 +12 @@"), {PKG: listing})
 
     assert code == 1
     assert capsys.readouterr().out.endswith(
@@ -194,7 +211,7 @@ def test_a_changed_function_with_no_mutant_fails_and_is_named(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # mutmut skips a function with a decorator such as @property, so only guard() has mutants.
-    diff = f"+++ b/{MODULE}\n@@ -7 +7 @@\n@@ -12 +12 @@\n"
+    diff = diff_of(MODULE, "@@ -7 +7 @@", "@@ -12 +12 @@")
     listing = "    pkg.mod.x_guard__mutmut_1: killed\n    pkg.mod.x_guard__mutmut_2: killed\n"
 
     code, calls = run_main(monkeypatch, diff, {PKG: listing})
@@ -215,7 +232,7 @@ def test_every_mutant_killed_passes_across_members(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # A member's change and a change to the repo's own tooling, run once each.
-    diff = f"+++ b/{MODULE}\n@@ -12 +12 @@\n+++ b/{TOOL}\n@@ -2 +2 @@\n"
+    diff = diff_of(MODULE, "@@ -12 +12 @@") + diff_of(TOOL, "@@ -2 +2 @@")
     listings = {
         PKG: "    pkg.mod.x_guard__mutmut_1: killed\n",
         ROOT: "    scripts.tool.x_tool__mutmut_1: caught by type check\n",
@@ -239,7 +256,9 @@ def test_every_mutant_killed_passes_across_members(
 def test_a_change_outside_the_covered_source_mutates_nothing(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    diff = "+++ b/scripts/tests/test_tool.py\n@@ -2 +2 @@\n+++ b/docs/x.py\n@@ -1 +1 @@\n"
+    diff = diff_of("scripts/tests/test_tool.py", "@@ -2 +2 @@") + diff_of(
+        "docs/x.py", "@@ -1 +1 @@"
+    )
     bases: list[str] = []
     monkeypatch.setattr(mutate, "git", fake_git(diff, bases))
 
@@ -257,7 +276,7 @@ def test_max_children_defaults_to_half_the_cpus(
 ) -> None:
     calls: list[Call] = []
     monkeypatch.setattr(os, "cpu_count", lambda: cpus)
-    monkeypatch.setattr(mutate, "git", fake_git(f"+++ b/{MODULE}\n@@ -12 +12 @@\n"))
+    monkeypatch.setattr(mutate, "git", fake_git(diff_of(MODULE, "@@ -12 +12 @@")))
     monkeypatch.setattr(mutate, "mutmut_run", fake_run(calls, {}))
 
     mutate.main([])
@@ -291,7 +310,7 @@ def test_a_method_name_prints_where_stdout_is_not_utf_8(
     out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
     monkeypatch.setattr(sys, "stdout", out)
 
-    code, _ = run_main(monkeypatch, f"+++ b/{MODULE}\n@@ -7 +7 @@\n")
+    code, _ = run_main(monkeypatch, diff_of(MODULE, "@@ -7 +7 @@"))
 
     assert code == 3
     assert out.encoding == "utf-8"
@@ -400,13 +419,59 @@ def test_a_table_without_a_source_path_is_a_usage_error(
 
 
 @pytest.mark.parametrize(
+    ("diff", "error"),
+    [
+        # A hunk with no file, a line outside every hunk, and a hunk cut short.
+        (
+            "@@ -1 +1 @@\n-old\n+new\n",
+            "git diff printed a line the script cannot place: '@@ -1 +1 @@'",
+        ),
+        (
+            diff_of("a.py", "@@ -1 +1 @@") + "+extra\n",
+            "git diff printed a line the script cannot place: '+extra'",
+        ),
+        (
+            diff_of("a.py", "@@ -1 +1,2 @@").removesuffix("+new\n")
+            + diff_of("b.py", "@@ -1 +1 @@"),
+            "git diff ended a hunk early, at: 'diff --git a/b.py b/b.py'",
+        ),
+        (
+            diff_of("a.py", "@@ -1 +1,2 @@").removesuffix("+new\n"),
+            "git diff ended in the middle of a hunk.",
+        ),
+        # A name git still quotes, for a character no module name can hold.
+        (
+            diff_of("a.py", "@@ -1 +1 @@").replace("+++ b/a.py", '+++ "b/a\\"b.py"'),
+            'git diff gave a file name the script cannot read: "b/a\\"b.py"',
+        ),
+        # A "\\" note before any file, and a header line after a file's first hunk.
+        (
+            "\\ No newline at end of file\n",
+            "git diff printed a line the script cannot place: '\\\\ No newline at end of file'",
+        ),
+        (
+            diff_of("a.py", "@@ -1 +1 @@") + "index 1..2\n",
+            "git diff printed a line the script cannot place: 'index 1..2'",
+        ),
+    ],
+)
+def test_parse_diff_stops_at_a_line_it_cannot_place(diff: str, error: str) -> None:
+    with pytest.raises(mutate.UsageError) as raised:
+        mutate.parse_diff(diff)
+    assert str(raised.value) == error
+
+
+@pytest.mark.parametrize(
     ("diff", "lines"),
     [
-        ("+++ b/a.py\n@@ -5 +5 @@\n", {"a.py": {5}}),  # no count means one line
-        ("+++ b/a.py\n@@ -3,0 +4,2 @@\n", {"a.py": {4, 5}}),
-        ("+++ b/a.py\n@@ -11,2 +10,0 @@\n", {"a.py": {10, 11}}),  # a deletion
-        ("@@ -1 +1 @@\n+++ b/a.py\n", {}),  # a hunk before any file
-        ("+++ b/a.py\n@@ -1 +1 @@\n+++ /dev/null\n@@ -1,3 +0,0 @@\n", {"a.py": {1}}),
+        ("", {}),
+        (diff_of("a.py", "@@ -5 +5 @@"), {"a.py": {5}}),  # no count means one line
+        (diff_of("a.py", "@@ -3,0 +4,2 @@", "@@ -9,3 +11 @@"), {"a.py": {4, 5, 11}}),
+        (diff_of("a.py", "@@ -11,2 +10,0 @@"), {"a.py": {10, 11}}),  # a deletion
+        (diff_of("a.py", "@@ -1 +1 @@") + DELETED, {"a.py": {1}}),
+        # A mode change has no hunk, and a note on a missing newline belongs to its hunk.
+        ("diff --git a/b.py b/b.py\nold mode 100644\nnew mode 100755\n", {}),
+        (diff_of("a.py", "@@ -2 +2 @@") + "\\ No newline at end of file\n", {"a.py": {2}}),
     ],
 )
 def test_parse_diff_maps_each_file_to_its_new_side_lines(
@@ -629,19 +694,27 @@ def test_changed_lines_reads_the_diff_from_the_merge_base(
     root = tmp_path / "git"
     root.mkdir()
     git_in(root, "init", "--quiet")
-    # Colour on, as a user's config may set it, which the script must turn off.
+    # Settings a user's config may hold, each of which changes what git diff prints: colour,
+    # no b/ prefix, an external diff tool, and a text conversion that hides every edit here.
     git_in(root, "config", "color.ui", "always")
+    git_in(root, "config", "diff.noprefix", "true")
+    git_in(root, "config", "diff.external", "echo")
+    git_in(root, "config", "diff.hide.textconv", "sed -e s/./x/g")
+    write(root, ".gitattributes", "*.py diff=hide\n")
     monkeypatch.setattr(mutate, "REPO", root)
     lines = "".join(f"line{n}\n" for n in range(1, 9))
     write(root, "a.py", lines)
     write(root, "old.py", "one\ntwo\nthree\n")
     write(root, "gone.py", "x\n")
+    write(root, "café.py", "one\ntwo\n")
     write(root, "notes.txt", "a\n")
     commit(root, "main")
     write(root, "a.py", lines.replace("line2", "LINE2"))
     (root / "old.py").rename(root / "new.py")
     (root / "gone.py").unlink()
     write(root, "notes.txt", "b\n")
+    # git quotes a path with a non-ASCII character unless told not to.
+    write(root, "café.py", "one\nTWO\n")
     commit(root, "feature", git_in(root, "rev-parse", "main").strip())
     # An edit not yet committed counts too.
     write(root, "a.py", lines.replace("line2", "LINE2").replace("line7", "LINE7"))
@@ -650,4 +723,20 @@ def test_changed_lines_reads_the_diff_from_the_merge_base(
         PurePosixPath("a.py"): {2, 7},
         # A renamed file is new on this side, so every line of it counts.
         PurePosixPath("new.py"): {1, 2, 3},
+        PurePosixPath("café.py"): {2},
     }
+
+
+def test_an_added_line_that_looks_like_a_file_header_stays_in_its_hunk() -> None:
+    # The added line is "++ x", which the diff shows as "+++ x".
+    diff = (
+        "diff --git a/m.py b/m.py\n"
+        "--- a/m.py\n"
+        "+++ b/m.py\n"
+        "@@ -3,0 +4 @@\n"
+        "+++ x\n"
+        "@@ -20,0 +21 @@\n"
+        "+y\n"
+    )
+
+    assert mutate.parse_diff(diff) == {PurePosixPath("m.py"): {4, 21}}
