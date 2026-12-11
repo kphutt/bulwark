@@ -14,9 +14,16 @@ survived, timed out or broke the run, when the tests fail with no mutant, when n
 lands on a changed line, when the file or its tests have uncommitted changes, or when a
 path holds anything but letters, digits, `_`, `.`, `/` and `-`.
 
+The whole poodle run stops after --timeout seconds, 3600 unless given. A run that stops
+there exits 1 and prints poodle's counts so far: the mutants it tested out of its total,
+how many a test killed or that broke the test run, how many survived, timed out or failed
+to run. It stops poodle's whole process tree, its worker processes too, so nothing keeps
+running or holds the temporary checkout open.
+
 It needs uv. The first run builds a virtualenv in .mutation/ from requirements.txt, every
 package pinned by hash and installed from wheels only. poodle runs each mutant in its own
-copy of a temporary checkout, so the working tree is never mutated. poodle's docs:
+copy of a temporary checkout, so the working tree is never mutated. The copy holds every
+committed file, names that start with a dot included, but not `.git`. poodle's docs:
 https://poodle.readthedocs.io/en/main/
 
 By default the tests run in that virtualenv too, so they can import only the standard
@@ -35,14 +42,18 @@ as not caught when the tests loaded the file from anywhere outside poodle's copy
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from copy import deepcopy
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
@@ -64,9 +75,16 @@ NO_MUTATE = re.compile(r"#\s*(nomut|pragma:\s*no mutate)", re.I)
 # Few workers: on Windows, 16 workers timed out most mutants in a sibling repo's trial,
 # and 4 timed out none.
 WORKERS = 4
-TIMEOUT_SECONDS = 3600  # the whole poodle run, clean run included
+TIMEOUT_SECONDS = 3600  # the whole poodle run, clean run included, unless --timeout says
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.M)
 FOUND = "Mutant Found"  # poodle's MutantTrialResult.RC_FOUND
+# The lines poodle 1.4.0 prints as it goes (core.py and run.py). It writes its report only
+# when every mutant is done, so these lines are the only counts a stopped run leaves.
+IDENTIFIED = re.compile(r"Identified (\d+) mutants")
+COMPLETED = re.compile(
+    r"COMPLETED\s+(\d+)/(\d+)\s+FOUND\s+(\d+)\s+NOT FOUND\s+(\d+)"
+    r"\s+TIMEOUT\s+(\d+)\s+ERRORS\s+(\d+)"
+)
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -147,6 +165,10 @@ def config_text(
     comes from `own`, a folder only this command writes: an empty config file there, and
     the folder poodle deletes and refills with its copies. `root` is the folder, inside
     poodle's copy, that pytest_verdict.py puts first on the import path.
+
+    By default poodle leaves dotfiles out of its copies, so a test that reads one fails with
+    no mutant; DOTGLOB adds them. `.git` stays out: in the checkout it is a file that names
+    the real repo, so a test that runs git in a copy would act on that repo.
     """
     paths = [f'"{python.as_posix()}"', f'"{VERDICT.as_posix()}"']
     command = " ".join([*paths, *PYTEST_ARGS, tests])
@@ -155,6 +177,7 @@ def config_text(
         "import sys\n"
         f"sys.path.insert(0, {json.dumps(HERE.as_posix())})\n"
         "from mutate import only_lines\n"
+        "from wcmatch import glob\n"
         f"config_file = {json.dumps((own / 'empty.toml').as_posix())}\n"
         f"work_folder = {json.dumps((own / 'work').as_posix())}\n"
         'runner = "command_line"\n'
@@ -162,6 +185,8 @@ def config_text(
         # "." and not the file's folder: poodle runs the tests in its copy only when the
         # source folder is the folder it runs in.
         'source_folders = ["."]\n'
+        "file_copy_flags = glob.GLOBSTAR | glob.NODIR | glob.DOTGLOB\n"
+        'file_copy_filters = [".git", "__pycache__/**"]\n'
         f"only_files = [{json.dumps(module)}]\n"
         'skip_mutators = ["all"]\n'
         f"add_mutators = [only_lines({sorted(lines)!r})]\n"
@@ -202,6 +227,99 @@ def report(results: dict, module: str, lines: set[int]) -> int:
     return 1 if problems else 0
 
 
+def stopped(seconds: int, output: list[str]) -> str:
+    """What a run stopped after `seconds` had done, from the lines poodle printed."""
+    head = f"poodle ran past {seconds} seconds"
+    for line in reversed(output):
+        if done := COMPLETED.search(line):
+            tested, total, found, survived, timeout, errors = done.groups()
+            return (
+                f"{head}, after {tested} of {total} mutants: {found} killed or broke the run, "
+                f"{survived} survived, {timeout} timed out, {errors} failed to run"
+            )
+    for line in output:
+        if found := IDENTIFIED.search(line):
+            return f"{head}, before it finished any of its {found.group(1)} mutants"
+    return f"{head}, before it counted the mutants"
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Stop `process` and every process it started, so none outlives the run.
+
+    Killing poodle alone leaves its worker processes running: on Windows they keep the
+    temporary checkout open, so it cannot be removed.
+    """
+    if os.name == "nt":
+        kill = ["taskkill", "/F", "/T", "/PID", str(process.pid)]
+        subprocess.run(kill, capture_output=True)
+    else:
+        # start_new_session made poodle's process id its group's id. The group may have
+        # exited already.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+def run_poodle(command: list[str], tree: Path, env: dict[str, str], seconds: int):
+    """Run poodle in `tree`, passing its output through; its exit code, or None past `seconds`.
+
+    The second value is every line poodle printed. Its bytes go out as they came, so no
+    character can fail to encode on the way.
+    """
+    process = subprocess.Popen(
+        command,
+        cwd=tree,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=os.name != "nt",
+    )
+    late = threading.Event()
+
+    def stop():
+        late.set()
+        kill_tree(process)
+
+    timer = threading.Timer(seconds, stop)
+    timer.start()
+    output = []
+    sys.stdout.flush()  # what this command printed first goes out first
+    try:
+        # The pipe closes only when poodle and every process holding it have exited, so
+        # reading it to the end waits until none of them still holds the checkout.
+        for line in process.stdout:
+            # Once the kill starts, a test run it cuts short ends as if a test failed, and
+            # poodle could count its mutant as killed: those lines are dropped.
+            if late.is_set():
+                continue
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+            output.append(line.decode("utf-8", errors="replace"))
+    except BaseException:  # Ctrl-C too: in its own session, poodle would not get it
+        kill_tree(process)
+        raise
+    finally:
+        timer.cancel()
+        process.stdout.close()
+        code = process.wait()
+    return (None if late.is_set() else code), output
+
+
+def remove_tree(root: Path, tree: Path, admin: str | None) -> None:
+    """Remove the checkout this run added, and its registration in git, and no other.
+
+    `git worktree remove` fails while a process holds a file in the checkout. Then this
+    removes `admin`, the folder where git registered the checkout, by hand, if this run
+    got as far as reading it, and the checkout goes with the temporary folder around it.
+    `git worktree prune` would also drop another checkout's stale registration.
+    """
+    remove = ["git", "worktree", "remove", "--force", str(tree)]
+    done = subprocess.run(remove, cwd=root, capture_output=True, text=True)
+    if done.returncode:
+        print(f"git worktree remove failed, so removing it by hand: {done.stderr.strip()}")
+        if admin:
+            shutil.rmtree(admin, ignore_errors=True)
+
+
 def target_python(python: str, env: dict[str, str]) -> Path | None:
     """The interpreter --python names, or None after saying why it cannot run the tests."""
     path = Path(python).absolute()
@@ -215,7 +333,13 @@ def target_python(python: str, env: dict[str, str]) -> Path | None:
     return path
 
 
-def run(module: str, tests: str, base: str, python: str | None = None) -> int:
+def run(
+    module: str,
+    tests: str,
+    base: str,
+    python: str | None = None,
+    seconds: int = TIMEOUT_SECONDS,
+) -> int:
     for path in (module, tests):
         if not PLAIN_PATH.fullmatch(path):
             print(f"path has a character this command refuses: {path}")
@@ -250,13 +374,16 @@ def run(module: str, tests: str, base: str, python: str | None = None) -> int:
         if UNSAFE_IN_COMMAND.search(path.as_posix()):
             print(f"path has a character poodle's test command would misread: {path}")
             return 1
-    with tempfile.TemporaryDirectory(prefix="mutate-") as tmp:
+    # A folder a process still held when the run ended is left, not raised over.
+    with tempfile.TemporaryDirectory(prefix="mutate-", ignore_cleanup_errors=True) as tmp:
         own = Path(tmp) / "own"
         own.mkdir()
         (own / "empty.toml").write_text("", encoding="utf-8")
         tree, out = Path(tmp) / "tree", own / "poodle.json"
         git("worktree", "add", "--quiet", "--detach", str(tree), "HEAD", cwd=root)
+        admin = None
         try:
+            admin = git("rev-parse", "--absolute-git-dir", cwd=tree)
             if any((tree / name).exists() for name in ("poodle_config.py", "poodle_config")):
                 print("the checkout has its own poodle_config, which poodle would import")
                 return 1
@@ -265,10 +392,9 @@ def run(module: str, tests: str, base: str, python: str | None = None) -> int:
             with open(tree / "poodle_config.py", "x", encoding="utf-8") as file:
                 file.write(config)
             poodle = [str(venv_bin(venv, "poodle"))]
-            try:
-                code = subprocess.run(poodle, cwd=tree, env=env, timeout=TIMEOUT_SECONDS).returncode
-            except subprocess.TimeoutExpired:
-                print(f"poodle ran past {TIMEOUT_SECONDS} seconds")
+            code, output = run_poodle(poodle, tree, env, seconds)
+            if code is None:
+                print(stopped(seconds, output))
                 return 1
             if code == 5:  # poodle's "no mutants found"
                 print(f"no mutant on the lines {module} changed since {base}")
@@ -278,8 +404,16 @@ def run(module: str, tests: str, base: str, python: str | None = None) -> int:
                 return 1
             results = json.loads(out.read_text(encoding="utf-8"))
         finally:
-            git("worktree", "remove", "--force", str(tree), cwd=root)
+            remove_tree(root, tree, admin)
     return report(results, module, lines)
+
+
+def timeout_seconds(text: str) -> int:
+    """A --timeout value: a whole number of seconds, 1 or more."""
+    value = int(text)  # argparse reports a ValueError as an invalid value
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"not a whole number of seconds above 0: {text}")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -290,9 +424,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--python", help="the interpreter to run the tests with (default: the command's own)"
     )
+    parser.add_argument(
+        "--timeout",
+        type=timeout_seconds,
+        default=TIMEOUT_SECONDS,
+        help=f"stop poodle after this many seconds (default: {TIMEOUT_SECONDS})",
+    )
     args = parser.parse_args(argv)
     tests = Path(args.tests).as_posix() if args.tests else Path(args.module).parent.as_posix()
-    return run(Path(args.module).as_posix(), tests, args.base, args.python)
+    return run(Path(args.module).as_posix(), tests, args.base, args.python, args.timeout)
 
 
 if __name__ == "__main__":
