@@ -155,3 +155,24 @@ def test_decode_json_keeps_every_finite_float() -> None:
         "c": 5e-324,
         "d": 2,
     }
+
+
+def test_decode_json_refuses_an_integer_too_large_for_a_float() -> None:
+    # float() raises OverflowError on 401 digits. The parser's own limit is 4,300 digits.
+    big = "1" * 401
+    with pytest.raises(ProtocolError, match=rf"^x holds {big}, which is too large for a float$"):
+        envelope.decode_json(f'{{"a":{big}}}'.encode(), "x")
+    with pytest.raises(ProtocolError, match="too large for a float"):
+        envelope.decode_json(f'{{"a":-{big}}}'.encode(), "x")
+
+
+def test_decode_json_keeps_the_largest_integer_a_float_holds() -> None:
+    largest = int(1.7976931348623157e308)
+    assert envelope.decode_json(f"[{largest},{-largest},0]".encode(), "x") == [largest, -largest, 0]
+    with pytest.raises(ProtocolError, match="too large for a float"):
+        envelope.decode_json(f"[{largest * 2}]".encode(), "x")
+    # float() rounds 2**1024 - 2**970 up to infinity, and the integer below it down to `largest`.
+    edge = 2**1024 - 2**970
+    assert envelope.decode_json(f"[{edge - 1}]".encode(), "x") == [edge - 1]
+    with pytest.raises(ProtocolError, match="too large for a float"):
+        envelope.decode_json(f"[{edge}]".encode(), "x")

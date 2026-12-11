@@ -72,7 +72,8 @@ def decode_json(body: bytes, what: str) -> Any:
 
     It refuses what Python's own parser lets through: a repeated member name, which it would
     read as the last value; NaN, Infinity and -Infinity, which are not JSON; and a number too
-    large for a float, such as 1e400, which it would read as infinity. Every reply and
+    large for a float, such as 1e400, which it would read as infinity, or an integer larger than
+    any float, which float() cannot convert. Every reply and
     observation the pack reads goes through it, so a stored observation reads the way a live
     reply does.
     """
@@ -98,12 +99,21 @@ def decode_json(body: bytes, what: str) -> Any:
             raise ProtocolError(f"{what} holds {number}, which is too large for a float")
         return value
 
+    def float_sized_int(number: str) -> int:
+        value = int(number)
+        try:
+            float(value)
+        except OverflowError:
+            raise ProtocolError(f"{what} holds {number}, which is too large for a float") from None
+        return value
+
     try:
         return json.loads(
             text,
             object_pairs_hook=no_duplicate_members,
             parse_constant=no_constants,
             parse_float=finite_float,
+            parse_int=float_sized_int,
         )
     except (ValueError, RecursionError) as error:
         # JSONDecodeError is a ValueError. So is the error Python raises for an integer too long
