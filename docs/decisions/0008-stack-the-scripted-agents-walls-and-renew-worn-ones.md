@@ -34,11 +34,11 @@ One run was recorded with the repo's own test at commit `0e9b2d5`, and its repla
 Keep the shield three walls deep on the line of fire, and spend copper on it between fights. `MAZE.shield` becomes three large walls, innermost first: (113, 85), (115, 86) and (117, 86). At each decision the agent then does this.
 
 1. If any enemy unit is within 50 tiles of the core's center, leave the shield alone and go to step 4.
-2. Place each missing shield wall, while the core can pay 24 and still hold 6 for the anchor.
-3. Remove each shield wall with less than 640 health, while the core would still hold 6 after the 12 it gets back and the 24 for the new wall. The next decision finds it missing and places it.
-4. If steps 2 and 3 sent nothing, do what the agent does today about the anchor, the post and a missing builder.
+2. Place each missing shield wall, innermost first, while the copper left is at least 30: 24 for the wall and 6 kept for the anchor. Take 24 off the copper left for each wall placed.
+3. If step 2 could pay for every missing wall, remove each shield wall with less than 640 health, innermost first, while the copper left is at least 18. Start from what step 2 left, and take 12 off for each removal: 24 for its new wall, less the 12 it gives back. The next decision finds the wall missing and places it.
+4. If steps 2 and 3 sent nothing, do what the agent does today about the anchor, the post and a missing builder, with one limit. Do not place the anchor, or a spare block, if its copper would cut how many of the missing shield walls step 2 could pay for.
 
-The agent stays a function of one observation. 640 is the break-even: the 12 copper a removal returns buys 640 health of new wall.
+The agent stays a function of one observation. 640 is the break-even: the 12 copper a removal returns buys 640 health of new wall. A script tried the steps on every copper amount from 0 to 200 with each wall missing, worn or full. No removed wall was left without the copper for its replacement, even when an enemy comes near before the next decision. Removing innermost first follows from the lanes below. In the model the order never matters with 200 copper, and with 170 to 194 it does not change how many mixes pass.
 
 - **What the change must add.** The observation has no block costs and no full health, so the layout gains the 24 copper, the 640 health, the 6 copper kept back and the 50 tiles. No list of ground units is needed, because any enemy unit counts.
 - **What stays specific to Maze.** The three tiles, the 50 tiles, the anchor, the post and the spare tiles do. In the record, the last decision before each fight, about 450 ticks ahead of it, has the nearest enemy at 44.4 to 48.7 tiles. The next larger distance is 52.4, about 2,850 ticks ahead of a fight. So 50 splits them, on this map only. At least four quiet decisions in a row follow each recorded fight before the next, and a renewal needs two, so a removed wall is back in time.
