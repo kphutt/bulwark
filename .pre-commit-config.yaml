@@ -156,6 +156,18 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+      # The kit's tests for the script above, copied with it from the same kit commit. They take
+      # about 68 s on Windows, so they run at push only, never in the commit-stage pytest hook.
+      # The default pytest testpaths leave `scripts/` out, so only this hook collects them.
+      - id: backlog-check-tests
+        name: backlog check tests
+        entry: uv run --frozen python -m pytest -q scripts/test_check_backlog.py
+        language: python
+        additional_dependencies: ["uv==0.13.12"]
+        types_or: [python, toml]
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
 
   # Agent config stays at user level. .gitignore keeps it out, but `git add -f` gets past
   # .gitignore, so this blocks the commit too.
