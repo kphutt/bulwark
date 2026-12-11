@@ -96,8 +96,10 @@ Run these from a clean checkout of `main`, on a branch named for the pass.
 
    ```sh
    git fetch origin
-   git log origin/main --grep='^chore(backlog):' -1 --format="%h %s"
+   git log origin/main --grep='^chore(backlog):' --format="%h %s"
    ```
+
+   `--grep` also matches body lines, so take the first line of the output whose subject starts with `chore(backlog):`.
 
 2. List what merged since, and read each squash body's `Closes:` line:
 
