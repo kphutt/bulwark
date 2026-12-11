@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import io
 import socket
+from pathlib import Path
 
 import pytest
+from filelock import FileLock, Timeout
 
-from bulwark_mindustry import client, envelope
+from bulwark_mindustry import client, envelope, server
 
 from . import conftest
 from .test_bridge_integration import wait_for_a_step
@@ -128,3 +130,38 @@ def test_the_log_pump_stores_plain_lines() -> None:
     log: list[str] = []
     conftest.pump_lines(io.StringIO("\x1b[94m[I]\x1b[0m one\ntwo\n"), log)
     assert log == ["[I] one\n", "two\n"]
+
+
+def test_the_plugin_build_holds_the_lock_while_it_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lock_path = tmp_path / "build" / conftest.BUILD_LOCK_NAME
+    seen: list[bool] = []
+
+    def build(java: str, plugin_dir: Path) -> Path:
+        # A second session would wait here, so a lock taken with no wait times out.
+        try:
+            FileLock(lock_path).acquire(timeout=0)
+        except Timeout:
+            seen.append(True)
+        else:
+            seen.append(False)
+        return plugin_dir / "bulwark-plugin.jar"
+
+    monkeypatch.setattr(server, "build_plugin", build)
+    jar = conftest.build_plugin_locked("java", tmp_path)
+    assert jar == tmp_path / "bulwark-plugin.jar"
+    assert seen == [True]
+
+
+def test_a_failed_plugin_build_releases_the_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(java: str, plugin_dir: Path) -> Path:
+        raise server.LauncherError("the plugin build failed with exit code 1")
+
+    monkeypatch.setattr(server, "build_plugin", fail)
+    with pytest.raises(server.LauncherError, match="build failed"):
+        conftest.build_plugin_locked("java", tmp_path)
+    with FileLock(tmp_path / "build" / conftest.BUILD_LOCK_NAME).acquire(timeout=0):
+        pass

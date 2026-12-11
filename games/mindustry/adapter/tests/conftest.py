@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
 
 from bulwark_mindustry import client, server
 from bulwark_mindustry.client import BridgeClient
@@ -45,6 +46,24 @@ def pump_lines(stream: Iterable[str], log: list[str]) -> None:
     """Append each line of the server's output to `log`, as plain text, until the output ends."""
     for line in stream:
         log.append(plain(line))
+
+
+BUILD_LOCK_NAME = "bulwark-plugin-build.lock"
+"""The lock file's name. It sits in the plugin's build/ folder, which git ignores."""
+
+
+def build_plugin_locked(java: str, plugin_dir: Path = server.PLUGIN_DIR) -> Path:
+    """Build the plugin jar while holding a lock on the plugin folder, and return its path.
+
+    Gradle does not take kindly to two builds in one folder. Two test sessions started together
+    take turns instead: the second waits for the first, then runs its own build, which Gradle
+    finishes fast when no source changed. A failed build raises server.LauncherError and releases
+    the lock.
+    """
+    lock_path = plugin_dir / "build" / BUILD_LOCK_NAME
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(lock_path):
+        return server.build_plugin(java, plugin_dir)
 
 
 LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"(\S+):(\d+)")
@@ -110,15 +129,17 @@ def _stop(process: subprocess.Popen[str]) -> None:
 
 
 @contextlib.contextmanager
-def start_server(server_dir: Path = server.SERVER_DIR) -> Iterator[RunningServer]:
-    """Start a server through the launcher, in `server_dir`, on ports the OS picks, and stop it on
-    exit.
+def start_server(plugin_jar: Path, server_dir: Path = server.SERVER_DIR) -> Iterator[RunningServer]:
+    """Start a server through the launcher, in `server_dir`, with the plugin jar the session built,
+    on ports the OS picks, and stop it on exit.
 
     The bridge port is picked by the plugin. The game port is picked here and passed to the server,
     so two servers on one machine do not both open Mindustry's fixed 6567.
     """
     try:
-        command = server.prepare(server_dir=server_dir, game_port=free_game_port())
+        command = server.prepare(
+            server_dir=server_dir, game_port=free_game_port(), plugin_jar=plugin_jar
+        )
     except server.LauncherError as error:
         pytest.fail(f"the launcher could not prepare the server: {error}")
     env = dict(os.environ, **{client.PORT_VARIABLE: "0"})
@@ -147,14 +168,23 @@ def start_server(server_dir: Path = server.SERVER_DIR) -> Iterator[RunningServer
 
 
 @pytest.fixture(scope="session")
-def mindustry_server() -> Iterator[RunningServer]:
+def plugin_jar() -> Path:
+    """The plugin jar, built once for the whole test session and shared by every server."""
+    try:
+        return build_plugin_locked(server.find_java())
+    except server.LauncherError as error:
+        pytest.fail(f"the launcher could not build the plugin: {error}")
+
+
+@pytest.fixture(scope="session")
+def mindustry_server(plugin_jar: Path) -> Iterator[RunningServer]:
     """One server for the whole test session."""
-    with start_server() as running:
+    with start_server(plugin_jar) as running:
         yield running
 
 
 @pytest.fixture
-def fresh_server(tmp_path: Path) -> Iterator[RunningServer]:
+def fresh_server(tmp_path: Path, plugin_jar: Path) -> Iterator[RunningServer]:
     """A server of the test's own, which has run nothing before the test.
 
     It runs in a folder of its own, so it does not overwrite the plugin jar or the settings of the
@@ -168,7 +198,7 @@ def fresh_server(tmp_path: Path) -> Iterator[RunningServer]:
     except server.LauncherError as error:
         pytest.fail(f"the launcher could not get the server jar: {error}")
     shutil.copyfile(jar, server_dir / jar.name)
-    with start_server(server_dir) as running:
+    with start_server(plugin_jar, server_dir) as running:
         yield running
 
 

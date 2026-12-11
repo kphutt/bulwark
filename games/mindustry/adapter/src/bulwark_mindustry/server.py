@@ -197,8 +197,13 @@ def prepare(
     server_dir: Path = SERVER_DIR,
     plugin_dir: Path = PLUGIN_DIR,
     game_port: int = DEFAULT_GAME_PORT,
+    plugin_jar: Path | None = None,
 ) -> list[str]:
-    """Get the server jar, build and install the plugin, and return the command to start it.
+    """Get the server jar, install the plugin, and return the command to start it.
+
+    The plugin jar is built with the Gradle wrapper, unless the caller passes one it built already
+    as plugin_jar, which is installed as it is. A test session builds once and passes the same jar
+    to every server it starts.
 
     The command must run with server_dir as its working folder, since the server keeps its
     config/ folder beside the working folder.
@@ -210,7 +215,9 @@ def prepare(
         )
     java = find_java()
     server_jar = ensure_server_jar(server_dir)
-    install_plugin(build_plugin(java, plugin_dir), server_dir)
+    if plugin_jar is None:
+        plugin_jar = build_plugin(java, plugin_dir)
+    install_plugin(plugin_jar, server_dir)
     return server_command(java, server_jar, map_name, mode, game_port)
 
 
