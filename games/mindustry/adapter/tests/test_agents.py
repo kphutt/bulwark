@@ -2,6 +2,7 @@
 
 import json
 import math
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -552,3 +553,10 @@ def test_the_plans_action_table_on_maze() -> None:
     ]
     # With nothing left, nothing is sent.
     assert decide(MAZE, observe(walls, [], 0)) == []
+
+
+def test_a_core_with_no_copper_listed_has_none() -> None:
+    observation = state(QUIET)
+    assert observation.core is not None
+    empty = replace(observation, core=replace(observation.core, items={}))
+    assert decide(LAYOUT, empty) == []

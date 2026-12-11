@@ -177,9 +177,9 @@ def decide(layout: Layout, observation: client.Observation) -> list[dict[str, ob
         for plan in missing:
             if copper < layout.wall_cost + keep:
                 paid = False
-                break
-            actions.append(_place(plan))
-            copper -= layout.wall_cost
+            else:
+                actions.append(_place(plan))
+                copper -= layout.wall_cost
         if paid:
             net = layout.wall_cost - layout.wall_cost // 2
             for plan in layout.shield:
