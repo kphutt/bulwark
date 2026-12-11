@@ -177,3 +177,15 @@ def bridge(mindustry_server: RunningServer) -> Iterator[BridgeClient]:
     """A fresh connection to the session's server, closed after the test."""
     with BridgeClient.connect(mindustry_server.port) as connection:
         yield connection
+
+
+@pytest.fixture
+def fresh_map(bridge: BridgeClient) -> BridgeClient:
+    """The test's bridge, on a fresh reset of the launcher's map at seed 0.
+
+    Every test that steps takes this, so a game the test before it lost, or a wave timer a script
+    turned off, never carries into it. A reset is server-wide, so it also serves a test that steps
+    on a connection of its own.
+    """
+    bridge.reset(server.DEFAULT_MAP, 0)
+    return bridge
