@@ -383,6 +383,23 @@ def test_a_member_without_a_mutmut_table_is_a_usage_error(repo: Path, text: str)
 
 
 @pytest.mark.parametrize(
+    "setting", ["", "source_paths = []\n", 'source_paths = "src"\n', "source_paths = [1]\n"]
+)
+def test_a_table_without_a_source_path_is_a_usage_error(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], setting: str
+) -> None:
+    # mutmut guesses the folder when the table names none, and a guess is no scope to report.
+    write(repo, "pkg/pyproject.toml", f'[tool.mutmut]\nmutants_dir = "../mutants-pkg"\n{setting}')
+
+    code, calls = run_main(monkeypatch, "", argv=[str(repo / MODULE)])
+
+    assert (code, calls) == (2, [])
+    assert capsys.readouterr().err == (
+        "error: pkg/pyproject.toml [tool.mutmut] needs source_paths, a list of folders. Add it.\n"
+    )
+
+
+@pytest.mark.parametrize(
     ("diff", "lines"),
     [
         ("+++ b/a.py\n@@ -5 +5 @@\n", {"a.py": {5}}),  # no count means one line

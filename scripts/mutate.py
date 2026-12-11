@@ -106,8 +106,17 @@ def mutmut_table(member: PurePosixPath) -> dict[str, Any]:
 
 
 def source_of(member: PurePosixPath) -> PurePosixPath:
-    """Return the folder mutmut mutates for a member: the first of its `source_paths`."""
-    return member / str(mutmut_table(member)["source_paths"][0])
+    """Return the folder mutmut mutates for a member: the first of its `source_paths`.
+
+    mutmut guesses the folder when the table names none. The script needs to know it, to say
+    which files a run covers, so a missing or malformed setting is a usage error.
+    """
+    paths = mutmut_table(member).get("source_paths")
+    if not isinstance(paths, list) or not paths or not isinstance(paths[0], str):
+        raise UsageError(
+            f"{member}/pyproject.toml [tool.mutmut] needs source_paths, a list of folders. Add it."
+        )
+    return member / paths[0]
 
 
 def member_of(path: PurePosixPath, listed: list[PurePosixPath]) -> PurePosixPath | None:
