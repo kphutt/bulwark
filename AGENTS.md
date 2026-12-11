@@ -84,9 +84,40 @@ mise exec -- uv run python -m pytest -m integration
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
 - Pass secrets at run time from your secret manager or environment. Never commit a `.env` file.
 - Keep agent settings in your user-level configuration. Never commit a repo-level `.claude/` folder or `.mcp.json` file.
-- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the maintainer's backlog step writes them: a small PR titled `chore(backlog):`, run from `main` after merges, whose In progress rows come from our own open PRs only. An outside PR never edits a row while it is open. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`. The backlog step adds each new row to exactly one feature's Rows cell and drops each archived row's ID from it.
+- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the maintainer's backlog step writes them: a PR titled `chore(backlog):`, run from `main`, whose In progress rows come from our own open PRs only. It is small and follows a merge, except a seeding backlog PR from `main`, which may add or re-plan many rows at once and need not be small or follow a merge. The [rules block](bulwark-backlog.md#how-this-file-works) in the backlog file has the full rules, and "Backlog step" below has the steps. An outside PR never edits a row while it is open. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`. The backlog step adds each new row to exactly one feature's Rows cell and drops each archived row's ID from it.
 - Review a `chore(backlog):` PR for facts and structure: IDs, links, PR states, the Done when lines and the row bar. Do not review it for prose style.
 - Write a decision record in `docs/decisions/` when you choose between real alternatives. To change a decision, write a new record that supersedes the old one.
+
+## Backlog step
+
+Run these from a clean checkout of `main`, on a branch named for the pass.
+
+1. Find the last backlog step's commit on `main`, by its title prefix:
+
+   ```sh
+   git fetch origin
+   git log origin/main --grep='^chore(backlog):' --format="%h %s"
+   ```
+
+   `--grep` also matches body lines, so take the first line of the output whose subject starts with `chore(backlog):`.
+
+2. List what merged since, and read each squash body's `Closes:` line:
+
+   ```sh
+   git log <that commit>..origin/main --format="%h %s%n%b"
+   ```
+
+   A `Closes: BW-12` line moves that row to `bulwark-archive.md` with the PR and the commit. `Closes: none` moves nothing. A merged PR with no `Closes:` line is a gap: name it in the PR body.
+3. Mirror In progress from our own open PRs only, one row for each item a PR's `Closes:` line names:
+
+   ```sh
+   gh pr list --state open --json number,title,body,isDraft,author
+   ```
+
+   Leave out outside PRs. Move a row back out of In progress once its PR closes unmerged.
+4. Apply the backlog rules: assign each new ID from `Next ID` and raise it, add each new row to one feature's Rows cell, and drop each archived ID from it.
+5. Run `pre-commit run --all-files --hook-stage pre-push`, which runs `scripts/check_backlog.py`.
+6. Title the PR `chore(backlog): <what changed>`, and end its body with `Closes: none`.
 
 ## Docs
 
