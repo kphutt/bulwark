@@ -36,7 +36,7 @@ line-length = 100
 target-version = "py313"
 # Copies of shared scripts, updated by copying the newer files over them: the backlogs kit's
 # script and its tests, and the shared mutation command, kphutt/skills scripts/mutation at commit
-# 408cdab681953f56779ff5dc045b22f5db08526c.
+# 7dfab681cddcd4ff70128ea2d8801d852e1611bb.
 extend-exclude = [
     "scripts/check_backlog.py",
     "scripts/test_check_backlog.py",
