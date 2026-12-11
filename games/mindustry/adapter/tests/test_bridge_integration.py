@@ -305,12 +305,14 @@ def console(mindustry_server: RunningServer, command: str) -> None:
     stdin.flush()
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_two_steps_of_120_ticks_are_exactly_120_ticks_apart(bridge: BridgeClient) -> None:
     first = bridge.step(120).tick
     second = bridge.step(120).tick
     assert second - first == 120
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_no_tick_runs_without_a_step(bridge: BridgeClient) -> None:
     # A step of 1 on each side of the wait: if the game ran at all while it waited, the two ticks
     # would be more than 1 apart.
@@ -320,6 +322,7 @@ def test_no_tick_runs_without_a_step(bridge: BridgeClient) -> None:
     assert after - before == 1
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> None:
     # With the server's wait between frames, 1,200 ticks take 20 seconds. Each tick is still
     # exactly 1/60 s of game time, so the tick moves by exactly 1,200.
@@ -355,6 +358,7 @@ def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> No
         ({"ticks": 1, "extra": 1}, 'step has an unknown param "extra".'),
     ],
 )
+@pytest.mark.usefixtures("fresh_map")
 def test_step_refuses_a_bad_count_with_a_reason(
     bridge: BridgeClient, params: dict[str, object] | None, reason: str
 ) -> None:
@@ -367,31 +371,30 @@ def test_step_refuses_a_bad_count_with_a_reason(
     assert bridge.step(1).tick - before == 1
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_a_step_holds_requests_on_other_connections_until_it_ends(
     mindustry_server: RunningServer,
 ) -> None:
     # 20,000 ticks take about half a second on an ordinary machine, so the second request is sent
     # while the step still runs. It waits for the step to end, so its one tick comes after them.
+    # By then waves 1 and 2 have walked to the undefended core, and it falls soon after. The map
+    # is left that way, because the fresh_map fixture gives each test that steps a new map.
     ticks = 20_000
     with (
         BridgeClient.connect(mindustry_server.port, timeout=120) as first,
         BridgeClient.connect(mindustry_server.port, timeout=120) as second,
     ):
-        try:
-            before = first.step(1).tick
-            first.send_request("step", {"ticks": ticks})
-            time.sleep(0.05)
-            after = second.step(1).tick
-            reply = first.read_reply()
-            assert reply.error is None, reply
-            assert client.parse_step_result(reply.result).tick == before + ticks
-            assert after == before + ticks + 1
-        finally:
-            # By then waves 1 and 2 have walked to the undefended core, and it falls soon after,
-            # which would end the game for the tests that step after this one.
-            first.reset(server.DEFAULT_MAP, 0)
+        before = first.step(1).tick
+        first.send_request("step", {"ticks": ticks})
+        time.sleep(0.05)
+        after = second.step(1).tick
+        reply = first.read_reply()
+        assert reply.error is None, reply
+        assert client.parse_step_result(reply.result).tick == before + ticks
+        assert after == before + ticks + 1
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> None:
     # Both frames go out in one write, so the plugin queues them together and meets the second
     # in the same update that starts the first. The second must still wait for the first to end.
@@ -406,6 +409,7 @@ def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> No
     assert client.parse_step_result(second.result).tick == before + 1001
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_steps_still_run_with_auto_pause_on(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
@@ -476,14 +480,14 @@ def wait_for_ticks_to_run(mindustry_server: RunningServer, after_tick: int) -> N
         time.sleep(0.05)
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_a_stop_during_a_step_ends_the_step(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
     # The console's stop command leaves the map without a reset. The step must still end, with
     # the map-ended error, and the bridge must go on serving other connections. A step ends at a
-    # game over, so the test starts a fresh map, with no enemy on it, and turns the wave timer
-    # off: no wave can take the core before the stop comes.
-    bridge.reset(server.DEFAULT_MAP, 0)
+    # game over, so the test starts on the fresh map the fixture gives it, with no enemy on it,
+    # and turns the wave timer off: no wave can take the core before the stop comes.
     run_script(mindustry_server, "Vars.state.rules.waveTimer = false; 1")
     before = bridge.step(1).tick
     request_id = bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
@@ -502,6 +506,7 @@ def test_a_stop_during_a_step_ends_the_step(
     assert host_again(mindustry_server, bridge) == 1
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_a_step_with_no_map_is_refused_and_a_new_map_starts_paused(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
@@ -546,6 +551,7 @@ def test_every_building_carries_all_five_fields(bridge: BridgeClient) -> None:
     assert len(parsed.buildings) == len(buildings)
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_observe_runs_no_ticks_and_repeats_exactly(bridge: BridgeClient) -> None:
     tick = bridge.step(1).tick
     first = bridge.call("observe")
@@ -556,6 +562,7 @@ def test_observe_runs_no_ticks_and_repeats_exactly(bridge: BridgeClient) -> None
     assert bridge.step(1).tick == tick + 1
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_the_wave_number_rises_by_one_when_the_countdown_runs_out(
     mindustry_server: RunningServer,
 ) -> None:
@@ -594,6 +601,7 @@ def host(mindustry_server: RunningServer, bridge: BridgeClient, map_name: str) -
     wait_for_a_step(bridge)
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_buildings_of_every_team_come_in_tile_order(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
@@ -613,6 +621,7 @@ def test_buildings_of_every_team_come_in_tile_order(
         host_again(mindustry_server, bridge)
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_observe_with_no_map_is_refused(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
@@ -679,6 +688,7 @@ def step_into_the_wave(bridge: BridgeClient) -> tuple[client.Observation, client
     return before, after
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_the_first_wave_brings_the_enemies_the_coming_list_named(
     mindustry_server: RunningServer,
 ) -> None:
@@ -706,6 +716,7 @@ def test_the_first_wave_brings_the_enemies_the_coming_list_named(
         assert after.wave.coming[0].number == 2
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_the_coming_list_counts_flyers_teams_and_spawn_filters(
     mindustry_server: RunningServer,
 ) -> None:
@@ -770,6 +781,7 @@ def test_units_come_in_the_same_order_whatever_order_they_spawned_in(
         run_script(mindustry_server, clear)
 
 
+@pytest.mark.usefixtures("fresh_map")
 def test_with_waves_off_the_list_still_names_what_a_forced_wave_spawns(
     mindustry_server: RunningServer,
 ) -> None:
