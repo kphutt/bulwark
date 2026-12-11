@@ -64,7 +64,7 @@ files = [
 ]
 # Every member's tests sit in a folder named tests, so mypy must not read them as one package.
 explicit_package_bases = true
-mypy_path = ["core/src", "games/mindustry/adapter/src", "scripts"]
+mypy_path = ["core/src", "games/mindustry/adapter/src"]
 
 [tool.pytest.ini_options]
 # importlib mode, because every member's tests sit in a folder named tests (decision 0003).
@@ -79,5 +79,18 @@ testpaths = [
     "games/mindustry/adapter/tests",
     "scripts/tests",
 ]
-# The tests in scripts/tests import the script they test as a module.
-pythonpath = ["scripts"]
+# The tests in scripts/tests import the scripts as `scripts.<name>`, from the repo root. In a
+# mutmut run the root is mutmut's copy of the repo, so the tests import the mutated scripts.
+pythonpath = ["."]
+
+# Mutation testing for the tooling in scripts/, run by scripts/mutate.py from the repo root,
+# never by a hook. Each workspace member has its own table for its src/ folder. mutmut names a
+# module from its path, so scripts/mutate.py is `scripts.mutate`, as the tests import it.
+[tool.mutmut]
+source_paths = ["scripts"]
+mutants_dir = "mutants-scripts"
+do_not_mutate = ["scripts/tests/*"]
+pytest_add_cli_args_test_selection = ["scripts/tests"]
+# Seconds added to each mutant's time limit, as in the members' tables: on Windows a mutant's
+# process can take longer to start than mutmut's default limit.
+timeout_constant = 10.0

@@ -9,10 +9,11 @@ changed line. A mutant the tests catch is killed. A mutant they miss survived: t
 pin that line. This script runs mutmut on the source a change touched and exits non-zero when
 any mutant is not killed.
 
-The source is the `src/` folder of each workspace member that has a `[tool.mutmut]` table in its
-own pyproject: today `core/` and `games/mindustry/adapter/`. mutmut handles one `src/` folder
-per run, so the script runs it once per member, from that member's folder, against that
-member's tests.
+The source is the `src/` folder of each workspace member, set in the `[tool.mutmut]` table every
+member's pyproject must have, today `core/` and `games/mindustry/adapter/`, and the repo's own
+tooling in `scripts/`, through the root pyproject's table. mutmut handles one source folder per
+run, so the script runs it once per member, from that member's folder (the repo root for
+`scripts/`), against that member's tests. A file in a `tests` folder is never mutated.
 
 With a base ref, the script reads the diff from the merge base of that ref and HEAD, uncommitted
 edits to tracked files included, and keeps each function that holds a changed line. mutmut
@@ -74,7 +75,6 @@ def git(*args: str) -> str:
         ["git", *args],  # noqa: S607
         cwd=REPO,
         capture_output=True,
-        text=True,
         encoding="utf-8",
         check=False,
     )
@@ -89,18 +89,37 @@ def load_toml(path: Path) -> dict[str, Any]:
 
 
 def members() -> list[PurePosixPath]:
-    """Return the workspace members, from the root pyproject."""
-    workspace = load_toml(REPO / "pyproject.toml").get("tool", {})
-    listed = workspace.get("uv", {}).get("workspace", {}).get("members", [])
-    return [PurePosixPath(str(member)) for member in listed]
+    """Return the folders mutmut runs from: the workspace members, then the repo root.
+
+    The repo root's own `[tool.mutmut]` table covers the tooling in `scripts/`.
+    """
+    listed = load_toml(REPO / "pyproject.toml")["tool"]["uv"]["workspace"]["members"]
+    return [*(PurePosixPath(str(member)) for member in listed), PurePosixPath(".")]
+
+
+def mutmut_table(member: PurePosixPath) -> dict[str, Any]:
+    """Return the member's `[tool.mutmut]` table, which says what mutmut mutates and where."""
+    table = load_toml(REPO / member / "pyproject.toml").get("tool", {}).get("mutmut")
+    if not isinstance(table, dict):
+        raise UsageError(f"{member}/pyproject.toml has no [tool.mutmut] table. Add one.")
+    return table
+
+
+def source_of(member: PurePosixPath) -> PurePosixPath:
+    """Return the folder mutmut mutates for a member: the first of its `source_paths`."""
+    return member / str(mutmut_table(member)["source_paths"][0])
 
 
 def member_of(path: PurePosixPath, listed: list[PurePosixPath]) -> PurePosixPath | None:
-    """Return the member whose src/ folder holds the Python file, or None."""
+    """Return the member whose source folder holds the Python file, or None.
+
+    A file in a `tests` folder is test code, never a target.
+    """
     if path.suffix != ".py":
         return None
     for member in listed:
-        if path.is_relative_to(member / "src"):
+        source = source_of(member)
+        if path.is_relative_to(source) and "tests" not in path.relative_to(source).parts:
             return member
     return None
 
@@ -134,7 +153,7 @@ def parse_diff(diff: str) -> dict[PurePosixPath, set[int]]:
             # still mutated. Taking a neighbour by mistake only runs extra mutants.
             added = range(start, start + count) if count else (start, start + 1)
             lines.setdefault(current, set()).update(added)
-    return {path: numbers for path, numbers in lines.items() if numbers}
+    return lines
 
 
 def functions(path: PurePosixPath) -> list[tuple[str, int, int]]:
@@ -143,7 +162,8 @@ def functions(path: PurePosixPath) -> list[tuple[str, int, int]]:
     mutmut mutates top-level functions and the methods of top-level classes. Its names for them
     are `x_<function>` and `xǁ<class>ǁ<method>`. A decorator's lines count as the function's.
     """
-    tree = ast.parse((REPO / path).read_text(encoding="utf-8"), filename=str(path))
+    # From bytes, so the parser reads the file's encoding as Python would: UTF-8 by default.
+    tree = ast.parse((REPO / path).read_bytes(), filename=str(path))
     found: list[tuple[str, int, int]] = []
 
     def span(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
@@ -168,21 +188,21 @@ def patterns_for(
 
     Lines of None means the whole file.
     """
-    parts = list(path.relative_to(member / "src").with_suffix("").parts)
-    if parts[-1] == "__init__":
-        parts.pop()
-    prefix = ".".join(parts) + "." if parts else ""
-    spans = functions(path)
-    if lines is None:
-        return [f"{prefix}{name}{PATTERN_END}" for name, _, _ in spans], []
+    # mutmut names a module from its path in the member, less a leading `src` folder, and drops
+    # `__init__` from a package's name.
+    parts = list(path.relative_to(member).with_suffix("").parts)
+    if parts[0] == "src":
+        parts.pop(0)
+    prefix = ".".join(parts) + "."
     patterns: list[str] = []
     covered: set[int] = set()
-    for name, first, last in spans:
-        hit = lines.intersection(range(first, last + 1))
+    for name, first, last in functions(path):
+        span = set(range(first, last + 1))
+        hit = span if lines is None else lines & span
         if hit:
-            patterns.append(f"{prefix}{name}{PATTERN_END}")
+            patterns.append(f"{prefix}{name}{PATTERN_END}".replace(".__init__.", "."))
             covered |= hit
-    return patterns, sorted(lines - covered)
+    return patterns, sorted((lines or set()) - covered)
 
 
 def mutmut() -> list[str]:
@@ -203,17 +223,17 @@ def mutmut_run(member: PurePosixPath, patterns: list[str], children: int) -> tup
     Return the exit code of `mutmut run` and the listing that `mutmut results` prints.
     """
     folder = REPO / member
-    table = load_toml(folder / "pyproject.toml").get("tool", {}).get("mutmut")
-    if not isinstance(table, dict):
-        raise UsageError(f"{member}/pyproject.toml has no [tool.mutmut] table. Add one.")
-    copies = (folder / str(table.get("mutants_dir", "mutants"))).resolve()
+    copies = (folder / str(mutmut_table(member).get("mutants_dir", "mutants"))).resolve()
     # The script deletes this folder before each run, so it must be mutmut's own, in the repo.
     if not copies.is_relative_to(REPO) or not copies.name.startswith("mutants"):
         raise UsageError(f"{member}: mutants_dir must be a folder named mutants* in the repo.")
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    # UTF-8 mode, so mutmut prints the "ǁ" in a method's name on any console.
+    env = dict(os.environ, PYTHONUTF8="1")
     if copies.exists():
         shutil.rmtree(copies)
-    print(f"\n== mutmut in {member}: {len(patterns)} function(s)", flush=True)
+    print(f"\n== mutmut in {member}: {len(patterns)} function(s)")
+    # Out before mutmut's own output, which it writes straight to the console.
+    sys.stdout.flush()
     command = [*mutmut(), "run", "--max-children", str(children), *patterns]
     run = subprocess.run(command, cwd=folder, env=env, check=False)  # noqa: S603
     listing = subprocess.run(  # noqa: S603
@@ -221,7 +241,6 @@ def mutmut_run(member: PurePosixPath, patterns: list[str], children: int) -> tup
         cwd=folder,
         env=env,
         capture_output=True,
-        text=True,
         encoding="utf-8",
         check=False,
     )
@@ -263,11 +282,12 @@ def targets_from(args: argparse.Namespace) -> dict[PurePosixPath, set[int] | Non
     if args.files:
         for name in args.files:
             resolved = Path(name).resolve()
-            path = PurePosixPath(
-                resolved.relative_to(REPO).as_posix() if resolved.is_relative_to(REPO) else "."
-            )
-            if member_of(path, listed) is None or not (REPO / path).is_file():
-                raise UsageError(f"{name} is not a Python file in a workspace member's src/.")
+            wrong = UsageError(f"{name} is not a Python source file that mutmut covers.")
+            if not resolved.is_relative_to(REPO):
+                raise wrong
+            path = PurePosixPath(resolved.relative_to(REPO).as_posix())
+            if member_of(path, listed) is None or not resolved.is_file():
+                raise wrong
             targets[path] = None
         print(f"Scope: every function in {len(targets)} file(s).")
     else:
@@ -297,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         targets = targets_from(args)
         if not targets:
-            print("No Python source in a workspace member's src/ changed.")
+            print("No Python source that mutmut covers changed.")
             return 0
         listed = members()
         by_member: dict[PurePosixPath, list[str]] = {}
