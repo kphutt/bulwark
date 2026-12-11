@@ -52,18 +52,23 @@ BUILD_LOCK_NAME = "bulwark-plugin-build.lock"
 """The lock file's name. It sits in the plugin's build/ folder, which git ignores."""
 
 
-def build_plugin_locked(java: str, plugin_dir: Path = server.PLUGIN_DIR) -> Path:
-    """Build the plugin jar while holding a lock on the plugin folder, and return its path.
+def build_plugin_locked(java: str, plugin_dir: Path, dest_dir: Path) -> Path:
+    """Build the plugin jar while holding a lock on the plugin folder, copy it into `dest_dir`
+    before the lock is released, and return the copy's path.
 
     Gradle does not take kindly to two builds in one folder. Two test sessions started together
     take turns instead: the second waits for the first, then runs its own build, which Gradle
-    finishes fast when no source changed. A failed build raises server.LauncherError and releases
-    the lock.
+    finishes fast when no source changed. The copy keeps the jar name, which the server expects in
+    its mods folder, and it belongs to this session alone, so another session's later build cannot
+    rewrite the jar this one installs. A failed build raises server.LauncherError and releases the
+    lock.
     """
     lock_path = plugin_dir / "build" / BUILD_LOCK_NAME
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(lock_path):
-        return server.build_plugin(java, plugin_dir)
+        built = server.build_plugin(java, plugin_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        return Path(shutil.copyfile(built, dest_dir / built.name))
 
 
 LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"(\S+):(\d+)")
@@ -168,10 +173,15 @@ def start_server(plugin_jar: Path, server_dir: Path = server.SERVER_DIR) -> Iter
 
 
 @pytest.fixture(scope="session")
-def plugin_jar() -> Path:
-    """The plugin jar, built once for the whole test session and shared by every server."""
+def plugin_jar(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The plugin jar, built once for the whole test session and shared by every server.
+
+    It is a copy in a folder of the session's own, so a build in another session cannot rewrite it.
+    """
     try:
-        return build_plugin_locked(server.find_java())
+        return build_plugin_locked(
+            server.find_java(), server.PLUGIN_DIR, tmp_path_factory.mktemp("plugin")
+        )
     except server.LauncherError as error:
         pytest.fail(f"the launcher could not build the plugin: {error}")
 

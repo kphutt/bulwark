@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shutil
 import socket
 from pathlib import Path
 
@@ -132,26 +133,42 @@ def test_the_log_pump_stores_plain_lines() -> None:
     assert log == ["[I] one\n", "two\n"]
 
 
-def test_the_plugin_build_holds_the_lock_while_it_runs(
+def test_the_plugin_build_holds_the_lock_while_it_runs_and_is_copied(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    lock_path = tmp_path / "build" / conftest.BUILD_LOCK_NAME
-    seen: list[bool] = []
+    lock_path = tmp_path / "plugin" / "build" / conftest.BUILD_LOCK_NAME
+    built = tmp_path / "plugin" / "build" / "libs" / "bulwark-plugin.jar"
+    held: dict[str, bool] = {}
 
-    def build(java: str, plugin_dir: Path) -> Path:
+    def is_locked() -> bool:
         # A second session would wait here, so a lock taken with no wait times out.
         try:
             FileLock(lock_path).acquire(timeout=0)
         except Timeout:
-            seen.append(True)
-        else:
-            seen.append(False)
-        return plugin_dir / "bulwark-plugin.jar"
+            return True
+        return False
+
+    def build(java: str, plugin_dir: Path) -> Path:
+        held["building"] = is_locked()
+        built.parent.mkdir(parents=True)
+        built.write_bytes(b"first build")
+        return built
+
+    real_copy = shutil.copyfile
+
+    def copy(source: Path, dest: Path) -> Path:
+        held["copying"] = is_locked()
+        return real_copy(source, dest)
 
     monkeypatch.setattr(server, "build_plugin", build)
-    jar = conftest.build_plugin_locked("java", tmp_path)
-    assert jar == tmp_path / "bulwark-plugin.jar"
-    assert seen == [True]
+    monkeypatch.setattr(shutil, "copyfile", copy)
+    jar = conftest.build_plugin_locked("java", tmp_path / "plugin", tmp_path / "copy")
+    assert held == {"building": True, "copying": True}
+    assert jar == tmp_path / "copy" / "bulwark-plugin.jar"
+    assert jar.read_bytes() == b"first build"
+    # Another session's build rewrites the original. The returned jar must not change.
+    built.write_bytes(b"second build")
+    assert jar.read_bytes() == b"first build"
 
 
 def test_a_failed_plugin_build_releases_the_lock(
@@ -162,6 +179,6 @@ def test_a_failed_plugin_build_releases_the_lock(
 
     monkeypatch.setattr(server, "build_plugin", fail)
     with pytest.raises(server.LauncherError, match="build failed"):
-        conftest.build_plugin_locked("java", tmp_path)
+        conftest.build_plugin_locked("java", tmp_path, tmp_path / "copy")
     with FileLock(tmp_path / "build" / conftest.BUILD_LOCK_NAME).acquire(timeout=0):
         pass
