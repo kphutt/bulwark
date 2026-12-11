@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from bulwark_core.scoring import Direction, Scorer, ScoreSpec, check_specs
-from bulwark_mindustry import envelope
+from bulwark_mindustry import client, envelope
 from bulwark_mindustry.adapter import encode_observation
 from bulwark_mindustry.scoring import SCORES, MindustryScorer
 
@@ -89,3 +89,12 @@ def test_an_observation_that_is_not_strict_json_is_refused(data: bytes, message:
     assert data != observation()
     with pytest.raises(envelope.ProtocolError, match=message):
         MindustryScorer().score(data)
+
+
+def test_a_core_health_too_large_for_a_float_is_refused_not_an_overflow() -> None:
+    data = observation().replace(b'"health":1100.0', b'"health":' + b"1" * 401, 1)
+    assert data != observation()
+    with pytest.raises(envelope.ProtocolError, match="too large for a float"):
+        MindustryScorer().score(data)
+    with pytest.raises(envelope.ProtocolError, match="too large for a float"):
+        client.parse_observation(envelope.decode_json(data, "the observation"))
