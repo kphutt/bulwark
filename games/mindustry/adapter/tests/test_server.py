@@ -167,5 +167,53 @@ def test_prepare_passes_the_game_port_to_the_server_command(
     assert command[-1] == "config port 6711,host Fork survival"
 
 
+def _plugin_folder(tmp_path: Path) -> Path:
+    plugin_dir = tmp_path / "plugin"
+    plugin_dir.mkdir()
+    (plugin_dir / "settings.gradle").write_text("", encoding="utf-8")
+    return plugin_dir
+
+
+def test_prepare_installs_the_given_jar_without_building(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def no_build(java: str, plugin_dir: Path) -> Path:
+        raise AssertionError("a given jar must not be built again")
+
+    given = tmp_path / "given" / "bulwark-plugin.jar"
+    given.parent.mkdir()
+    given.write_bytes(b"given")
+    monkeypatch.setattr(server, "find_java", lambda: "java")
+    monkeypatch.setattr(server, "ensure_server_jar", lambda server_dir: Path("s.jar"))
+    monkeypatch.setattr(server, "build_plugin", no_build)
+    server.prepare(
+        server_dir=tmp_path / "server", plugin_dir=_plugin_folder(tmp_path), plugin_jar=given
+    )
+    installed = tmp_path / "server" / "config" / "mods" / "bulwark-plugin.jar"
+    assert installed.read_bytes() == b"given"
+
+
+def test_prepare_builds_the_plugin_when_no_jar_is_given(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    built = tmp_path / "built" / "bulwark-plugin.jar"
+    built.parent.mkdir()
+    built.write_bytes(b"built")
+    builds: list[Path] = []
+
+    def build(java: str, plugin_dir: Path) -> Path:
+        builds.append(plugin_dir)
+        return built
+
+    plugin_dir = _plugin_folder(tmp_path)
+    monkeypatch.setattr(server, "find_java", lambda: "java")
+    monkeypatch.setattr(server, "ensure_server_jar", lambda server_dir: Path("s.jar"))
+    monkeypatch.setattr(server, "build_plugin", build)
+    server.prepare(server_dir=tmp_path / "server", plugin_dir=plugin_dir)
+    assert builds == [plugin_dir]
+    installed = tmp_path / "server" / "config" / "mods" / "bulwark-plugin.jar"
+    assert installed.read_bytes() == b"built"
+
+
 def test_plugin_dir_points_at_the_plugin_build() -> None:
     assert (server.PLUGIN_DIR / "settings.gradle").is_file()

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import io
+import shutil
 import socket
+from pathlib import Path
 
 import pytest
+from filelock import FileLock, Timeout
 
-from bulwark_mindustry import client, envelope
+from bulwark_mindustry import client, envelope, server
 
 from . import conftest
 from .test_bridge_integration import wait_for_a_step
@@ -128,3 +131,54 @@ def test_the_log_pump_stores_plain_lines() -> None:
     log: list[str] = []
     conftest.pump_lines(io.StringIO("\x1b[94m[I]\x1b[0m one\ntwo\n"), log)
     assert log == ["[I] one\n", "two\n"]
+
+
+def test_the_plugin_build_holds_the_lock_while_it_runs_and_is_copied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    lock_path = tmp_path / "plugin" / "build" / conftest.BUILD_LOCK_NAME
+    built = tmp_path / "plugin" / "build" / "libs" / "bulwark-plugin.jar"
+    held: dict[str, bool] = {}
+
+    def is_locked() -> bool:
+        # A second session would wait here, so a lock taken with no wait times out.
+        try:
+            FileLock(lock_path).acquire(timeout=0)
+        except Timeout:
+            return True
+        return False
+
+    def build(java: str, plugin_dir: Path) -> Path:
+        held["building"] = is_locked()
+        built.parent.mkdir(parents=True)
+        built.write_bytes(b"first build")
+        return built
+
+    real_copy = shutil.copyfile
+
+    def copy(source: Path, dest: Path) -> Path:
+        held["copying"] = is_locked()
+        return real_copy(source, dest)
+
+    monkeypatch.setattr(server, "build_plugin", build)
+    monkeypatch.setattr(shutil, "copyfile", copy)
+    jar = conftest.build_plugin_locked("java", tmp_path / "plugin", tmp_path / "copy")
+    assert held == {"building": True, "copying": True}
+    assert jar == tmp_path / "copy" / "bulwark-plugin.jar"
+    assert jar.read_bytes() == b"first build"
+    # Another session's build rewrites the original. The returned jar must not change.
+    built.write_bytes(b"second build")
+    assert jar.read_bytes() == b"first build"
+
+
+def test_a_failed_plugin_build_releases_the_lock(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(java: str, plugin_dir: Path) -> Path:
+        raise server.LauncherError("the plugin build failed with exit code 1")
+
+    monkeypatch.setattr(server, "build_plugin", fail)
+    with pytest.raises(server.LauncherError, match="build failed"):
+        conftest.build_plugin_locked("java", tmp_path, tmp_path / "copy")
+    with FileLock(tmp_path / "build" / conftest.BUILD_LOCK_NAME).acquire(timeout=0):
+        pass
