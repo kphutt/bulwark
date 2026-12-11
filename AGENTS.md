@@ -92,17 +92,17 @@ mise exec -- uv run python -m pytest -m integration
 
 Run these from a clean checkout of `main`, on a branch named for the pass.
 
-1. Find the last backlog step and its date:
+1. Find the last backlog step's commit on `main`, by its title prefix:
 
    ```sh
-   gh pr list --state merged --search "chore(backlog)" --limit 1 --json number,mergedAt
+   git fetch origin
+   git log origin/main --grep='^chore(backlog):' -1 --format="%h %s"
    ```
 
 2. List what merged since, and read each squash body's `Closes:` line:
 
    ```sh
-   git fetch origin
-   git log origin/main --since="<that mergedAt>" --format="%h %s%n%b"
+   git log <that commit>..origin/main --format="%h %s%n%b"
    ```
 
    A `Closes: BW-12` line moves that row to `bulwark-archive.md` with the PR and the commit. `Closes: none` moves nothing. A merged PR with no `Closes:` line is a gap: name it in the PR body.
