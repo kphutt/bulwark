@@ -40,6 +40,8 @@ dist/
 .ruff_cache/
 .mypy_cache/
 .coverage
+# mutmut's working copies, made by scripts/mutate.py.
+mutants-*/
 htmlcov/
 
 # Mindustry headless server. Run it from games/mindustry/server/, which stays untracked.

@@ -76,6 +76,16 @@ A test that starts a real server carries the pytest mark `integration`. The root
 mise exec -- uv run python -m pytest -m integration
 ```
 
+Mutation testing shows whether the tests pin the code they cover. [mutmut](https://mutmut.readthedocs.io) makes small changes to the source, called mutants, and runs the tests that reach each one. A mutant the tests miss survived. Run it on a change's Python source before you open a pull request that changes logic, and again after each later change to code lines:
+
+```sh
+python scripts/mutate.py                # functions changed since origin/main
+python scripts/mutate.py --base main    # since another ref
+python scripts/mutate.py core/src/bulwark_core/scoring.py   # every function in a file
+```
+
+It mutates the source under `core/src/` and `games/*/adapter/src/` that `[tool.mutmut]` in the root `pyproject.toml` lists. mutmut mutates functions only, so the script keeps each function that holds a changed line. It prints the mutants, killed and survived, and exits non-zero when one survives or when changed source has no mutant. Its results are the mutation-test numbers a Merge record cites. It runs the whole test suite once before it mutates anything, so it takes minutes, and it is not a git hook. On Windows mutmut starts a new Python process for every mutant, which is slower than on Linux and macOS.
+
 ## Conventions
 
 - Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.

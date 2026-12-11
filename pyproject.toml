@@ -23,6 +23,7 @@ default-groups = ["dev"]
 [dependency-groups]
 # The shared development tools. uv.lock pins their dependencies too.
 dev = [
+    "mutmut==3.10.0",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pytest==9.2.0",
@@ -57,6 +58,7 @@ files = [
     "core/tests",
     "games/mindustry/adapter/src",
     "games/mindustry/adapter/tests",
+    "scripts/mutate.py",
     "scripts/python_checks.py",
 ]
 # Every member's tests sit in a folder named tests, so mypy must not read them as one package.

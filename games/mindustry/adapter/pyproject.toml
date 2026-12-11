@@ -15,3 +15,16 @@ bulwark-core = { workspace = true }
 [build-system]
 requires = ["uv_build==0.13.12"]
 build-backend = "uv_build"
+
+# Mutation testing, run by scripts/mutate.py from this folder, never by a hook. mutmut copies
+# src/ and tests/ into mutants-adapter/ beside this folder, at the same depth, and mutates the
+# copies. The same depth keeps every path that code or a test finds relative to its own file correct.
+# The root pyproject's pytest settings still apply: pytest finds them in a parent folder.
+[tool.mutmut]
+source_paths = ["src"]
+mutants_dir = "../mutants-adapter"
+pytest_add_cli_args_test_selection = ["tests"]
+# Seconds added to each mutant's time limit. On Windows every mutant starts a new Python process,
+# and with many running at once that start alone can pass mutmut's default limit, which reads as
+# a timeout. scripts/mutate.py counts a timeout as not killed, so this keeps it for real hangs.
+timeout_constant = 10.0
