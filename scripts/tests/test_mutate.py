@@ -472,6 +472,12 @@ def test_parse_diff_stops_at_a_line_it_cannot_place(diff: str, error: str) -> No
         # A mode change has no hunk, and a note on a missing newline belongs to its hunk.
         ("diff --git a/b.py b/b.py\nold mode 100644\nnew mode 100755\n", {}),
         (diff_of("a.py", "@@ -2 +2 @@") + "\\ No newline at end of file\n", {"a.py": {2}}),
+        # When the old side has no newline at its end, the note comes inside the hunk.
+        (
+            diff_of("a.py", "@@ -5 +5 @@").replace("-old\n", "-old\n\\ No newline at end of file\n")
+            + "\\ No newline at end of file\n",
+            {"a.py": {5}},
+        ),
     ],
 )
 def test_parse_diff_maps_each_file_to_its_new_side_lines(

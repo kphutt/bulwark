@@ -191,10 +191,10 @@ def parse_diff(diff: str) -> dict[PurePosixPath, set[int]]:
             old_left -= 1
         elif new_left and line.startswith("+"):
             new_left -= 1
-        elif old_left or new_left:
-            raise UsageError(f"git diff ended a hunk early, at: {line!r}")
         elif in_file and line.startswith("\\ "):
             pass  # "\ No newline at end of file", about the line before it
+        elif old_left or new_left:
+            raise UsageError(f"git diff ended a hunk early, at: {line!r}")
         elif line.startswith("diff --git "):
             current, in_file, in_header = None, True, True
         elif in_header and line.startswith("+++ "):
