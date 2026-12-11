@@ -15,6 +15,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Karsten Huttelmaier"
 SPDX-License-Identifier = "MIT"
 
+# The shared mutation command is a copy of the skills repo's scripts/mutation, which is MIT-licensed.
+[[annotations]]
+path = "scripts/mutation/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Karsten Huttelmaier"
+SPDX-License-Identifier = "MIT"
+
 # The Mindustry pack links Mindustry, which is GPL-3.0, so the whole pack is GPL-3.0-or-later.
 [[annotations]]
 path = "games/mindustry/**"

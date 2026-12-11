@@ -3,8 +3,9 @@
 #     pre-commit install --hook-type pre-commit --hook-type pre-push
 #
 # The checks are secret scanning, licensing, file hygiene and the Python checks: ruff, mypy, the
-# tests and pip-audit. Every check except the history scan runs at both commit and push, so a
-# commit made with --no-verify is still checked before it leaves the machine. When GitHub Actions
+# tests and pip-audit. Most checks run at both commit and push, so a commit made with --no-verify
+# is still checked before it leaves the machine. Four run at push only: the history scan, the
+# every-time pip-audit, the backlog check and the backlog check's tests. When GitHub Actions
 # is added, its job runs these same hooks, so the local and cloud checks cannot drift apart.
 
 default_install_hook_types: [pre-commit, pre-push]
@@ -144,7 +145,7 @@ repos:
         stages: [pre-push]
 
   # Structure check on the three backlog files. scripts/check_backlog.py is a copy of the
-  # backlogs kit's check_backlog.py, backlog format 3 (`--help` prints the kit version). To
+  # backlogs kit's check_backlog.py, backlog format 4 (`--help` prints the kit version). To
   # update it, copy the newer file over it. It uses only the Python standard library, so it
   # runs with the `python` on PATH. No private-pattern file is passed.
   - repo: local
@@ -153,6 +154,18 @@ repos:
         name: backlog check
         entry: python scripts/check_backlog.py bulwark BW
         language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      # The kit's tests for the script above, copied with it from the same kit commit. They take
+      # about 68 s on Windows, so they run at push only, never in the commit-stage pytest hook.
+      # The default pytest testpaths leave `scripts/` out, so only this hook collects them.
+      - id: backlog-check-tests
+        name: backlog check tests
+        entry: uv run --frozen python -m pytest -q scripts/test_check_backlog.py
+        language: python
+        additional_dependencies: ["uv==0.13.12"]
+        types_or: [python, toml]
         pass_filenames: false
         always_run: true
         stages: [pre-push]

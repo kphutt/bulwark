@@ -59,7 +59,7 @@ The Java plugin builds with the Gradle wrapper in `games/mindustry/plugin/`, whi
 Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
 - On commit: a secret scan of the staged change, a license check, file hygiene such as line endings and valid YAML, and the Python checks. Those are a check that `uv.lock` matches the `pyproject.toml` files, ruff, mypy in strict mode, the unit tests, and the core's tests run with no game pack installed. pip-audit runs on commit only when `uv.lock` changes.
-- On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, and `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files.
+- On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files, and the kit's tests for that script (`scripts/test_check_backlog.py`).
 - On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
 To run every commit-stage check across the repo:
@@ -84,9 +84,40 @@ mise exec -- uv run python -m pytest -m integration
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
 - Pass secrets at run time from your secret manager or environment. Never commit a `.env` file.
 - Keep agent settings in your user-level configuration. Never commit a repo-level `.claude/` folder or `.mcp.json` file.
-- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the maintainer's backlog step writes them: a small PR titled `chore(backlog):`, run from `main` after merges, whose In progress rows come from our own open PRs only. An outside PR never edits a row while it is open. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`. The backlog step adds each new row to exactly one feature's Rows cell and drops each archived row's ID from it.
+- Never edit `bulwark-backlog.md`, `bulwark-archive.md` or `bulwark-notes.md` in a feature PR. Only the maintainer's backlog step writes them: a PR titled `chore(backlog):`, run from `main`, whose In progress rows come from our own open PRs only. It is small and follows a merge, except a seeding backlog PR from `main`, which may add or re-plan many rows at once and need not be small or follow a merge. The [rules block](bulwark-backlog.md#how-this-file-works) in the backlog file has the full rules, and "Backlog step" below has the steps. An outside PR never edits a row while it is open. A PR that finishes an item says so with a `Closes: BW-12` line in its body, or `Closes: none`. The backlog step adds each new row to exactly one feature's Rows cell and drops each archived row's ID from it.
 - Review a `chore(backlog):` PR for facts and structure: IDs, links, PR states, the Done when lines and the row bar. Do not review it for prose style.
 - Write a decision record in `docs/decisions/` when you choose between real alternatives. To change a decision, write a new record that supersedes the old one.
+
+## Backlog step
+
+Run these from a clean checkout of `main`, on a branch named for the pass.
+
+1. Find the last backlog step's commit on `main`, by its title prefix:
+
+   ```sh
+   git fetch origin
+   git log origin/main --grep='^chore(backlog):' --format="%h %s"
+   ```
+
+   `--grep` also matches body lines, so take the first line of the output whose subject starts with `chore(backlog):`.
+
+2. List what merged since, and read each squash body's `Closes:` line:
+
+   ```sh
+   git log <that commit>..origin/main --format="%h %s%n%b"
+   ```
+
+   A `Closes: BW-12` line moves that row to `bulwark-archive.md` with the PR and the commit. `Closes: none` moves nothing. A merged PR with no `Closes:` line is a gap: name it in the PR body.
+3. Mirror In progress from our own open PRs only, one row for each item a PR's `Closes:` line names:
+
+   ```sh
+   gh pr list --state open --json number,title,body,isDraft,author
+   ```
+
+   Leave out outside PRs. Move a row back out of In progress once its PR closes unmerged.
+4. Apply the backlog rules: assign each new ID from `Next ID` and raise it, add each new row to one feature's Rows cell, and drop each archived ID from it.
+5. Run `pre-commit run --all-files --hook-stage pre-push`, which runs `scripts/check_backlog.py`.
+6. Title the PR `chore(backlog): <what changed>`, and end its body with `Closes: none`.
 
 ## Docs
 
@@ -103,9 +134,17 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
    - The names of the checks that are green on that SHA.
    - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
-   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new logic, the mutation-test numbers.
+   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python.
 
    If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
+
+   The mutation numbers come from one committed command, `scripts/mutation/mutate.py`. It is a verbatim copy of the shared mutation command, [`scripts/mutation` in kphutt/skills at commit 408cdab](https://github.com/kphutt/skills/tree/408cdab681953f56779ff5dc045b22f5db08526c/scripts/mutation); to update it, copy the newer files over it and name their commit. Run it from the repo root on the pull request's branch, with every change committed, once for each changed Python file under `src/`, with `--tests` set to the tests folder of that file's workspace member, `core` or `games/mindustry/adapter`:
+
+   ```sh
+   uv sync --locked --all-packages && python scripts/mutation/mutate.py <file> --tests <member>/tests --python .venv/Scripts/python.exe
+   ```
+
+   On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet. Neither can any file in `core`: the command's copy of the tree leaves out dotfiles, and `core/tests/test_uv_pins.py` reads `.pre-commit-config.yaml`, so the clean run fails before any mutant is tested. The fix belongs in the shared command, and this copy takes it once it lands. Until then a change to `core` logic has no way to fill in its mutation line, so it waits for that fix and the agent does not merge it.
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
 4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. It also covers any change to this section, or to the rules that send a change to a person.
 
