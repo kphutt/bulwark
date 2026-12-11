@@ -137,3 +137,28 @@ def test_member_without_a_backend_pin_fails(tmp_path: Path) -> None:
         '[build-system]\nrequires = ["hatchling"]\n', encoding="utf-8"
     )
     assert any("no uv_build pin" in e for e in drift(tmp_path))
+
+
+def test_no_hook_pin_fails(tmp_path: Path) -> None:
+    write_repo(tmp_path, '["pyyaml==6.0.3"]')
+    (tmp_path / ".pre-commit-config.yaml").write_text(
+        "repos:\n- repo: local\n  hooks:\n  - id: a\n    additional_dependencies: []\n",
+        encoding="utf-8",
+    )
+    assert any("no hook pins uv" in e for e in drift(tmp_path))
+
+
+def test_no_members_fails(tmp_path: Path) -> None:
+    write_repo(tmp_path, '["uv==0.13.9"]')
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.uv.workspace]\nmembers = []\n", encoding="utf-8"
+    )
+    assert any("no workspace members" in e for e in drift(tmp_path))
+
+
+def test_unpinned_backend_fails(tmp_path: Path) -> None:
+    write_repo(tmp_path, '["uv==0.13.9"]')
+    (tmp_path / "core" / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["uv_build>=0.13"]\n', encoding="utf-8"
+    )
+    assert any("not an exact pin" in e for e in drift(tmp_path))
