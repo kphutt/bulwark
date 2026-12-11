@@ -75,7 +75,7 @@ repos:
         name: uv.lock matches the pyproject files
         entry: uv lock --check
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         files: (^|/)(pyproject\.toml|uv\.lock)$
         pass_filenames: false
         stages: [pre-commit, pre-push]
@@ -83,7 +83,7 @@ repos:
         name: ruff check
         entry: uv run --frozen python -m ruff check
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
         types_or: [python, toml]
         pass_filenames: false
@@ -92,7 +92,7 @@ repos:
         name: ruff format
         entry: uv run --frozen python -m ruff format --check
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
         types_or: [python, toml]
         pass_filenames: false
@@ -101,7 +101,7 @@ repos:
         name: mypy (strict)
         entry: uv run --frozen python -m mypy
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         types_or: [python, toml]
         pass_filenames: false
         stages: [pre-commit, pre-push]
@@ -109,7 +109,7 @@ repos:
         name: pytest (unit tests, whole workspace)
         entry: uv run --frozen python -m pytest -q
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         types_or: [python, toml]
         pass_filenames: false
         stages: [pre-commit, pre-push]
@@ -118,7 +118,7 @@ repos:
         name: pytest (core alone)
         entry: python scripts/python_checks.py core-alone
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         types_or: [python, toml]
         pass_filenames: false
         stages: [pre-commit, pre-push]
@@ -129,7 +129,7 @@ repos:
         name: pip-audit (commit, when uv.lock changes)
         entry: python scripts/python_checks.py audit
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         files: ^uv\.lock$
         pass_filenames: false
         stages: [pre-commit]
@@ -138,7 +138,7 @@ repos:
         name: pip-audit
         entry: python scripts/python_checks.py audit
         language: python
-        additional_dependencies: ["uv==0.13.10"]
+        additional_dependencies: ["uv==0.13.12"]
         pass_filenames: false
         always_run: true
         stages: [pre-push]
