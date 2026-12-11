@@ -34,8 +34,14 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-# Copies of the backlogs kit's script and its tests, updated by copying the newer files over them.
-extend-exclude = ["scripts/check_backlog.py", "scripts/test_check_backlog.py"]
+# Copies of shared scripts, updated by copying the newer files over them: the backlogs kit's
+# script and its tests, and the shared mutation command, kphutt/skills scripts/mutation at commit
+# 408cdab681953f56779ff5dc045b22f5db08526c.
+extend-exclude = [
+    "scripts/check_backlog.py",
+    "scripts/test_check_backlog.py",
+    "scripts/mutation/",
+]
 # Exclude it even when a hook passes its name on the command line.
 force-exclude = true
 

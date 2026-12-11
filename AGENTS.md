@@ -134,9 +134,17 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
    - The names of the checks that are green on that SHA.
    - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
-   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new logic, the mutation-test numbers.
+   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python.
 
    If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
+
+   The mutation numbers come from one committed command, `scripts/mutation/mutate.py`. It is a verbatim copy of the shared mutation command, [`scripts/mutation` in kphutt/skills at commit 408cdab](https://github.com/kphutt/skills/tree/408cdab681953f56779ff5dc045b22f5db08526c/scripts/mutation); to update it, copy the newer files over it and name their commit. Run it from the repo root on the pull request's branch, with every change committed, once for each changed Python file under `src/`, with `--tests` set to the tests folder of that file's workspace member, `core` or `games/mindustry/adapter`:
+
+   ```sh
+   uv sync --locked --all-packages && python scripts/mutation/mutate.py <file> --tests <member>/tests --python .venv/Scripts/python.exe
+   ```
+
+   On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet.
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
 4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. It also covers any change to this section, or to the rules that send a change to a person.
 
