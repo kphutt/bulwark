@@ -59,11 +59,12 @@ files = [
     "games/mindustry/adapter/src",
     "games/mindustry/adapter/tests",
     "scripts/mutate.py",
+    "scripts/tests",
     "scripts/python_checks.py",
 ]
 # Every member's tests sit in a folder named tests, so mypy must not read them as one package.
 explicit_package_bases = true
-mypy_path = ["core/src", "games/mindustry/adapter/src"]
+mypy_path = ["core/src", "games/mindustry/adapter/src", "scripts"]
 
 [tool.pytest.ini_options]
 # importlib mode, because every member's tests sit in a folder named tests (decision 0003).
@@ -76,4 +77,7 @@ markers = [
 testpaths = [
     "core/tests",
     "games/mindustry/adapter/tests",
+    "scripts/tests",
 ]
+# The tests in scripts/tests import the script they test as a module.
+pythonpath = ["scripts"]
