@@ -41,6 +41,8 @@ dist/
 .mypy_cache/
 .coverage
 htmlcov/
+# The shared mutation command's own virtualenv.
+.mutation/
 
 # Mindustry headless server. Run it from games/mindustry/server/, which stays untracked.
 games/mindustry/server/
