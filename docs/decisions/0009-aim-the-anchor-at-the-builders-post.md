@@ -37,8 +37,8 @@ Two costs followed. The agent placed and removed the anchor in turn, at 3 copper
 
 Keep 0008's three walls and its steps 1 to 3, with 1 copper kept back instead of 6. So step 2 places a wall while the copper left is at least 25, and step 3 removes one while it is at least 13. Replace step 4:
 
-4. If steps 2 and 3 sent nothing:
-   - With no builder, place a conveyor, 1 copper, on the first free spare tile, as today.
+4. If steps 2 and 3 sent nothing, do one of these. As in 0008, never send a place the copper cannot pay for:
+   - With no builder, place a conveyor, 1 copper, on the first free spare tile. Today's agent places the anchor first when it is down; with no fixed anchor, the conveyor is the only choice.
    - With the builder within 3 tiles of its post, send nothing.
    - Otherwise draw a line from the builder through its post, and take the tile 21.4 tiles beyond the post, rounded. Place a conveyor there. If a conveyor already stands there, remove it, which pulls the builder the same way.
 
