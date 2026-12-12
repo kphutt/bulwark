@@ -111,8 +111,8 @@ class Layout:
     a block returns half its cost whatever its health, so this is what half the cost buys."""
 
     quiet_distance: float
-    """How far, in tiles, from the core's center an enemy unit must be for the core to count as
-    not quiet. The observation carries no full health, so the agent cannot tell a fight from it."""
+    """The core counts as quiet only while no enemy unit is within this many tiles of its center.
+    The observation carries no full health, so the agent cannot tell a fight from it."""
 
     aim_distance: float
     """How far, in tiles, beyond `post` the agent places the conveyor that pulls a strayed builder
