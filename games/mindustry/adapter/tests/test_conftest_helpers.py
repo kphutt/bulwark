@@ -106,6 +106,80 @@ def test_free_game_port_does_not_repeat_a_port_that_is_in_use() -> None:
         assert conftest.free_game_port() != first
 
 
+@pytest.mark.parametrize("kind", [socket.SOCK_STREAM, socket.SOCK_DGRAM], ids=["tcp", "udp"])
+@pytest.mark.parametrize("address", ["0.0.0.0", "127.0.0.2"], ids=["all-interfaces", "other-ip"])  # noqa: S104
+def test_free_game_port_skips_a_port_held_beyond_127_0_0_1(
+    monkeypatch: pytest.MonkeyPatch, kind: socket.SocketKind, address: str
+) -> None:
+    # The server opens its game port on all interfaces, so a port held on another interface, or on
+    # all of them, is taken. A check that binds only 127.0.0.1 misses it on Windows, where a bind
+    # on one address overlaps a bind on another, and misses the other-interface case on Linux.
+    real_socket = socket.socket
+    with real_socket(socket.AF_INET, kind) as held:
+        held.bind((address, 0))
+        taken = held.getsockname()[1]
+        picks: list[int] = []
+
+        class _PicksTheTakenPortFirst(real_socket):  # type: ignore[misc, valid-type]
+            def bind(self, address):  # type: ignore[no-untyped-def]
+                # The first TCP bind asks for any port. Pretend the OS answered with the taken one.
+                if self.type == socket.SOCK_STREAM and address[1] == 0 and not picks:
+                    picks.append(taken)
+                    address = (address[0], taken)
+                super().bind(address)
+
+        monkeypatch.setattr(socket, "socket", _PicksTheTakenPortFirst)
+        port = conftest.free_game_port()
+    assert picks == [taken]
+    assert port != taken
+
+
+def test_free_game_port_binds_both_protocols_on_all_interfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_socket = socket.socket
+    binds: list[tuple[int, str]] = []
+
+    class _Recording(real_socket):  # type: ignore[misc, valid-type]
+        def bind(self, address):  # type: ignore[no-untyped-def]
+            binds.append((self.type, address[0]))
+            super().bind(address)
+
+    monkeypatch.setattr(socket, "socket", _Recording)
+    conftest.free_game_port()
+    assert binds == [(socket.SOCK_STREAM, ""), (socket.SOCK_DGRAM, "")]
+
+
+def test_a_server_folder_is_the_tests_own_with_its_own_copy_of_the_server_jar(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shared = tmp_path / "shared" / "server-v1.jar"
+    shared.parent.mkdir()
+    shared.write_bytes(b"server jar")
+    monkeypatch.setattr(server, "ensure_server_jar", lambda server_dir: shared)
+    first = conftest.new_server_folder(tmp_path / "one")
+    second = conftest.new_server_folder(tmp_path / "two")
+    assert first != second
+    assert server.SERVER_DIR not in (first, *first.parents)
+    assert first.parent == tmp_path / "one"
+    assert (first / shared.name).read_bytes() == b"server jar"
+    # A copy: a server that rewrites its own jar leaves the shared one alone.
+    (first / shared.name).write_bytes(b"changed")
+    assert shared.read_bytes() == b"server jar"
+    assert (second / shared.name).read_bytes() == b"server jar"
+
+
+def test_a_server_folder_reports_a_server_jar_it_cannot_get(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def refuse(server_dir: Path) -> Path:
+        raise server.LauncherError("no jar")
+
+    monkeypatch.setattr(server, "ensure_server_jar", refuse)
+    with pytest.raises(pytest.fail.Exception, match="could not get the server jar: no jar"):
+        conftest.new_server_folder(tmp_path)
+
+
 def test_plain_takes_the_colour_codes_out_of_a_log_line() -> None:
     # A line as Arc logs it on Linux, where each @ argument is wrapped in colour codes.
     line = (
