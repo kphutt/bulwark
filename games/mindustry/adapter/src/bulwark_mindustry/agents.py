@@ -22,11 +22,15 @@ the 200 copper the core starts with is all there will ever be. Two things still 
   wall behind it. A wall placed in the middle of a fight is wasted, because a new site has almost
   no health until its build ends, so the agent spends its copper on walls between fights.
 
-The builder never parks itself. While it builds, the game's builder AI holds it a set distance
-from the plan, about 25 tiles, and backs it off if it is closer, and it stays wherever its last
-build left it. So the agent keeps one wall, the anchor, about 25 tiles from the builder's post,
-on the far side of it. Building or removing the anchor pulls the builder back to its post. When
-the builder has strayed, the agent removes the anchor if it stands, and places it if it does not.
+The builder never parks itself. While it has a block to build or remove, the game's builder AI
+holds it about 25.5 tiles from that block, moving it only straight toward the block or straight
+away from it, and it stays wherever its last build left it. So every build moves it along a line,
+and the agent picks the line that ends at the builder's post: it places a conveyor on the line
+from the builder through the post, the layout's aim distance, 21.4 tiles, beyond the post. That is
+less than 25.5 because a conveyor is built as soon as it is in reach, and the builder then coasts
+on. If a conveyor already stands on that tile, the agent removes it instead, which pulls the
+builder the same way and costs nothing. A conveyor is not solid, and neither daggers nor crawlers
+aim at it, so it costs the enemy's path nothing.
 
 Each decision, in order:
 
@@ -34,18 +38,18 @@ Each decision, in order:
 2. Count the enemy: any unit of another team within the layout's quiet distance of the core's
    center. With none, the core is quiet, and steps 3 and 4 run. With one, they are skipped.
 3. When quiet, place each shield wall that is missing, or is still a construction site, innermost
-   first, while the copper left is at least a wall's cost plus the copper kept for the anchor.
+   first, while the copper left is at least a wall's cost plus 1 copper, the cost of a conveyor.
    Each wall placed takes its cost off the copper left.
 4. When quiet, and only if step 3 could pay for every missing wall, remove each shield wall that
    stands with less than the layout's renewal health, innermost first, while the copper left
-   covers a new wall's cost less the half its removal gives back, plus the copper kept for the
-   anchor. Start from what step 3 left, and take that net cost off for each removal. The next
-   decision finds the wall missing and places it.
-5. If steps 3 and 4 sent nothing, move the builder, and never send a place the copper cannot pay
-   for. With no builder, make one: place the anchor if it is not up and there is copper for it,
-   and otherwise a conveyor, which costs 1 copper, on the first spare tile that no building of any
-   team is listed at. With a builder that is more than the layout's tolerance from its post, remove
-   the anchor if it stands, and place it if it does not and there is copper for it.
+   covers a new wall's cost less the half its removal gives back, plus 1 copper. Start from what
+   step 3 left, and take that net cost off for each removal. The next decision finds the wall
+   missing and places it.
+5. If steps 3 and 4 sent nothing, deal with the builder, and never send a place the copper cannot
+   pay for. With no builder, place a conveyor on the first spare tile that no building of any
+   team is listed at: its build makes one. With a builder within the layout's tolerance of its
+   post, send nothing. Otherwise aim it as above: remove our conveyor from the aimed tile if one
+   stands there, else place one.
 
 The agent keeps no state between decisions: each one is worked out from the observation alone,
 so a recorded run's decisions can be checked against its logged observations.
@@ -63,8 +67,9 @@ from bulwark_mindustry import client, envelope
 __all__ = ["MAZE", "IdleAgent", "Layout", "Plan", "ScriptedAgent", "decide"]
 
 
-SPARE_COST = 1
-"""The copper the spare conveyor costs."""
+CONVEYOR_COST = 1
+"""The copper a conveyor costs. The shield work keeps this much back, so a conveyor can always be
+placed after it."""
 
 
 @dataclass(frozen=True)
@@ -83,9 +88,6 @@ class Layout:
     shield: tuple[Plan, ...]
     """The walls in front of the core, placed in this order."""
 
-    anchor: Plan
-    """The wall whose build pulls the builder to `post`."""
-
     post: tuple[float, float]
     """Where the builder should stand: behind the shield, in its gun's range of the daggers the
     shield stops."""
@@ -94,7 +96,7 @@ class Layout:
     """How far, in tiles, the builder may stand from `post` before the agent moves it."""
 
     spare: tuple[tuple[int, int], ...]
-    """Tiles for a 1-copper conveyor, which makes a new builder when the anchor is not affordable.
+    """Tiles for a 1-copper conveyor, which makes a new builder when there is none.
 
     The agent skips a spare tile that any building, of any team, is listed at. The observation
     gives no block sizes, so it cannot see a tile that a larger block covers from another tile.
@@ -108,12 +110,13 @@ class Layout:
     """A shield wall that stands with less health than this is removed and placed again. Removing
     a block returns half its cost whatever its health, so this is what half the cost buys."""
 
-    anchor_cost: int
-    """The copper the anchor costs, which step 3 and 4 keep back so the anchor can be placed."""
-
     quiet_distance: float
     """How far, in tiles, from the core's center an enemy unit must be for the core to count as
     not quiet. The observation carries no full health, so the agent cannot tell a fight from it."""
+
+    aim_distance: float
+    """How far, in tiles, beyond `post` the agent places the conveyor that pulls a strayed builder
+    back, on the line from the builder through the post."""
 
 
 MAZE = Layout(
@@ -122,14 +125,13 @@ MAZE = Layout(
         Plan("copper-wall-large", 115, 86),
         Plan("copper-wall-large", 117, 86),
     ),
-    anchor=Plan("copper-wall", 131, 84),
     post=(107.0, 89.0),
     tolerance=3.0,
     spare=tuple((x, 80) for x in range(100, 108)),
     wall_cost=24,
     renew_below=640.0,
-    anchor_cost=6,
     quiet_distance=50.0,
+    aim_distance=21.4,
 )
 """Maze's layout. The core, a 3 by 3 shard at (111, 84), is reached from the east along y 84 to
 89. The daggers shoot from x 115.6 to 130.6 along y 89, and their shots at the core's center cross
@@ -138,8 +140,8 @@ covers its tile and the next one right and up: x 113 to 114 and y 85 to 86, x 11
 to 87, and x 117 to 118 and y 86 to 87. A large wall has 1,280 health, and one under 640 is worth
 renewing: the 12 copper a removal returns buys that much. On this map the last decision before a
 fight sees the nearest enemy 44 to 49 tiles from the core, and the one before it 52 or more, so 50
-tiles marks a fight. The builder's post is 4 tiles west of the core's center and 5 north. The
-anchor, 6 copper, stands 24 tiles east of the post, so its build leaves the builder there.
+tiles marks a fight. The builder's post is 4 tiles west of the core's center and 5 north. A
+conveyor aimed 21.4 tiles beyond it pulls a strayed builder back onto it.
 Measured on seed 0 with the plugin of protocol version 1."""
 
 
@@ -171,7 +173,7 @@ def decide(layout: Layout, observation: client.Observation) -> list[dict[str, ob
     ours = {(b.x, b.y): b.block for b in observation.buildings if b.team == observation.team}
     actions: list[dict[str, object]] = []
     if not _near_enemy(layout, observation, core):
-        keep = layout.anchor_cost
+        keep = CONVEYOR_COST
         missing = [p for p in layout.shield if ours.get((p.x, p.y)) != p.block]
         paid = True
         for plan in missing:
@@ -192,27 +194,39 @@ def decide(layout: Layout, observation: client.Observation) -> list[dict[str, ob
                     copper -= net
     if actions:
         return actions
-    anchor = layout.anchor
-    anchor_up = ours.get((anchor.x, anchor.y)) == anchor.block
-    anchor_affordable = copper >= layout.anchor_cost
     builders = [unit for unit in observation.units if unit.team == observation.team]
     if not builders:
-        if not anchor_up and anchor_affordable:
-            return [_place(anchor)]
-        if copper < SPARE_COST:
-            return []
-        taken = {(b.x, b.y) for b in observation.buildings}
-        for x, y in layout.spare:
-            if (x, y) not in taken:
-                return [{"type": "place", "block": "conveyor", "x": x, "y": y, "rotation": 0}]
-        return []
+        return _place_conveyor(layout, observation, copper)
     # The plugin keeps one builder, and no other unit of the team can be made with copper alone.
     builder = builders[0]
-    if math.dist((builder.x, builder.y), layout.post) <= layout.tolerance:
+    distance = math.dist((builder.x, builder.y), layout.post)
+    if distance <= layout.tolerance:
         return []
-    if anchor_up:
-        return [_remove(anchor)]
-    return [_place(anchor)] if anchor_affordable else []
+    scale = layout.aim_distance / distance
+    x = round(layout.post[0] + (layout.post[0] - builder.x) * scale)
+    y = round(layout.post[1] + (layout.post[1] - builder.y) * scale)
+    if ours.get((x, y)) == "conveyor":
+        return [{"type": "remove", "x": x, "y": y}]
+    return _place_conveyor(layout, observation, copper, (x, y))
+
+
+def _place_conveyor(
+    layout: Layout,
+    observation: client.Observation,
+    copper: int,
+    tile: tuple[int, int] | None = None,
+) -> list[dict[str, object]]:
+    """Place a conveyor on `tile`, or with none given on the first spare tile no building is
+    listed at. Send nothing if the copper cannot pay for it."""
+    if copper < CONVEYOR_COST:
+        return []
+    if tile is None:
+        taken = {(b.x, b.y) for b in observation.buildings}
+        free = [spare for spare in layout.spare if spare not in taken]
+        if not free:
+            return []
+        tile = free[0]
+    return [{"type": "place", "block": "conveyor", "x": tile[0], "y": tile[1], "rotation": 0}]
 
 
 def encode_action(action: dict[str, object]) -> bytes:

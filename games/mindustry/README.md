@@ -47,7 +47,7 @@ Maze has no copper ore, only sand, so no drill can mine copper and no turret can
 - **The builder.** The plugin makes one builder unit with the first accepted `place`, and a new one after it dies. Its gun reaches farther than a dagger's.
 - **A wall shield.** In the runs measured, a dagger with a building of the agent's team in range stopped there and shot it. Three large copper walls east of the core stop the daggers there, out of range of the core and of the builder parked behind the shield, and the builder shoots them.
 
-The game's builder AI keeps the builder about 25 tiles from whatever it is building, and leaves it where its last build ended. So the agent keeps one more wall, the anchor, about 25 tiles from the builder's post. When the builder strays, the agent removes the anchor or places it again, and that pulls the builder back. The module docstring gives the rules in order.
+The game's builder AI keeps the builder about 25 tiles from whatever it is building, moves it only straight toward or away from that block, and leaves it where its last build ended. So when the builder strays from its post, the agent places a 1-copper conveyor on the line from the builder through the post, 21.4 tiles beyond the post, or removes the conveyor already there, and that pulls the builder back. The module docstring gives the rules in order.
 
 On Maze, with `steps_per_decision` 600 and `max_steps` 60,000, measured through the core loop with `MindustryScorer`:
 
