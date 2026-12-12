@@ -97,7 +97,7 @@ def test_a_scripted_run_repeats_on_a_fresh_server_and_however_long_after_the_las
     # The scripted agent rebuilds walls until its core falls, so a run's last build finishes near
     # its end. The first run is the server's first, so no build has finished before it. The
     # second starts at once, and its first build finishes well within 480 ms of the first run's
-    # last. The third starts after a pause, well after it. A full run is about 65,400 ticks.
+    # last. The third starts after a pause, well after it. A full run is about 73,200 ticks.
     port = fresh_server.port
     runs = [play(port, "Maze", ScriptedAgent(), 120_000)]
     runs.append(play(port, "Maze", ScriptedAgent(), 120_000))
