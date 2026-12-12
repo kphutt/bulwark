@@ -12,8 +12,9 @@ permissions:
 
 concurrency:
   # One group per pull request, and one per commit on main, so a newer push cancels only an
-  # older run of the same pull request and every run on main finishes.
-  group: verify-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # older run of the same pull request and every run on main finishes. The group starts with the
+  # workflow name, so a copied workflow under another name cannot share a group with this one.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
