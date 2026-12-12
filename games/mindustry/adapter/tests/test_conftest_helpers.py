@@ -116,7 +116,11 @@ def test_free_game_port_skips_a_port_held_beyond_127_0_0_1(
     # on one address overlaps a bind on another, and misses the other-interface case on Linux.
     real_socket = socket.socket
     with real_socket(socket.AF_INET, kind) as held:
-        held.bind((address, 0))
+        try:
+            held.bind((address, 0))
+        except OSError:
+            # macOS gives its loopback only 127.0.0.1 until someone adds more.
+            pytest.skip(f"this machine has no address {address}")
         taken = held.getsockname()[1]
         picks: list[int] = []
 
@@ -147,7 +151,22 @@ def test_free_game_port_binds_both_protocols_on_all_interfaces(
 
     monkeypatch.setattr(socket, "socket", _Recording)
     conftest.free_game_port()
-    assert binds == [(socket.SOCK_STREAM, ""), (socket.SOCK_DGRAM, "")]
+    # The last two, since a port whose UDP side is taken makes the helper pick again.
+    assert binds[-2:] == [(socket.SOCK_STREAM, ""), (socket.SOCK_DGRAM, "")]
+    assert {host for _, host in binds} == {""}
+
+
+def test_free_game_port_gives_up_when_every_pick_is_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    tries: list[int] = []
+
+    def refuse(kind: int, port: int) -> socket.socket:
+        tries.append(port)
+        raise OSError("taken")
+
+    monkeypatch.setattr(conftest, "_claim", refuse)
+    with pytest.raises(OSError, match="no port free for both TCP and UDP"):
+        conftest.free_game_port()
+    assert tries == [0] * conftest.MAX_PORT_TRIES
 
 
 def test_a_server_folder_is_the_tests_own_with_its_own_copy_of_the_server_jar(
