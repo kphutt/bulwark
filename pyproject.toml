@@ -23,7 +23,7 @@ default-groups = ["dev"]
 [dependency-groups]
 # The shared development tools. uv.lock pins their dependencies too.
 dev = [
-    "filelock==4.3.0",
+    "filelock==4.3.3",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pytest==9.2.0",
