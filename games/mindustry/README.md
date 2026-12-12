@@ -54,9 +54,8 @@ On Maze, with `steps_per_decision` 600 and `max_steps` 60,000, measured through 
 | Agent | Seeds | `waves_run` | Outcome | `core_health` at the end |
 |---|---|---|---|---|
 | `IdleAgent` | 0, 1 and 2 | 2 | loss, at tick 23,168 on seed 0 | 0 |
-| `ScriptedAgent` | 0 to 7 | 7 | none: the run reached `max_steps` | 398 to 740, of 1,100 |
 
-With no `max_steps`, the scripted agent's core falls on seed 0 in the decision that ends at tick 65,400, with 8 waves run. `test_agents_integration.py` records both runs at seed 0 and checks that the scripted one ranks higher.
+With no `max_steps`, the scripted agent's core falls on seed 0 in the decision that ends at tick 73,200, with 9 waves run. That is one map and one seed. `test_agents_integration.py` records both runs at seed 0 and checks that the scripted one ranks higher.
 
 ## Run the integration tests
 

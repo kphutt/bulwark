@@ -14,7 +14,7 @@ The tree check reads every file git does not ignore, untracked ones included, wh
 patch holds. A clean tree gives no `code.diff`, and the clone at the commit must then match alone.
 
 Each run goes on until the game ends, so its `end` entry is `done` and holds an outcome. A cap
-well past the measured end, tick 65,400 for the scripted agent, keeps a run that never ends from
+well past the measured end, tick 73,200 for the scripted agent, keeps a run that never ends from
 running on.
 
 Both the scripted run and a run that sends no actions must replay. The scripted run used not to
