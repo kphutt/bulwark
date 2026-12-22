@@ -26,7 +26,7 @@ from typing import Any, Protocol
 from bulwark_core.adapter import Adapter, EpisodeEndedError, Outcome
 from bulwark_core.events import ActionResult, EventLogWriter, Score
 from bulwark_core.lookup import FoundAdapter
-from bulwark_core.runs import Distribution, new_run_id, start_run
+from bulwark_core.runs import Distribution, installed_core, new_run_id, start_run
 from bulwark_core.scoring import Scorer, ScoreSpec, check_specs, score_observation
 
 __all__ = [
@@ -91,14 +91,15 @@ class Recording:
     whose type is not exactly the class it found, a subclass included, so the record names the
     code that ran. `run` is the run id, a new one when None. `agent` is the agent's
     configuration, which the record holds under `settings.agent`. `clock` times the event log's
-    entries.
+    entries. `core` is the core the record names. It defaults to the installed `bulwark-core`,
+    read when the `Recording` is made. A test can pass another to set the version a record holds.
     """
 
     runs_dir: Path
     found: FoundAdapter
-    core: Distribution
     commit: str
     diff: bytes
+    core: Distribution = field(default_factory=installed_core)
     agent: Mapping[str, Any] = field(default_factory=dict)
     run: str | None = None
     clock: Callable[[], float] = time.monotonic
