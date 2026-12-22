@@ -62,6 +62,8 @@ Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 - On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files, and the kit's tests for that script (`scripts/test_check_backlog.py`).
 - On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
+CI runs the push-stage hooks too, on every pull request and every push to main, from `.github/workflows/ci.yml`.
+
 To run every commit-stage check across the repo:
 
 ```sh
