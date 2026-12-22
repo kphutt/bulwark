@@ -1,0 +1,79 @@
+name: mutation
+
+# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the core or
+# the Mindustry adapter, on GitHub's runner instead of a contributor's machine. Started by hand,
+# on the branch to test, which must have every change committed and pushed:
+#
+#     gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
+#
+# It is not a required check. The run fails when a mutant survives, when nothing was mutated, or
+# when the tests fail with no mutant, because mutate.py exits 1 on each.
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "Changed Python file to mutate"
+        required: true
+        type: choice
+        # GitHub refuses a path that is not listed. Add a new file here.
+        options:
+          - core/src/bulwark_core/adapter.py
+          - core/src/bulwark_core/code_state.py
+          - core/src/bulwark_core/events.py
+          - core/src/bulwark_core/lookup.py
+          - core/src/bulwark_core/loop.py
+          - core/src/bulwark_core/replay.py
+          - core/src/bulwark_core/runs.py
+          - core/src/bulwark_core/scoring.py
+          - games/mindustry/adapter/src/bulwark_mindustry/adapter.py
+          - games/mindustry/adapter/src/bulwark_mindustry/agents.py
+          - games/mindustry/adapter/src/bulwark_mindustry/benchmark.py
+          - games/mindustry/adapter/src/bulwark_mindustry/client.py
+          - games/mindustry/adapter/src/bulwark_mindustry/envelope.py
+          - games/mindustry/adapter/src/bulwark_mindustry/framing.py
+          - games/mindustry/adapter/src/bulwark_mindustry/maps.py
+          - games/mindustry/adapter/src/bulwark_mindustry/repeat.py
+          - games/mindustry/adapter/src/bulwark_mindustry/scoring.py
+          - games/mindustry/adapter/src/bulwark_mindustry/server.py
+
+permissions:
+  contents: read
+
+concurrency:
+  # A repeat for the same file on the same branch cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.file }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04
+    # Longer than mutate.py's own limit of 60 minutes, so mutate.py stops first and prints its
+    # counts so far.
+    timeout-minutes: 75
+    steps:
+      # Full history, because mutate.py mutates only the lines changed since origin/main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Dependabot does not track this pin. Keep it the same as in .pre-commit-config.yaml.
+      - name: Install uv (wheels only)
+        run: python -m pip install --only-binary ":all:" uv==0.13.14
+
+      - name: Install the workspace from the lock file
+        run: uv sync --locked --all-packages
+
+      - name: Mutate the changed lines
+        env:
+          FILE: ${{ inputs.file }}
+        # The tests are in the same workspace member as the file: core/src/... has core/tests.
+        run: >-
+          python scripts/mutation/mutate.py
+          "${FILE}"
+          --tests "${FILE%%/src/*}/tests"
+          --python .venv/bin/python
