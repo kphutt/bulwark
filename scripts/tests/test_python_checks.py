@@ -81,9 +81,11 @@ def test_core_alone_uses_its_own_environment_folder(
     monkeypatch: pytest.MonkeyPatch, checks: ModuleType
 ) -> None:
     monkeypatch.setenv("VIRTUAL_ENV", "somewhere")
+    monkeypatch.setenv("BULWARK_TEST_MARKER", "kept")
     fake = install(monkeypatch, checks, [0])
     checks.core_alone()
     env = fake.calls[0]["env"]
+    assert env["BULWARK_TEST_MARKER"] == "kept"
     assert env["UV_PROJECT_ENVIRONMENT"] == str(checks.REPO / ".venv-core")
     assert "VIRTUAL_ENV" not in env
 
@@ -125,6 +127,7 @@ def test_audit_exports_then_audits_and_passes_when_both_pass(
         "off",
     ]
     assert all(call["cwd"] == checks.REPO for call in fake.calls)
+    assert all(call["env"] is None for call in fake.calls)
     assert all(call["check"] is False for call in fake.calls)
 
 
@@ -182,3 +185,19 @@ def test_script_exits_with_the_code_of_the_failed_command(
     with pytest.raises(SystemExit) as stopped:
         runpy.run_path(str(SCRIPT), run_name="__main__")
     assert stopped.value.code == 4
+
+
+def test_uv_uses_the_one_beside_python_then_path_and_fails_when_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = load()
+    monkeypatch.setattr("sys.executable", str(tmp_path / "python"))
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    with pytest.raises(SystemExit) as stopped:
+        module.uv()
+    assert str(stopped.value.code).startswith("error: uv is not installed")
+    monkeypatch.setattr("shutil.which", lambda _: "UV")
+    assert module.uv() == ["UV"]
+    beside = tmp_path / ("uv.exe" if module.os.name == "nt" else "uv")
+    beside.touch()
+    assert module.uv() == [str(beside)]
