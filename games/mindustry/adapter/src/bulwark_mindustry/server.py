@@ -10,6 +10,7 @@ The launcher takes four steps.
 1. It downloads the headless server jar for MINDUSTRY_VERSION from Mindustry's GitHub releases
    into games/mindustry/server/, which git ignores. It checks the jar against SERVER_JAR_SHA256
    and refuses to run it on a mismatch. A jar already there is checked again on every start.
+   Two runs that start together download it once.
 2. It builds the plugin with the Gradle wrapper in games/mindustry/plugin/.
 3. It copies the plugin jar into the server's config/mods/ folder.
 4. It starts the server and hosts a built-in map. The server reads commands from this terminal.
@@ -30,6 +31,8 @@ import sys
 import urllib.request
 from collections.abc import Callable, Sequence
 from pathlib import Path
+
+from filelock import FileLock, Timeout
 
 MINDUSTRY_VERSION = "v160.8"
 """The Mindustry release the server runs and the plugin compiles against."""
@@ -61,6 +64,12 @@ SERVER_DIR = PACK_DIR / "server"
 
 DOWNLOAD_TIMEOUT_SECONDS = 60
 _CHUNK_BYTES = 1 << 20
+
+DOWNLOAD_LOCK_SUFFIX = ".lock"
+"""Added to the jar's name to get the lock file that one download holds at a time."""
+
+DOWNLOAD_LOCK_TIMEOUT_SECONDS = 600
+"""How long a run waits for another run's download before it gives up."""
 
 Fetch = Callable[[str, Path], None]
 """Downloads a URL to a file. Tests pass a stand-in, so they never touch the network."""
@@ -104,6 +113,35 @@ def download(url: str, dest: Path) -> None:
         shutil.copyfileobj(response, file, _CHUNK_BYTES)
 
 
+def _check_existing_jar(jar: Path, sha256: str) -> Path:
+    """Return a jar that is already there, or refuse it if its SHA-256 is not the pinned one."""
+    try:
+        check_jar(jar, sha256)
+    except ServerJarMismatchError as error:
+        raise ServerJarMismatchError(f"{error} Delete {jar} to download it again.") from None
+    return jar
+
+
+def _take_download_lock(lock: FileLock, jar: Path, timeout: float) -> None:
+    """Take the download lock. If another run holds it, say so, then wait up to `timeout` seconds.
+
+    The operating system frees a lock when its process ends, even by a crash, so a held lock
+    always belongs to a live run.
+    """
+    try:
+        lock.acquire(timeout=0)
+        return
+    except Timeout:
+        print(f"Another run is downloading {jar.name}. Waiting for it to finish.", flush=True)
+    try:
+        lock.acquire(timeout=timeout)
+    except Timeout:
+        raise LauncherError(
+            f"another run has held {lock.lock_file} for {timeout:g} seconds, downloading "
+            f"{jar.name}. Wait for it to finish, or stop it, then start again."
+        ) from None
+
+
 def ensure_server_jar(
     server_dir: Path,
     *,
@@ -111,31 +149,41 @@ def ensure_server_jar(
     url: str = SERVER_JAR_URL,
     sha256: str = SERVER_JAR_SHA256,
     fetch: Fetch = download,
+    lock_timeout: float = DOWNLOAD_LOCK_TIMEOUT_SECONDS,
 ) -> Path:
     """Return the path of a server jar that matches the pinned SHA-256, downloading it if needed.
 
     A jar that is already there is checked again, so a changed file is refused, not run. A
     downloaded jar is kept only if it matches. Otherwise it is deleted and the launcher refuses.
+
+    Two runs that start together download the jar once. A jar only appears by a rename of a
+    finished, checked download, so a jar that is already there needs no lock, and a read-only
+    folder that holds one still works. Without a jar, a run takes a lock file beside it and looks
+    again: a run that waited finds the finished jar. If the download of the run that held the lock
+    failed, the next run in line downloads it.
     """
     server_dir.mkdir(parents=True, exist_ok=True)
     jar = server_dir / f"server-{version}.jar"
     if jar.exists():
-        try:
-            check_jar(jar, sha256)
-        except ServerJarMismatchError as error:
-            raise ServerJarMismatchError(f"{error} Delete {jar} to download it again.") from None
-        return jar
+        return _check_existing_jar(jar, sha256)
 
-    partial = jar.with_name(jar.name + ".part")
-    print(f"Downloading the Mindustry {version} server from {url}", flush=True)
+    lock = FileLock(jar.with_name(jar.name + DOWNLOAD_LOCK_SUFFIX))
+    _take_download_lock(lock, jar, lock_timeout)
     try:
-        fetch(url, partial)
-        check_jar(partial, sha256)
-    except BaseException:
-        partial.unlink(missing_ok=True)
-        raise
-    partial.replace(jar)
-    return jar
+        if jar.exists():
+            return _check_existing_jar(jar, sha256)
+        partial = jar.with_name(jar.name + ".part")
+        print(f"Downloading the Mindustry {version} server from {url}", flush=True)
+        try:
+            fetch(url, partial)
+            check_jar(partial, sha256)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+        partial.replace(jar)
+        return jar
+    finally:
+        lock.release()
 
 
 def find_java() -> str:

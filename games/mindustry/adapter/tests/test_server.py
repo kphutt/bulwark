@@ -2,9 +2,11 @@
 
 import hashlib
 import re
+import threading
 from pathlib import Path
 
 import pytest
+from filelock import FileLock
 
 from bulwark_mindustry import server
 
@@ -24,6 +26,15 @@ class FakeFetch:
         dest.write_bytes(self.data)
 
 
+def files_left(folder: Path) -> list[str]:
+    """The names in a folder, without the lock file, which a download may leave behind."""
+    return sorted(
+        path.name
+        for path in folder.iterdir()
+        if not path.name.endswith(server.DOWNLOAD_LOCK_SUFFIX)
+    )
+
+
 def test_downloads_and_keeps_a_matching_jar(tmp_path: Path) -> None:
     fetch = FakeFetch(GOOD_BYTES)
     jar = server.ensure_server_jar(
@@ -32,7 +43,7 @@ def test_downloads_and_keeps_a_matching_jar(tmp_path: Path) -> None:
     assert jar == tmp_path / "server-v1.jar"
     assert jar.read_bytes() == GOOD_BYTES
     assert fetch.calls == ["https://example.test/s.jar"]
-    assert [path.name for path in tmp_path.iterdir()] == ["server-v1.jar"]
+    assert files_left(tmp_path) == ["server-v1.jar"]
 
 
 def test_refuses_a_downloaded_jar_whose_hash_does_not_match(tmp_path: Path) -> None:
@@ -45,7 +56,7 @@ def test_refuses_a_downloaded_jar_whose_hash_does_not_match(tmp_path: Path) -> N
             fetch=FakeFetch(b"a tampered server jar"),
         )
     # Neither the bad download nor its partial file is left for a later start to pick up.
-    assert list(tmp_path.iterdir()) == []
+    assert files_left(tmp_path) == []
 
 
 def test_refuses_a_cached_jar_whose_hash_does_not_match(tmp_path: Path) -> None:
@@ -71,6 +82,184 @@ def test_reuses_a_cached_jar_that_matches(tmp_path: Path) -> None:
     )
     assert jar.read_bytes() == GOOD_BYTES
     assert fetch.calls == []
+
+
+def test_a_cached_jar_needs_no_lock(tmp_path: Path) -> None:
+    jar = tmp_path / "server-v1.jar"
+    jar.write_bytes(GOOD_BYTES)
+    held = FileLock(tmp_path / ("server-v1.jar" + server.DOWNLOAD_LOCK_SUFFIX))
+    with held:
+        found = server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=FakeFetch(b"never written"),
+            lock_timeout=0,
+        )
+    assert found == jar
+
+
+def test_gives_up_when_another_run_holds_the_lock_too_long(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fetch = FakeFetch(GOOD_BYTES)
+    lock_file = tmp_path / ("server-v1.jar" + server.DOWNLOAD_LOCK_SUFFIX)
+    with (
+        FileLock(lock_file),
+        pytest.raises(server.LauncherError, match=r"held .* for 0\.5 seconds") as caught,
+    ):
+        server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=fetch,
+            lock_timeout=0.5,
+        )
+    assert str(lock_file) in str(caught.value)
+    assert "server-v1.jar" in str(caught.value)
+    assert fetch.calls == []
+    assert "Another run is downloading server-v1.jar. Waiting for it to finish." in (
+        capsys.readouterr().out
+    )
+    assert files_left(tmp_path) == []
+
+
+def test_the_lock_is_free_again_after_a_failed_download(tmp_path: Path) -> None:
+    def fail(url: str, dest: Path) -> None:
+        raise OSError("connection reset")
+
+    with pytest.raises(OSError, match="connection reset"):
+        server.ensure_server_jar(
+            tmp_path, version="v1", url="https://example.test/s.jar", sha256=GOOD_SHA256, fetch=fail
+        )
+    with FileLock(tmp_path / ("server-v1.jar" + server.DOWNLOAD_LOCK_SUFFIX)).acquire(timeout=0):
+        pass
+
+
+class TwoRuns:
+    """Starts a first run and a second run together, and keeps them in step with events.
+
+    The first run is held inside its download. The second run starts once the first is there, and
+    the first goes on only after the second has said something: it is either waiting for the lock
+    or, in code with no lock, starting its own download.
+    """
+
+    def __init__(self, tmp_path: Path, first_fetch_ends: str) -> None:
+        self.tmp_path = tmp_path
+        self.first_fetch_ends = first_fetch_ends
+        self.first_is_downloading = threading.Event()
+        self.second_has_spoken = threading.Event()
+        self.fetch_calls: list[str] = []
+        self.said_by_second: list[str] = []
+        self.results: dict[str, Path | BaseException] = {}
+
+    def say(self, *args: object, **kwargs: object) -> None:
+        if threading.current_thread().name == "second":
+            self.said_by_second.append(" ".join(str(arg) for arg in args))
+            self.second_has_spoken.set()
+
+    def fetch(self, url: str, dest: Path) -> None:
+        name = threading.current_thread().name
+        self.fetch_calls.append(name)
+        if name == "first":
+            self.first_is_downloading.set()
+            assert self.second_has_spoken.wait(timeout=30)
+            if self.first_fetch_ends == "fails":
+                raise OSError("connection reset")
+        dest.write_bytes(GOOD_BYTES)
+
+    def run(self) -> None:
+        name = threading.current_thread().name
+        try:
+            self.results[name] = server.ensure_server_jar(
+                self.tmp_path,
+                version="v1",
+                url="https://example.test/s.jar",
+                sha256=GOOD_SHA256,
+                fetch=self.fetch,
+            )
+        except BaseException as error:
+            self.results[name] = error
+
+    def go(self) -> None:
+        first = threading.Thread(target=self.run, name="first")
+        second = threading.Thread(target=self.run, name="second")
+        first.start()
+        assert self.first_is_downloading.wait(timeout=30)
+        second.start()
+        first.join(timeout=30)
+        second.join(timeout=30)
+        assert not first.is_alive()
+        assert not second.is_alive()
+
+
+def test_two_runs_that_start_together_download_the_jar_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = TwoRuns(tmp_path, first_fetch_ends="works")
+    monkeypatch.setattr(server, "print", runs.say, raising=False)
+    runs.go()
+    jar = tmp_path / "server-v1.jar"
+    assert runs.results == {"first": jar, "second": jar}
+    assert runs.fetch_calls == ["first"]
+    assert sha256_hex(jar) == GOOD_SHA256
+    assert files_left(tmp_path) == ["server-v1.jar"]
+    assert len(runs.said_by_second) == 1
+    assert "Waiting for it to finish" in runs.said_by_second[0]
+
+
+def test_a_waiting_run_takes_over_when_the_first_download_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = TwoRuns(tmp_path, first_fetch_ends="fails")
+    monkeypatch.setattr(server, "print", runs.say, raising=False)
+    runs.go()
+    jar = tmp_path / "server-v1.jar"
+    first_result = runs.results["first"]
+    assert isinstance(first_result, OSError)
+    assert runs.results["second"] == jar
+    assert runs.fetch_calls == ["first", "second"]
+    assert sha256_hex(jar) == GOOD_SHA256
+    assert files_left(tmp_path) == ["server-v1.jar"]
+    assert any("Downloading" in line for line in runs.said_by_second)
+
+
+def sha256_hex(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_refuses_a_jar_that_appeared_while_waiting_if_it_does_not_match(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jar = tmp_path / "server-v1.jar"
+    waiting = threading.Event()
+    monkeypatch.setattr(server, "print", lambda *args, **kwargs: waiting.set(), raising=False)
+    outcome: list[BaseException] = []
+
+    def waiter() -> None:
+        try:
+            server.ensure_server_jar(
+                tmp_path,
+                version="v1",
+                url="https://example.test/s.jar",
+                sha256=GOOD_SHA256,
+                fetch=FakeFetch(GOOD_BYTES),
+            )
+        except BaseException as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=waiter)
+    with FileLock(tmp_path / ("server-v1.jar" + server.DOWNLOAD_LOCK_SUFFIX)):
+        thread.start()
+        assert waiting.wait(timeout=30)
+        jar.write_bytes(b"not the pinned jar")
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], server.ServerJarMismatchError)
+    assert "to download it again" in str(outcome[0])
 
 
 def test_check_jar_accepts_an_uppercase_pin(tmp_path: Path) -> None:
