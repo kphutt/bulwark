@@ -90,6 +90,13 @@ def test_file_layout_and_encoding(tmp_path: Path) -> None:
     assert data["code"] == {"commit": COMMIT, "diff": None}
 
 
+def test_record_settings_are_a_deep_copy(tmp_path: Path) -> None:
+    settings: dict[str, Any] = {"agent": {"tags": ["a"]}}
+    _, record = make(tmp_path, settings=settings)
+    settings["agent"]["tags"].append("b")
+    assert record.settings == {"agent": {"tags": ["a"]}}
+
+
 def test_two_runs_get_separate_folders(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
     a, _ = make(runs, run="20261128-213455-aaaaaa", seed=1)
