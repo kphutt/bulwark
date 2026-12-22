@@ -238,8 +238,11 @@ def test_a_version_1_record_with_capabilities_is_refused(tmp_path: Path, value: 
 def test_a_version_2_record_without_capabilities_is_refused(tmp_path: Path) -> None:
     folder, _ = make(tmp_path / "runs")
     rewrite(folder, lambda d: d.pop("capabilities"))
-    with pytest.raises(RunRecordError, match=r"missing fields \['capabilities'\]"):
+    with pytest.raises(RunRecordError) as caught:
         read_run(folder)
+    assert str(caught.value) == (
+        f"{folder / 'run.json'}: the record has missing fields ['capabilities'] and unknown []"
+    )
 
 
 @pytest.mark.parametrize(
