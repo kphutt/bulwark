@@ -78,6 +78,14 @@ A test that starts a real server carries the pytest mark `integration`. The root
 mise exec -- uv run python -m pytest -m integration
 ```
 
+The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the core or the Mindustry adapter at a time. Push the branch first, then name the file:
+
+```sh
+gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
+```
+
+The branch must contain `.github/workflows/mutation.yml`. The run is started by hand and is not a required check.
+
 ## Conventions
 
 - Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.
