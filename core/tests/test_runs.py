@@ -99,15 +99,39 @@ def test_record_settings_are_a_deep_copy(tmp_path: Path) -> None:
     assert record.settings == {"agent": {"tags": ["a"]}}
 
 
-def test_settings_too_deep_to_copy_are_refused_with_the_whole_message(tmp_path: Path) -> None:
-    # 700 levels pass the JSON check but are too deep for `copy.deepcopy`.
+def nested(levels: int) -> Any:
     deep: Any = []
-    for _ in range(700):
+    for _ in range(levels):
         deep = [deep]
+    return deep
+
+
+def test_deeply_nested_settings_are_kept(tmp_path: Path) -> None:
+    folder, record = make(tmp_path, settings={"x": nested(700)})
+    assert json.dumps(record.settings) == json.dumps({"x": nested(700)})
+    assert (folder / "run.json").is_file()
+
+
+def test_settings_nested_too_deeply_are_refused_with_the_whole_message(tmp_path: Path) -> None:
     with pytest.raises(RunRecordError) as caught:
-        make(tmp_path / "runs", settings={"x": deep})
+        make(tmp_path / "runs", settings={"x": nested(100_000)})
     assert str(caught.value) == "settings nest too deeply, or hold themselves"
     assert not (tmp_path / "runs").exists()
+
+
+class LockedDict(dict[str, Any]):
+    """A dict JSON can write, holding an attribute that cannot be copied."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.lock = threading.Lock()
+
+
+def test_a_dict_subclass_becomes_a_plain_dict(tmp_path: Path) -> None:
+    folder, record = make(tmp_path, settings={"agent": LockedDict({"a": 1})})
+    assert type(record.settings["agent"]) is dict
+    assert record.settings == {"agent": {"a": 1}}
+    assert read_run(folder) == record
 
 
 @pytest.mark.parametrize(

@@ -5,7 +5,6 @@ run record, and `code.diff` when the working tree had uncommitted changes. The e
 `bulwark_core.events`.
 """
 
-import copy
 import hashlib
 import json
 import math
@@ -104,9 +103,9 @@ def start_run(
     """Create the run folder, write `code.diff` if `diff` is not empty, then write `run.json`.
 
     `settings` may be any mapping, such as the read-only one an adapter's reset returns. The
-    record holds its own deep copy of it, so a later change to a nested value does not reach
-    it. Everything is checked before the folder is created, so a bad value leaves nothing
-    behind. Raises RunFolderExistsError if the folder exists.
+    record holds its own deep copy of it, as plain JSON values, so a later change to a nested
+    value does not reach it. Everything is checked before the folder is created, so a bad value
+    leaves nothing behind. Raises RunFolderExistsError if the folder exists.
     """
     if not isinstance(settings, Mapping):
         raise RunRecordError("settings must be an object")
@@ -122,10 +121,8 @@ def start_run(
         code=CodeRef(commit=commit, diff=diff_ref),
     )
     text = _encode(record)  # validates the record, as passed
-    try:
-        record = replace(record, settings=copy.deepcopy(record.settings))
-    except RecursionError:
-        raise RunRecordError("settings nest too deeply, or hold themselves") from None
+    # The checks refuse any value that would not read back the same, so this is a deep copy.
+    record = replace(record, settings=json.loads(text)["settings"])
     runs_dir.mkdir(parents=True, exist_ok=True)
     folder = runs_dir / run
     try:
