@@ -13,7 +13,7 @@ import os
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -115,8 +115,9 @@ def start_run(
     """Create the run folder, write `code.diff` if `diff` is not empty, then write `run.json`.
 
     `settings` may be any mapping, such as the read-only one an adapter's reset returns. The
-    record holds its own dict copy of it. Everything is checked before the folder is created, so
-    a bad value leaves nothing behind. Raises RunFolderExistsError if the folder exists.
+    record holds its own deep copy of it, as plain JSON values, so a later change to a nested
+    value does not reach it. Everything is checked before the folder is created, so a bad value
+    leaves nothing behind. Raises RunFolderExistsError if the folder exists.
     """
     if not isinstance(settings, Mapping):
         raise RunRecordError("settings must be an object")
@@ -131,7 +132,9 @@ def start_run(
         settings=dict(settings),
         code=CodeRef(commit=commit, diff=diff_ref),
     )
-    text = _encode(record)  # validates the record
+    text = _encode(record)  # validates the record, as passed
+    # The checks refuse any value that would not read back the same, so this is a deep copy.
+    record = replace(record, settings=json.loads(text)["settings"])
     runs_dir.mkdir(parents=True, exist_ok=True)
     folder = runs_dir / run
     try:

@@ -3,8 +3,10 @@
 import hashlib
 import json
 import re
+import threading
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -88,6 +90,61 @@ def test_file_layout_and_encoding(tmp_path: Path) -> None:
         "code",
     ]
     assert data["code"] == {"commit": COMMIT, "diff": None}
+
+
+def test_record_settings_are_a_deep_copy(tmp_path: Path) -> None:
+    settings: dict[str, Any] = {"agent": {"tags": ["a"]}}
+    _, record = make(tmp_path, settings=settings)
+    settings["agent"]["tags"].append("b")
+    assert record.settings == {"agent": {"tags": ["a"]}}
+
+
+def nested(levels: int) -> Any:
+    deep: Any = []
+    for _ in range(levels):
+        deep = [deep]
+    return deep
+
+
+def test_deeply_nested_settings_are_kept(tmp_path: Path) -> None:
+    folder, record = make(tmp_path, settings={"x": nested(700)})
+    assert json.dumps(record.settings) == json.dumps({"x": nested(700)})
+    assert (folder / "run.json").is_file()
+
+
+def test_settings_nested_too_deeply_are_refused_with_the_whole_message(tmp_path: Path) -> None:
+    with pytest.raises(RunRecordError) as caught:
+        make(tmp_path / "runs", settings={"x": nested(100_000)})
+    assert str(caught.value) == "settings nest too deeply, or hold themselves"
+    assert not (tmp_path / "runs").exists()
+
+
+class LockedDict(dict[str, Any]):
+    """A dict JSON can write, holding an attribute that cannot be copied."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.lock = threading.Lock()
+
+
+def test_a_dict_subclass_becomes_a_plain_dict(tmp_path: Path) -> None:
+    folder, record = make(tmp_path, settings={"agent": LockedDict({"a": 1})})
+    assert type(record.settings["agent"]) is dict
+    assert record.settings == {"agent": {"a": 1}}
+    assert read_run(folder) == record
+
+
+@pytest.mark.parametrize(
+    "value",
+    [threading.Lock(), MappingProxyType({}), (n for n in [1])],
+    ids=["lock", "mappingproxy", "generator"],
+)
+def test_uncopyable_nested_settings_are_refused_and_leave_no_folder(
+    tmp_path: Path, value: Any
+) -> None:
+    with pytest.raises(RunRecordError, match="which JSON cannot hold"):
+        make(tmp_path / "runs", settings={"x": [value]})
+    assert not (tmp_path / "runs").exists()
 
 
 def test_two_runs_get_separate_folders(tmp_path: Path) -> None:
