@@ -291,7 +291,7 @@ Two things differ from a player. The plugin refuses a plan when the core cannot 
 
 ## Capabilities it reports
 
-These are the capabilities the core's [adapter interface](architecture.md#capabilities) defines. The Mindustry adapter that reports them is not built yet.
+These are the capabilities the core's [adapter interface](architecture.md#capabilities) defines. The Mindustry adapter reports them, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`.
 
 | Capability | Value |
 |---|---|
