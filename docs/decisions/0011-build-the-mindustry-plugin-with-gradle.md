@@ -24,7 +24,7 @@ The wrapper pins the Gradle version and the SHA-256 of its download. A version b
 
 ## Rejected
 
-- **Java's own `javac` and `jar` tools.** One less tool to download and keep current, but we would write and look after our own build script, which would also have to fetch the pinned Mindustry code and check it. This was not tried.
+- **Java's own `javac` and `jar` tools.** One less tool to download and keep current, and the launcher already fetches the pinned server jar and checks it, so `javac` has something to compile against. In review, the plugin compiled and packed this way. The jar was not loaded in a server. But we would write and look after our own build script, where Gradle is what people who build Mindustry already use.
 
 ## Choices
 
