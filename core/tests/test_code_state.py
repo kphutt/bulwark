@@ -194,7 +194,7 @@ def _build_submodule_template(base: Path, name: str) -> Path:
 def make_submodule_repo(tmp_path: Path, name: str = "sub") -> Path:
     """A repo with one submodule. Built once per name, and every call gets its own copy."""
     if name not in _SUBMODULE_TEMPLATES:
-        base = _SUBMODULE_BASE[0] / f"t{len(_SUBMODULE_TEMPLATES)}"
+        base = _SUBMODULE_BASE[0] / f"t{len(list(_SUBMODULE_BASE[0].iterdir()))}"
         base.mkdir()
         _SUBMODULE_TEMPLATES[name] = _build_submodule_template(base, name)
     top = tmp_path / "top"
