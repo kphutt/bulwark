@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from bulwark_mindustry import server
 
@@ -138,6 +138,137 @@ def test_the_lock_is_free_again_after_a_failed_download(tmp_path: Path) -> None:
         pass
 
 
+class SpyLock:
+    """A stand-in FileLock that records each call. Each acquire gets the next scripted outcome."""
+
+    def __init__(self, outcomes: list[bool]) -> None:
+        self.outcomes = outcomes
+        self.lock_file = ""
+        self.timeouts: list[float] = []
+        self.released = 0
+
+    def __call__(self, path: Path) -> "SpyLock":
+        self.lock_file = str(path)
+        return self
+
+    def acquire(self, timeout: float) -> None:
+        self.timeouts.append(timeout)
+        if not self.outcomes.pop(0):
+            raise Timeout(self.lock_file)
+
+    def release(self) -> None:
+        self.released += 1
+
+
+def test_the_lock_and_the_partial_download_have_fixed_names(tmp_path: Path) -> None:
+    seen: list[tuple[str, bool]] = []
+
+    def fetch(url: str, dest: Path) -> None:
+        seen.append((dest.name, (tmp_path / "server-v1.jar.lock").exists()))
+        dest.write_bytes(GOOD_BYTES)
+
+    server.ensure_server_jar(
+        tmp_path, version="v1", url="https://example.test/s.jar", sha256=GOOD_SHA256, fetch=fetch
+    )
+    assert seen == [("server-v1.jar.part", True)]
+    assert server.DOWNLOAD_LOCK_SUFFIX == ".lock"
+
+
+def test_the_first_try_for_the_lock_does_not_wait_and_the_lock_is_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spy = SpyLock([True])
+    monkeypatch.setattr(server, "FileLock", spy)
+    server.ensure_server_jar(
+        tmp_path,
+        version="v1",
+        url="https://example.test/s.jar",
+        sha256=GOOD_SHA256,
+        fetch=FakeFetch(GOOD_BYTES),
+    )
+    assert spy.timeouts == [0]
+    assert spy.lock_file == str(tmp_path / "server-v1.jar.lock")
+    assert spy.released == 1
+
+
+def test_the_lock_is_released_after_a_failed_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(url: str, dest: Path) -> None:
+        raise OSError("connection reset")
+
+    spy = SpyLock([True])
+    monkeypatch.setattr(server, "FileLock", spy)
+    with pytest.raises(OSError, match="connection reset"):
+        server.ensure_server_jar(
+            tmp_path, version="v1", url="https://example.test/s.jar", sha256=GOOD_SHA256, fetch=fail
+        )
+    assert spy.released == 1
+
+
+def test_the_default_wait_is_600_seconds_and_the_error_says_it_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spy = SpyLock([False, False])
+    monkeypatch.setattr(server, "FileLock", spy)
+    fetch = FakeFetch(GOOD_BYTES)
+    with pytest.raises(server.LauncherError) as caught:
+        server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=fetch,
+        )
+    assert spy.timeouts == [0, 600]
+    assert server.DOWNLOAD_LOCK_TIMEOUT_SECONDS == 600
+    assert str(caught.value) == (
+        f"another run has held {tmp_path / 'server-v1.jar.lock'} for 600 seconds, downloading "
+        "server-v1.jar. Wait for it to finish, or stop it, then start again."
+    )
+    assert fetch.calls == []
+
+
+def test_messages_are_flushed_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    printed: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    monkeypatch.setattr(
+        server, "print", lambda *args, **kwargs: printed.append((args, kwargs)), raising=False
+    )
+    monkeypatch.setattr(server, "FileLock", SpyLock([False, True]))
+    server.ensure_server_jar(
+        tmp_path,
+        version="v1",
+        url="https://example.test/s.jar",
+        sha256=GOOD_SHA256,
+        fetch=FakeFetch(GOOD_BYTES),
+    )
+    assert printed == [
+        (("Another run is downloading server-v1.jar. Waiting for it to finish.",), {"flush": True}),
+        (
+            ("Downloading the Mindustry v1 server from https://example.test/s.jar",),
+            {"flush": True},
+        ),
+    ]
+
+
+def test_a_cached_jar_refusal_says_what_to_delete(tmp_path: Path) -> None:
+    cached = tmp_path / "server-v1.jar"
+    cached.write_bytes(b"changed")
+    actual = hashlib.sha256(b"changed").hexdigest()
+    with pytest.raises(server.ServerJarMismatchError) as caught:
+        server.ensure_server_jar(
+            tmp_path,
+            version="v1",
+            url="https://example.test/s.jar",
+            sha256=GOOD_SHA256,
+            fetch=FakeFetch(GOOD_BYTES),
+        )
+    assert str(caught.value) == (
+        f"{cached} has SHA-256 {actual}, but the pinned SHA-256 is {GOOD_SHA256}. "
+        f"Refusing to run it. Delete {cached} to download it again."
+    )
+
+
 class TwoRuns:
     """Starts a first run and a second run together, and keeps them in step with events.
 
@@ -179,13 +310,14 @@ class TwoRuns:
                 url="https://example.test/s.jar",
                 sha256=GOOD_SHA256,
                 fetch=self.fetch,
+                lock_timeout=5,
             )
         except BaseException as error:
             self.results[name] = error
 
     def go(self) -> None:
-        first = threading.Thread(target=self.run, name="first")
-        second = threading.Thread(target=self.run, name="second")
+        first = threading.Thread(target=self.run, name="first", daemon=True)
+        second = threading.Thread(target=self.run, name="second", daemon=True)
         first.start()
         assert self.first_is_downloading.wait(timeout=30)
         second.start()
@@ -250,7 +382,7 @@ def test_refuses_a_jar_that_appeared_while_waiting_if_it_does_not_match(
         except BaseException as error:
             outcome.append(error)
 
-    thread = threading.Thread(target=waiter)
+    thread = threading.Thread(target=waiter, daemon=True)
     with FileLock(tmp_path / ("server-v1.jar" + server.DOWNLOAD_LOCK_SUFFIX)):
         thread.start()
         assert waiting.wait(timeout=30)
