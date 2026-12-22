@@ -2,14 +2,14 @@
 
 A framework for AI agents that play games, starting with Mindustry.
 
-The Mindustry pack works end to end. A plugin on a headless Mindustry server lets a Python program reset a seeded game, step it, read its full state and build real blocks. The core runs an agent against it, records the run, replays the record and scores the result. A scripted baseline agent is included: on the map Maze at seed 0 it ran 9 waves before the core fell, in the one run measured. There is no language-model player yet, and no command that plays a run. You start one from Python code.
+The Mindustry pack works end to end. A plugin on a headless Mindustry server lets a Python program reset a seeded game, step it, read its units, waves, buildings and core, and build real blocks. The core runs an agent against it, records the run, replays the record and scores the result. A scripted baseline agent is included: on the map Maze at seed 0 it ran 9 waves before the core fell, in the one run measured. There is no language-model player yet, and no command that plays a run. You start one from Python code.
 
 ## What it is
 
 bulwark has two parts: a core shared by every game, and one pack per game.
 
-- The core works for any game. It asks the agent for actions, sends them to the game, records what happens and scores the result.
-- A game pack covers one game. It has a bridge that talks to the game and an adapter that connects the bridge to the core. It also has maps and game data, such as building costs.
+- The core holds no game-specific code, so it is meant to work for any game that can pause between decisions. Only Mindustry has tested it. It asks the agent for actions, sends them to the game, records what happens and scores the result.
+- A game pack covers one game. It has a bridge that talks to the game and an adapter that connects the bridge to the core. It can also hold maps and game data, such as building costs. The Mindustry pack has neither yet, and loads the game's built-in maps by name.
 
 The first pack is for Mindustry, Anuke's open-source tower-defense and factory game. A small plugin runs on a Mindustry server with no graphics, called a headless server. Whenever the agent asks, it returns the game's state: units, enemy waves, buildings, resources and the health of the base the agent defends. It also applies the agent's commands: place, remove and rotate a block. A Python adapter talks to the plugin over a local socket. The [protocol reference](games/mindustry/protocol.md) lists every message.
 
@@ -29,7 +29,7 @@ Not built yet: a language-model player, a command that plays a run, the map grid
 
 ## Is this for you?
 
-- You want an agent that plays from the game's full state, such as every unit, wave and building, instead of screen pixels.
+- You want an agent that plays from game data, such as every unit, wave and building, instead of screen pixels.
 - You want to add another game later. The core is written to be reused, but only the Mindustry pack exists, so how well it carries over is untested.
 - You want to study how an agent defends against Mindustry's enemy waves, with every run recorded and replayable.
 

@@ -237,7 +237,7 @@ The result names the better run, and what decided it: the outcome, a score by na
 
 ## Related
 
-- [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's planned bridge.
+- [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's bridge.
 - [Decision 0002](../decisions/0002-build-a-generic-core-with-per-game-packs.md) records why bulwark is split this way.
 - [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records where each Python project file lives and how the run loop finds an adapter.
 - [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) records the files each run writes under `runs/`: the run record, the event log, and their formats.
