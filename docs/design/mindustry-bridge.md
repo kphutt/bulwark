@@ -4,9 +4,9 @@ status: active
 created: 2026-11-10
 ---
 
-# Mindustry bridge: the plan
+# Mindustry bridge
 
-This is the planned bridge for the Mindustry game pack. So far the socket, its threads, the `hello` message, the time control behind `step`, `reset` and its seeding, the first part of `observe` and real construction through `place` are built, as the [protocol reference](../../games/mindustry/protocol.md) describes. The rest is a plan. Where this doc says "the bridge does" about a part that is not built, read "the bridge is planned to do".
+This is the bridge for the Mindustry game pack. The plugin and the Python adapter are built, and the [protocol reference](../../games/mindustry/protocol.md) describes every message the plugin answers. Two parts of the observation are still a plan: the enemy paths and the map grid. [Observation contents](#observation-contents) covers both.
 
 ## What the bridge is for
 
@@ -217,7 +217,7 @@ The integration tests in `test_history_integration.py` each start a server of th
 
 - Each message is a 4-byte, big-endian length prefix, then a JSON body in UTF-8.
 - Requests and replies pair one to one, in order.
-- An observation can include an optional compact map grid. It sends the tile map as one packed array instead of one JSON object per tile.
+- The map grid is planned, as an optional, compact part of an observation. It will send the tile map as one packed array instead of one JSON object per tile.
 
 The [protocol reference](../../games/mindustry/protocol.md) is the wire contract: the framing, the request and reply envelope, the error reply, and a section for each message.
 
@@ -291,7 +291,7 @@ Two things differ from a player. The plugin refuses a plan when the core cannot 
 
 ## Capabilities it reports
 
-These are the capabilities the core's [adapter interface](architecture.md#capabilities) defines. The Mindustry adapter that reports them is not built yet.
+These are the capabilities the core's [adapter interface](architecture.md#capabilities) defines. The Mindustry adapter reports them, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`.
 
 | Capability | Value |
 |---|---|
