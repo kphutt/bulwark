@@ -97,6 +97,15 @@ def test_record_settings_are_a_deep_copy(tmp_path: Path) -> None:
     assert record.settings == {"agent": {"tags": ["a"]}}
 
 
+def test_settings_too_deep_to_copy_are_refused_with_the_whole_message(tmp_path: Path) -> None:
+    deep: Any = []
+    for _ in range(100_000):
+        deep = [deep]
+    with pytest.raises(RunRecordError) as caught:
+        make(tmp_path, settings={"x": deep})
+    assert str(caught.value) == "settings nest too deeply, or hold themselves"
+
+
 def test_two_runs_get_separate_folders(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
     a, _ = make(runs, run="20261128-213455-aaaaaa", seed=1)
