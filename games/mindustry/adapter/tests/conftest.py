@@ -85,22 +85,44 @@ class RunningServer:
     """The server's log lines so far, with their ANSI escape sequences taken out."""
 
 
+MAX_PORT_TRIES = 50
+
+
+def _claim(kind: int, port: int) -> socket.socket:
+    """Bind a socket on all interfaces, as the server does, and return it.
+
+    On Windows the socket is exclusive, so a port held on any one address counts as taken. Without
+    that, Windows lets a bind on all interfaces sit beside a bind on one address.
+    """
+    sock = socket.socket(socket.AF_INET, kind)
+    try:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        sock.bind(("", port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
 def free_game_port() -> int:
     """Return a port that is free for both TCP and UDP, which Mindustry's game port uses.
 
-    The OS picks a TCP port, and the helper checks the same UDP port is free too. The port is
-    released before the server binds it, so a rare race remains, as with any pick-then-bind.
+    The server opens its game port on all interfaces, so the check binds on all interfaces too: a
+    port held on any address, by another test run or any other program, counts as taken. The OS
+    picks a TCP port, and the helper checks the same UDP port is free too. The port is released
+    before the server binds it, so a rare race remains, as with any pick-then-bind.
     """
-    while True:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
-            tcp.bind(("127.0.0.1", 0))
-            port: int = tcp.getsockname()[1]
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-                    udp.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
+    for _ in range(MAX_PORT_TRIES):
+        try:
+            with _claim(socket.SOCK_STREAM, 0) as tcp:
+                port: int = tcp.getsockname()[1]
+                _claim(socket.SOCK_DGRAM, port).close()
+        except OSError:
+            continue
+        return port
+    raise OSError(f"no port free for both TCP and UDP after {MAX_PORT_TRIES} tries")
 
 
 def _wait_for_listening(process: subprocess.Popen[str], log: list[str]) -> tuple[str, int]:
@@ -134,7 +156,7 @@ def _stop(process: subprocess.Popen[str]) -> None:
 
 
 @contextlib.contextmanager
-def start_server(plugin_jar: Path, server_dir: Path = server.SERVER_DIR) -> Iterator[RunningServer]:
+def start_server(plugin_jar: Path, server_dir: Path) -> Iterator[RunningServer]:
     """Start a server through the launcher, in `server_dir`, with the plugin jar the session built,
     on ports the OS picks, and stop it on exit.
 
@@ -186,10 +208,34 @@ def plugin_jar(tmp_path_factory: pytest.TempPathFactory) -> Path:
         pytest.fail(f"the launcher could not build the plugin: {error}")
 
 
+def new_server_folder(parent: Path) -> Path:
+    """Make a folder of the test's own under `parent`, with its own copy of the server jar, and
+    return it.
+
+    The jar is fetched into the launcher's folder, if it is not there yet, and copied from there,
+    so it is downloaded at most once. A server that runs in the new folder keeps its config, saves,
+    logs and plugin jar there, so no other server, in this session or another, writes to them.
+    """
+    server_dir = parent / "server"
+    server_dir.mkdir(parents=True)
+    try:
+        jar = server.ensure_server_jar(server.SERVER_DIR)
+    except server.LauncherError as error:
+        pytest.fail(f"the launcher could not get the server jar: {error}")
+    shutil.copyfile(jar, server_dir / jar.name)
+    return server_dir
+
+
 @pytest.fixture(scope="session")
-def mindustry_server(plugin_jar: Path) -> Iterator[RunningServer]:
-    """One server for the whole test session."""
-    with start_server(plugin_jar) as running:
+def mindustry_server(
+    plugin_jar: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[RunningServer]:
+    """One server for the whole test session, in a folder of the session's own.
+
+    It does not use the launcher's `games/mindustry/server/` folder, so a second session started
+    in the same checkout does not share its config, saves or plugin jar.
+    """
+    with start_server(plugin_jar, new_server_folder(tmp_path_factory.mktemp("session"))) as running:
         yield running
 
 
@@ -198,17 +244,9 @@ def fresh_server(tmp_path: Path, plugin_jar: Path) -> Iterator[RunningServer]:
     """A server of the test's own, which has run nothing before the test.
 
     It runs in a folder of its own, so it does not overwrite the plugin jar or the settings of the
-    session's server while that one runs. The server jar is fetched into the launcher's folder, if
-    it is not there yet, and copied from there, so it is downloaded at most once.
+    session's server while that one runs.
     """
-    server_dir = tmp_path / "server"
-    server_dir.mkdir()
-    try:
-        jar = server.ensure_server_jar(server.SERVER_DIR)
-    except server.LauncherError as error:
-        pytest.fail(f"the launcher could not get the server jar: {error}")
-    shutil.copyfile(jar, server_dir / jar.name)
-    with start_server(plugin_jar, server_dir) as running:
+    with start_server(plugin_jar, new_server_folder(tmp_path)) as running:
         yield running
 
 
