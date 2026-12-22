@@ -77,6 +77,7 @@ final class Observation {
         result.put("core", core == null ? Json.NULL : core(core));
         result.put("buildings", buildings());
         result.put("units", units());
+        result.put("episode", Episode.current());
         return result;
     }
 

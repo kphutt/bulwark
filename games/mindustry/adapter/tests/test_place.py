@@ -71,26 +71,26 @@ def sent_request(plugin: socket.socket) -> Any:
     return json.loads(plugin.recv(framing.decode_prefix(prefix)))
 
 
-def test_place_sends_all_four_params_in_order(pair: tuple[BridgeClient, socket.socket]) -> None:
+def test_place_sends_all_five_params_in_order(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     reply = {"jsonrpc": "2.0", "id": 0, "result": {"accepted": True}}
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
-    assert bridge.place("conveyor", 12, 34, 3) == PlaceResult(accepted=True, reason=None)
+    assert bridge.place("conveyor", 12, 34, 3, 5) == PlaceResult(accepted=True, reason=None)
     request = sent_request(plugin)
     assert request == {
         "jsonrpc": "2.0",
         "id": 0,
         "method": "place",
-        "params": {"block": "conveyor", "x": 12, "y": 34, "rotation": 3},
+        "params": {"block": "conveyor", "x": 12, "y": 34, "rotation": 3, "episode": 5},
     }
-    assert list(request["params"]) == ["block", "x", "y", "rotation"]
+    assert list(request["params"]) == ["block", "x", "y", "rotation", "episode"]
 
 
 def test_place_returns_a_refusal_without_raising(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     reply = {"jsonrpc": "2.0", "id": 0, "result": REFUSED}
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
-    result = bridge.place("duo", 1, 2, 0)
+    result = bridge.place("duo", 1, 2, 0, 5)
     assert not result.accepted
     assert result.reason == REFUSED["reason"]
 
@@ -101,7 +101,7 @@ def test_place_raises_remote_error_for_bad_params(pair: tuple[BridgeClient, sock
     reply = {"jsonrpc": "2.0", "id": 0, "error": error}
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
     with pytest.raises(client.RemoteError) as caught:
-        bridge.place("dou", 1, 2, 0)
+        bridge.place("dou", 1, 2, 0, 5)
     assert caught.value.code == envelope.INVALID_PARAMS
 
 
@@ -110,7 +110,7 @@ def test_place_refuses_a_malformed_result(pair: tuple[BridgeClient, socket.socke
     reply = {"jsonrpc": "2.0", "id": 0, "result": {"accepted": False}}
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
     with pytest.raises(envelope.ProtocolError, match="members accepted, reason"):
-        bridge.place("duo", 1, 2, 0)
+        bridge.place("duo", 1, 2, 0, 5)
 
 
 def test_the_plugin_and_adapter_agree_on_the_largest_coordinate() -> None:
@@ -118,3 +118,25 @@ def test_the_plugin_and_adapter_agree_on_the_largest_coordinate() -> None:
     # shorts.
     assert java_constant("Construction.java", "MAX_COORDINATE") == "Short.MAX_VALUE"
     assert client.MAX_COORDINATE == 2**15 - 1
+
+
+def test_place_sends_the_episode_the_client_last_read(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    bridge.episode = 9
+    reply = {"jsonrpc": "2.0", "id": 0, "result": {"accepted": True}}
+    plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
+    bridge.place("duo", 1, 2, 0)
+    assert sent_request(plugin)["params"]["episode"] == 9
+
+
+def test_place_with_no_episode_known_and_none_given_raises_before_sending(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    with pytest.raises(ValueError, match="give an episode"):
+        bridge.place("duo", 1, 2, 0)
+    plugin.setblocking(False)
+    with pytest.raises(BlockingIOError):
+        plugin.recv(4)

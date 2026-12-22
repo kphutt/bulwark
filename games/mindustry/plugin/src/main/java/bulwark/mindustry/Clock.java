@@ -128,6 +128,7 @@ final class Clock implements ApplicationListener {
         Core.graphics = new FixedStepGraphics(Core.graphics);
         Events.on(ResetEvent.class, event -> onReset());
         Events.on(GameOverEvent.class, this::onGameOver);
+        Episode.install();
         keepMapAfterGameOver();
         // Arc fires handlers in the order they were added, so this one runs after those that
         // Mindustry added at start-up, such as ServerControl's auto-pause.

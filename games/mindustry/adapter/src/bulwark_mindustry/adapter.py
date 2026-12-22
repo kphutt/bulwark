@@ -30,12 +30,21 @@ block's name or a tile out of range, and the adapter passes its message on as th
 action was refused.
 
 An episode ends when a step reply says the game is over, when the plugin says the map ended or
-went (the `-32001` and `-32000` errors), or when the game's tick is lower than the adapter
-expects. The plugin stops a step at the tick the game ends in, so a lost or won game ends the
-episode in that step, and it keeps the map loaded after a game over until the next reset. The tick
-check finds a map change between two calls, such as the server's console loading a map, which
-starts again at tick 0. It cannot see a map change in an episode that has not stepped yet, since its
-tick is still 0.
+went (the `-32001` and `-32000` errors), when an observation carries another `episode` than the
+reset's, or when the game's tick is lower than the adapter expects. The plugin stops a step at the
+tick the game ends in, so a lost or won game ends the episode in that step, and it keeps the map
+loaded after a game over until the next reset.
+
+The plugin counts map loads, and `place`, `remove` and `rotate` carry the episode the reset
+returned. The plugin refuses one sent after another map loaded, with the map-ended error, and
+checks that on the game thread, in the same turn as the action. So `act` makes one bridge call for
+each action, with no observe before it. The tick check and the observation's episode find a map
+change between other calls, such as the server's console loading a map, which starts again at
+tick 0.
+
+The adapter hands out an observation without its `episode`. The count says how many maps the
+server loaded before, so it would make two runs of one seed differ on a server that ran something
+first.
 
 A step that ends the episode in a game over carries the outcome and the final observation, which
 the adapter reads with one more observe while the map is still loaded. The outcome is a win when
@@ -188,10 +197,11 @@ def split_steps(count: int, limit: int) -> Iterator[int]:
 
 
 def encode_observation(result: Any) -> bytes:
-    """Return an observe result as the adapter hands it out: compact UTF-8 JSON."""
-    return json.dumps(result, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode(
-        "utf-8"
-    )
+    """Return an observe result as the adapter hands it out: compact UTF-8 JSON, no `episode`."""
+    handed_out = {name: value for name, value in result.items() if name != "episode"}
+    return json.dumps(
+        handed_out, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
 
 
 class MindustryAdapter:
@@ -229,6 +239,8 @@ class MindustryAdapter:
         self._bridge = bridge
         self._tick: int | None = None
         """The tick the episode is at, as the adapter last saw it. None when there is no episode."""
+        self._episode: int | None = None
+        """The plugin's episode number from the reset. None when there is no episode."""
         self._team: str | None = None
         """The agent's team, from the reset's observation. A winner of this team is a win."""
 
@@ -244,11 +256,12 @@ class MindustryAdapter:
 
         A map, seed or setting the plugin refuses raises client.RemoteError.
         """
-        self._tick = None
+        self._end()
         params = {"map": map, "seed": seed, "settings": dict(settings)}
         result = self._bridge.call("reset", params)
         parsed = client.parse_reset_result(result)
         self._tick = parsed.observation.tick
+        self._episode = parsed.observation.episode
         self._team = parsed.observation.team
         return ResetResult(
             settings=parsed.settings, observation=encode_observation(result["observation"])
@@ -257,18 +270,25 @@ class MindustryAdapter:
     def observe(self) -> bytes:
         expected = self._episode_tick()
         result = self._call_or_end("observe")
-        tick = client.parse_observation(result).tick
-        self._check_tick(tick, expected)
+        parsed = client.parse_observation(result)
+        if parsed.episode != self._episode:
+            self._end()
+            raise EpisodeEndedError(
+                f"the game is in episode {parsed.episode}, not the reset's episode "
+                f"{self._episode}, so another map has loaded"
+            )
+        self._check_tick(parsed.tick, expected)
         return encode_observation(result)
 
     def act(self, actions: Sequence[bytes]) -> list[ActionResult]:
-        """Send each action in order. Before it sends any, it observes once to check the episode.
+        """Send each action in order, one bridge call each, and say what the game did with each.
 
-        The check is the only way to see that the server changed maps since the last call, since
-        the plugin's replies to place, remove and rotate say nothing of the map.
+        Each call carries the episode, and the plugin refuses it if another map has loaded since
+        the reset. That ends the episode, and raises EpisodeEndedError, with no later action sent.
+        With no episode running, it raises that error without any call.
         """
         decoded = [decode_action(action) for action in actions]
-        self.observe()
+        self._episode_tick()
         return [self._send(command) for command in decoded]
 
     def step(self, count: int) -> StepResult:
@@ -311,8 +331,13 @@ class MindustryAdapter:
         except EpisodeEndedError:
             final = None
         finally:
-            self._tick = None
+            self._end()
         return StepResult(ended=True, observation=final, outcome=outcome)
+
+    def _end(self) -> None:
+        """Leave no episode running."""
+        self._tick = None
+        self._episode = None
 
     def _episode_tick(self) -> int:
         if self._tick is None:
@@ -325,7 +350,7 @@ class MindustryAdapter:
         A higher tick only means something else stepped the same map, such as another connection.
         """
         if tick < expected:
-            self._tick = None
+            self._end()
             raise EpisodeEndedError(
                 f"the game is at tick {tick}, before the episode's tick {expected}, so another "
                 "map has loaded"
@@ -342,20 +367,20 @@ class MindustryAdapter:
             return self._bridge.call(method, params)
         except client.RemoteError as error:
             if error.code in _ENDED_CODES:
-                self._tick = None
+                self._end()
                 raise EpisodeEndedError(error.message) from error
             if method == "step":
-                self._tick = None
+                self._end()
             raise
         except BaseException:
-            self._tick = None
+            self._end()
             raise
 
     def _send(self, command: Command | ActionResult) -> ActionResult:
         if isinstance(command, ActionResult):
             return command
         try:
-            result = self._call_or_end(command.method, command.params)
+            result = self._call_or_end(command.method, {**command.params, "episode": self._episode})
         except client.RemoteError as error:
             if error.code == envelope.INVALID_PARAMS:
                 return _refuse(error.message)
