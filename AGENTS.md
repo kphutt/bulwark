@@ -12,7 +12,7 @@ This guide explains how people and coding agents set up, check and change this r
 
 | Path | What it holds |
 |---|---|
-| `core/` | The game-agnostic core, the Python package `bulwark_core`: run loop, adapter interface, run records, event log, scoring, storage. Only its skeleton exists so far |
+| `core/` | The game-agnostic core, the Python package `bulwark_core`: run loop, adapter interface, run records, event log, replay, scoring |
 | `games/` | One folder per game pack |
 | `games/mindustry/` | The Mindustry pack: the server plugin in `plugin/`, the Python package `bulwark_mindustry` in `adapter/`, and later its maps and game knowledge |
 | `docs/design/` | Design docs. Each says which parts are built and which are still a plan |
@@ -77,6 +77,14 @@ A test that starts a real server carries the pytest mark `integration`. The root
 ```sh
 mise exec -- uv run python -m pytest -m integration
 ```
+
+The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the Mindustry adapter at a time. Push the branch first, then name the file without `.py`:
+
+```sh
+gh workflow run mutation.yml --ref <branch> -f module=server
+```
+
+The branch must contain `.github/workflows/mutation.yml`. The run is started by hand and is not a required check.
 
 ## Conventions
 

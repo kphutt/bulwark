@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Architecture: the core and the game packs
 
-This is the plan for how bulwark is split. Most of it is not built yet: so far the run records, the event log, the adapter interface, the adapter lookup, the agent interface, the run loop, replay and scoring are. The aim is one clear line between what every game can reuse and what belongs to a single game.
+This is the plan for how bulwark is split. Built so far: the run records, the event log, the adapter interface, the adapter lookup, the agent interface, the run loop, replay, scoring and the first pack, for Mindustry. The game knowledge is not built yet, and there is no second pack to test the split. The aim is one clear line between what every game can reuse and what belongs to a single game.
 
 ## The split
 
@@ -173,7 +173,7 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `agent` | The agent's configuration, as the `Recording` gives it |
 | `loop` | `steps_per_decision` and `max_steps` |
 
-The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter whose type is not exactly the class the lookup found. A subclass is refused too, since it can run code from another distribution than the one the record would name. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The caller supplies the rest of the record: the core's distribution, the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
+The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter whose type is not exactly the class the lookup found. A subclass is refused too, since it can run code from another distribution than the one the record would name. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The record's `core` is the installed `bulwark-core`, unless the caller passes another. The caller supplies the rest of the record: the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
 
 ### Replaying a run
 
@@ -237,7 +237,7 @@ The result names the better run, and what decided it: the outcome, a score by na
 
 ## Related
 
-- [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's planned bridge.
+- [Mindustry bridge](mindustry-bridge.md) describes the Mindustry pack's bridge.
 - [Decision 0002](../decisions/0002-build-a-generic-core-with-per-game-packs.md) records why bulwark is split this way.
 - [Decision 0003](../decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) records where each Python project file lives and how the run loop finds an adapter.
 - [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) records the files each run writes under `runs/`: the run record, the event log, and their formats.

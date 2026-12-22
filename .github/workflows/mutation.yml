@@ -1,0 +1,70 @@
+name: mutation
+
+# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the Mindustry
+# adapter, on GitHub's runner instead of a contributor's machine. Started by hand, on the branch
+# to test, which must have every change committed and pushed:
+#
+#     gh workflow run mutation.yml --ref <branch> -f module=server
+#
+# It is not a required check. The run fails when a mutant survives, when nothing was mutated, or
+# when the tests fail with no mutant, because mutate.py exits 1 on each.
+on:
+  workflow_dispatch:
+    inputs:
+      module:
+        description: "Module in games/mindustry/adapter/src/bulwark_mindustry, without .py"
+        required: true
+        type: choice
+        # GitHub refuses a name that is not listed. Add a new module here.
+        options:
+          - adapter
+          - agents
+          - benchmark
+          - client
+          - envelope
+          - framing
+          - maps
+          - repeat
+          - scoring
+          - server
+
+permissions:
+  contents: read
+
+concurrency:
+  # A repeat for the same module on the same branch cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.module }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04
+    # Longer than mutate.py's own limit of 60 minutes, so mutate.py stops first and prints its
+    # counts so far.
+    timeout-minutes: 75
+    steps:
+      # Full history, because mutate.py mutates only the lines changed since origin/main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Dependabot does not track this pin. Keep it the same as in .pre-commit-config.yaml.
+      - name: Install uv (wheels only)
+        run: python -m pip install --only-binary ":all:" uv==0.13.14
+
+      - name: Install the workspace from the lock file
+        run: uv sync --locked --all-packages
+
+      - name: Mutate the changed lines
+        env:
+          MODULE: ${{ inputs.module }}
+        run: >-
+          python scripts/mutation/mutate.py
+          "games/mindustry/adapter/src/bulwark_mindustry/${MODULE}.py"
+          --tests games/mindustry/adapter/tests
+          --python .venv/bin/python

@@ -21,7 +21,7 @@ from pathlib import Path
 from bulwark_core.adapter import ActionResult, Adapter, EpisodeEndedError, Outcome, Seeded
 from bulwark_core.events import Entry, read_events
 from bulwark_core.lookup import FoundAdapter
-from bulwark_core.runs import Distribution, read_run
+from bulwark_core.runs import Distribution, installed_core, read_run
 
 __all__ = ["Mismatch", "Replay", "ReplayError", "replay_run"]
 
@@ -57,14 +57,16 @@ class Replay:
 
 
 def replay_run(
-    adapter: Adapter, folder: Path, *, found: FoundAdapter, core: Distribution
+    adapter: Adapter, folder: Path, *, found: FoundAdapter, core: Distribution | None = None
 ) -> Replay:
     """Replay the run in `folder` through `adapter`, and return the first mismatch, if any.
 
-    `found` and `core` say what is installed. As decision 0004 sets for a repeat, the record's
+    `found` and `core` say what is installed. `core` defaults to the installed `bulwark-core`,
+    read when `replay_run` is called. As decision 0004 sets for a repeat, the record's
     game, pack and core must match them, and the adapter's type must be exactly the class found.
     Raises ReplayError, before `reset`, when they do not, or when the run cannot be replayed.
     """
+    core = installed_core() if core is None else core
     record = read_run(folder)
     log = read_events(folder)
     if type(adapter) is not found.adapter_class:

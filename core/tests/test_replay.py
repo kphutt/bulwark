@@ -1,7 +1,10 @@
 """Tests for replaying a recorded run, on a fake game the loop records first."""
 
+import importlib.metadata
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,7 +22,7 @@ from bulwark_core.events import EventLogWriter, Score, read_events
 from bulwark_core.lookup import FoundAdapter
 from bulwark_core.loop import LoopSettings, Recording, run_episode
 from bulwark_core.replay import Mismatch, Replay, ReplayError, replay_run
-from bulwark_core.runs import Distribution, start_run
+from bulwark_core.runs import RECORD_FILE, Distribution, installed_core, start_run
 from bulwark_core.scoring import Direction, ScoreSpec
 
 RUN = "20261129-120000-abc123"
@@ -480,3 +483,59 @@ def test_a_run_stopped_partway_whose_replay_ended_is_still_a_mismatch(tmp_path: 
     assert replay(folder, Game(ends_at=20)).mismatch == Mismatch(
         9, "end", "the replay's episode ended, and the log's run was stopped"
     )
+
+
+# ---- the core defaults to the installed distribution ----
+
+
+def record_without_core(tmp_path: Path) -> Path:
+    episode = run_episode(
+        Game(),
+        Agent(),
+        scorer=Steps(),
+        map="map-a",
+        seed=7,
+        settings={"speed": 2},
+        loop=LoopSettings(steps_per_decision=10),
+        record=Recording(runs_dir=tmp_path / "runs", found=FOUND, commit=COMMIT, diff=b"", run=RUN),
+    )
+    assert episode.folder is not None
+    return episode.folder
+
+
+def test_a_recording_with_no_core_writes_the_installed_core(tmp_path: Path) -> None:
+    folder = record_without_core(tmp_path)
+    core = json.loads((folder / RECORD_FILE).read_text(encoding="utf-8"))["core"]
+    assert core == {
+        "name": "bulwark-core",
+        "version": importlib.metadata.version("bulwark-core"),
+    }
+
+
+def test_a_replay_with_no_core_matches_a_run_recorded_with_no_core(tmp_path: Path) -> None:
+    folder = record_without_core(tmp_path)
+    assert replay_run(Game(), folder, found=FOUND).matches
+
+
+def test_a_replay_with_no_core_refuses_a_run_of_another_core_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = record(tmp_path, Game())
+    other = SimpleNamespace(version="0.0.1", metadata={"Name": "bulwark-core"})
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: other)
+    with pytest.raises(ReplayError, match="this checkout has"):
+        replay_run(Game(), folder, found=FOUND)
+
+
+def test_the_installed_core_is_read_each_time_it_is_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = SimpleNamespace(version="9.9.9", metadata={"Name": "bulwark-core"})
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: fake)
+    assert installed_core() == Distribution("bulwark-core", "9.9.9")
+    folder = record_without_core(tmp_path)
+    assert json.loads((folder / RECORD_FILE).read_text(encoding="utf-8"))["core"] == {
+        "name": "bulwark-core",
+        "version": "9.9.9",
+    }
+    assert replay_run(Game(), folder, found=FOUND).matches
