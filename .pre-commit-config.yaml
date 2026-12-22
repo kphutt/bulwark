@@ -159,7 +159,7 @@ repos:
         stages: [pre-push]
       # The kit's tests for the script above, copied with it from the same kit commit. They take
       # about 68 s on Windows, so they run at push only, never in the commit-stage pytest hook.
-      # The default pytest testpaths leave `scripts/` out, so only this hook collects them.
+      # The default pytest testpaths hold `scripts/tests` but not this file, so only this hook collects it.
       - id: backlog-check-tests
         name: backlog check tests
         entry: uv run --frozen python -m pytest -q scripts/test_check_backlog.py

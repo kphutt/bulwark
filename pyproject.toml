@@ -65,6 +65,7 @@ files = [
     "games/mindustry/adapter/src",
     "games/mindustry/adapter/tests",
     "scripts/python_checks.py",
+    "scripts/tests",
 ]
 # Every member's tests sit in a folder named tests, so mypy must not read them as one package.
 explicit_package_bases = true

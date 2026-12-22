@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import runpy
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -169,3 +170,15 @@ def test_main_rejects_bad_arguments_without_running_anything(
     assert checks.main(argv) == 2
     assert fake.calls == []
     assert "usage:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("mode", "codes"), [("core-alone", [4]), ("audit", [0, 4])])
+def test_script_exits_with_the_code_of_the_failed_command(
+    monkeypatch: pytest.MonkeyPatch, mode: str, codes: list[int]
+) -> None:
+    monkeypatch.setattr(subprocess, "run", FakeRun(codes))
+    monkeypatch.setattr("shutil.which", lambda _: "UV")
+    monkeypatch.setattr("sys.argv", [str(SCRIPT), mode])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert stopped.value.code == 4
