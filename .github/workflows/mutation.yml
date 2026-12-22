@@ -1,39 +1,47 @@
 name: mutation
 
-# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the Mindustry
-# adapter, on GitHub's runner instead of a contributor's machine. Started by hand, on the branch
-# to test, which must have every change committed and pushed:
+# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the core or
+# the Mindustry adapter, on GitHub's runner instead of a contributor's machine. Started by hand,
+# on the branch to test, which must have every change committed and pushed:
 #
-#     gh workflow run mutation.yml --ref <branch> -f module=server
+#     gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
 #
 # It is not a required check. The run fails when a mutant survives, when nothing was mutated, or
 # when the tests fail with no mutant, because mutate.py exits 1 on each.
 on:
   workflow_dispatch:
     inputs:
-      module:
-        description: "Module in games/mindustry/adapter/src/bulwark_mindustry, without .py"
+      file:
+        description: "Changed Python file to mutate"
         required: true
         type: choice
-        # GitHub refuses a name that is not listed. Add a new module here.
+        # GitHub refuses a path that is not listed. Add a new file here.
         options:
-          - adapter
-          - agents
-          - benchmark
-          - client
-          - envelope
-          - framing
-          - maps
-          - repeat
-          - scoring
-          - server
+          - core/src/bulwark_core/adapter.py
+          - core/src/bulwark_core/code_state.py
+          - core/src/bulwark_core/events.py
+          - core/src/bulwark_core/lookup.py
+          - core/src/bulwark_core/loop.py
+          - core/src/bulwark_core/replay.py
+          - core/src/bulwark_core/runs.py
+          - core/src/bulwark_core/scoring.py
+          - games/mindustry/adapter/src/bulwark_mindustry/adapter.py
+          - games/mindustry/adapter/src/bulwark_mindustry/agents.py
+          - games/mindustry/adapter/src/bulwark_mindustry/benchmark.py
+          - games/mindustry/adapter/src/bulwark_mindustry/client.py
+          - games/mindustry/adapter/src/bulwark_mindustry/envelope.py
+          - games/mindustry/adapter/src/bulwark_mindustry/framing.py
+          - games/mindustry/adapter/src/bulwark_mindustry/maps.py
+          - games/mindustry/adapter/src/bulwark_mindustry/repeat.py
+          - games/mindustry/adapter/src/bulwark_mindustry/scoring.py
+          - games/mindustry/adapter/src/bulwark_mindustry/server.py
 
 permissions:
   contents: read
 
 concurrency:
-  # A repeat for the same module on the same branch cancels the older run.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.module }}
+  # A repeat for the same file on the same branch cancels the older run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.file }}
   cancel-in-progress: true
 
 jobs:
@@ -62,9 +70,10 @@ jobs:
 
       - name: Mutate the changed lines
         env:
-          MODULE: ${{ inputs.module }}
+          FILE: ${{ inputs.file }}
+        # The tests are in the same workspace member as the file: core/src/... has core/tests.
         run: >-
           python scripts/mutation/mutate.py
-          "games/mindustry/adapter/src/bulwark_mindustry/${MODULE}.py"
-          --tests games/mindustry/adapter/tests
+          "${FILE}"
+          --tests "${FILE%%/src/*}/tests"
           --python .venv/bin/python
