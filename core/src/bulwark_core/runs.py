@@ -13,7 +13,7 @@ import os
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -110,10 +110,6 @@ def start_run(
     """
     if not isinstance(settings, Mapping):
         raise RunRecordError("settings must be an object")
-    try:
-        own_settings = copy.deepcopy(dict(settings))
-    except RecursionError:
-        raise RunRecordError("settings nest too deeply, or hold themselves") from None
     diff_ref = DiffRef(DIFF_FILE, hashlib.sha256(diff).hexdigest()) if diff else None
     record = RunRecord(
         run=run,
@@ -122,10 +118,14 @@ def start_run(
         core=core,
         map=map,
         seed=seed,
-        settings=own_settings,
+        settings=dict(settings),
         code=CodeRef(commit=commit, diff=diff_ref),
     )
-    text = _encode(record)  # validates the record
+    text = _encode(record)  # validates the record, as passed
+    try:
+        record = replace(record, settings=copy.deepcopy(record.settings))
+    except RecursionError:
+        raise RunRecordError("settings nest too deeply, or hold themselves") from None
     runs_dir.mkdir(parents=True, exist_ok=True)
     folder = runs_dir / run
     try:

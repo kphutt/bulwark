@@ -3,8 +3,10 @@
 import hashlib
 import json
 import re
+import threading
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -98,12 +100,27 @@ def test_record_settings_are_a_deep_copy(tmp_path: Path) -> None:
 
 
 def test_settings_too_deep_to_copy_are_refused_with_the_whole_message(tmp_path: Path) -> None:
+    # 700 levels pass the JSON check but are too deep for `copy.deepcopy`.
     deep: Any = []
-    for _ in range(100_000):
+    for _ in range(700):
         deep = [deep]
     with pytest.raises(RunRecordError) as caught:
-        make(tmp_path, settings={"x": deep})
+        make(tmp_path / "runs", settings={"x": deep})
     assert str(caught.value) == "settings nest too deeply, or hold themselves"
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [threading.Lock(), MappingProxyType({}), (n for n in [1])],
+    ids=["lock", "mappingproxy", "generator"],
+)
+def test_uncopyable_nested_settings_are_refused_and_leave_no_folder(
+    tmp_path: Path, value: Any
+) -> None:
+    with pytest.raises(RunRecordError, match="which JSON cannot hold"):
+        make(tmp_path / "runs", settings={"x": [value]})
+    assert not (tmp_path / "runs").exists()
 
 
 def test_two_runs_get_separate_folders(tmp_path: Path) -> None:
