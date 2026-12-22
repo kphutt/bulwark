@@ -33,9 +33,10 @@ def git(repo: Path, *args: str, check: bool = True) -> bytes:
     return done.stdout
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The plain repo, built once per session. Tests never get this folder, only a copy."""
+    root = tmp_path_factory.mktemp("repo_template") / "repo"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
     git(root, "config", "core.autocrlf", "false")
@@ -45,6 +46,13 @@ def repo(tmp_path: Path) -> Path:
     (root / ".gitignore").write_bytes(b"runs/\n")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+@pytest.fixture
+def repo(_repo_template: Path, tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    shutil.copytree(_repo_template, root)
     return root
 
 
@@ -158,18 +166,39 @@ def test_missing_git_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         capture_code_state(tmp_path)
 
 
-def make_submodule_repo(tmp_path: Path, name: str = "sub") -> Path:
-    inner = tmp_path / "inner"
+_SUBMODULE_TEMPLATES: dict[str, Path] = {}
+_SUBMODULE_BASE: list[Path] = []
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _submodule_template_folder(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Gives `make_submodule_repo` a session folder to build its templates in."""
+    _SUBMODULE_BASE[:] = [tmp_path_factory.mktemp("submodule_templates")]
+
+
+def _build_submodule_template(base: Path, name: str) -> Path:
+    inner = base / "inner"
     inner.mkdir()
     git(inner, "init", "-q", "-b", "main")
     (inner / "f.txt").write_bytes(b"one\n")
     git(inner, "add", "-A")
     git(inner, "commit", "-q", "-m", "inner")
-    top = tmp_path / "top"
+    top = base / "top"
     top.mkdir()
     git(top, "init", "-q", "-b", "main")
     git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), name)
     git(top, "commit", "-q", "-m", "top")
+    return top
+
+
+def make_submodule_repo(tmp_path: Path, name: str = "sub") -> Path:
+    """A repo with one submodule. Built once per name, and every call gets its own copy."""
+    if name not in _SUBMODULE_TEMPLATES:
+        base = _SUBMODULE_BASE[0] / f"t{len(list(_SUBMODULE_BASE[0].iterdir()))}"
+        base.mkdir()
+        _SUBMODULE_TEMPLATES[name] = _build_submodule_template(base, name)
+    top = tmp_path / "top"
+    shutil.copytree(_SUBMODULE_TEMPLATES[name], top)
     return top
 
 
