@@ -1,5 +1,6 @@
 """Tests for the core run loop and the agent interface, on a fake adapter and a fake agent."""
 
+import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -48,11 +49,15 @@ class FakeGame:
         outcome: Outcome | None = Outcome.WIN,
         final: bool = True,
         can_pause: bool = True,
+        fixed_step: bool = True,
+        seeded: Seeded = Seeded.YES,
     ) -> None:
         self.ends_at = ends_at
         self.outcome = outcome
         self.final = final
         self.can_pause = can_pause
+        self.fixed_step = fixed_step
+        self.seeded = seeded
         self.steps = 0
         self.gone_at: int | None = None
         self.fail: str | None = None
@@ -67,7 +72,9 @@ class FakeGame:
 
     def capabilities(self) -> Capabilities:
         self.calls.append(("capabilities", None))
-        return Capabilities(can_pause=self.can_pause, fixed_step=True, seeded=Seeded.YES)
+        return Capabilities(
+            can_pause=self.can_pause, fixed_step=self.fixed_step, seeded=self.seeded
+        )
 
     def reset(self, map: str, seed: int, settings: Mapping[str, Any]) -> ResetResult:
         self.calls.append(("reset", (map, seed, dict(settings))))
@@ -403,6 +410,32 @@ def test_a_recorded_run_with_no_final_observation_logs_none(tmp_path: Path) -> N
     play(FakeGame(ends_at=10, outcome=None, final=False), record=recording(tmp_path))
     log = read_events(tmp_path / "runs" / RUN)
     assert kinds(log.entries) == ["reset", "observation", "actions", "results", "step", "end"]
+
+
+@pytest.mark.parametrize(
+    ("fixed_step", "seeded"),
+    [(True, Seeded.YES), (True, Seeded.NO), (False, Seeded.UNMEASURED)],
+)
+def test_a_recorded_run_writes_the_capabilities_the_adapter_reported_before_reset(
+    tmp_path: Path, fixed_step: bool, seeded: Seeded
+) -> None:
+    game = FakeGame(ends_at=10, fixed_step=fixed_step, seeded=seeded)
+    play(game, record=recording(tmp_path))
+    written = json.loads((tmp_path / "runs" / RUN / "run.json").read_text(encoding="utf-8"))
+    assert written["format"] == "bulwark-run/2"
+    assert written["capabilities"] == {
+        "can_pause": True,
+        "fixed_step": fixed_step,
+        "seeded": seeded.value,
+    }
+    assert read_run(tmp_path / "runs" / RUN).capabilities == Capabilities(
+        can_pause=True, fixed_step=fixed_step, seeded=seeded
+    )
+    # The loop asks once, before reset.
+    assert [name for name in game.methods() if name in ("capabilities", "reset")] == [
+        "capabilities",
+        "reset",
+    ]
 
 
 def test_a_recorded_run_stopped_at_max_steps_ends_stopped(tmp_path: Path) -> None:

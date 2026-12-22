@@ -1,8 +1,11 @@
-"""Run folders and run records (decision 0004).
+"""Run folders and run records (decisions 0004 and 0012).
 
 Each run gets its own folder under `runs/`, named by the run id. The folder holds `run.json`, the
 run record, and `code.diff` when the working tree had uncommitted changes. The event log is in
 `bulwark_core.events`.
+
+The writer writes version 2 of the record, which holds the adapter's capabilities, as decision
+0012 sets. The reader reads version 1 too, which holds none.
 """
 
 import hashlib
@@ -15,12 +18,14 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 RUN_FORMAT_NAME = "bulwark-run"
-KNOWN_RUN_VERSIONS = (1,)
-RUN_FORMAT = "bulwark-run/1"
+KNOWN_RUN_VERSIONS = (1, 2)
+RUN_VERSION = 2  # the version the writer writes
+RUN_FORMAT = f"{RUN_FORMAT_NAME}/{RUN_VERSION}"
 RECORD_FILE = "run.json"
 DIFF_FILE = "code.diff"
 MAX_SEED = 2**53 - 1
@@ -29,6 +34,10 @@ _RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _FORMAT = re.compile(r"(?P<name>[^/]+)/(?P<version>[0-9]+)")
+
+_FIELDS_V1 = {"format", "run", "game", "pack", "core", "map", "seed", "settings", "code"}
+# Version 2 adds the adapter's capabilities (decision 0012).
+_FIELDS = {1: _FIELDS_V1, 2: _FIELDS_V1 | {"capabilities"}}
 
 
 class RunFolderExistsError(FileExistsError):
@@ -77,9 +86,51 @@ class CodeRef:
     diff: DiffRef | None
 
 
+class Seeded(StrEnum):
+    """Whether the same map, seed, settings and actions give the same run.
+
+    YES and NO are both results of a measurement. A pack that has not measured reports UNMEASURED,
+    never YES. Only YES lets a caller expect a repeat.
+    """
+
+    YES = "yes"
+    NO = "no"
+    UNMEASURED = "unmeasured"
+
+
+def _check_bool(value: object, label: str) -> None:
+    if not isinstance(value, bool):
+        raise TypeError(f"{label} must be True or False, got {value!r}")
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    """What the game supports, so the caller picks the right way to run it.
+
+    `can_pause`: the game waits between calls, so a step runs its count and then holds, unless
+    the episode ends first.
+    `fixed_step`: every step is the same length of game time.
+    `seeded`: whether a seeded run repeats, as measured.
+    """
+
+    can_pause: bool
+    fixed_step: bool
+    seeded: Seeded
+
+    def __post_init__(self) -> None:
+        _check_bool(self.can_pause, "can_pause")
+        _check_bool(self.fixed_step, "fixed_step")
+        if not isinstance(self.seeded, Seeded):
+            raise TypeError(f"seeded must be a Seeded value, got {self.seeded!r}")
+
+
 @dataclass(frozen=True)
 class RunRecord:
-    """The six fields that make a run repeatable, plus the run id and the core's version."""
+    """The six fields that make a run repeatable, the run id, the core's version and capabilities.
+
+    `capabilities` is what the adapter reported before the run's `reset`. It is None only for a
+    version 1 record, which does not say what the adapter could do.
+    """
 
     run: str
     game: str
@@ -88,6 +139,7 @@ class RunRecord:
     map: str
     seed: int
     settings: dict[str, Any]
+    capabilities: Capabilities | None
     code: CodeRef
 
 
@@ -108,6 +160,7 @@ def start_run(
     map: str,
     seed: int,
     settings: Mapping[str, Any],
+    capabilities: Capabilities,
     commit: str,
     diff: bytes,
 ) -> tuple[Path, RunRecord]:
@@ -115,8 +168,9 @@ def start_run(
 
     `settings` may be any mapping, such as the read-only one an adapter's reset returns. The
     record holds its own deep copy of it, as plain JSON values, so a later change to a nested
-    value does not reach it. Everything is checked before the folder is created, so a bad value
-    leaves nothing behind. Raises RunFolderExistsError if the folder exists.
+    value does not reach it. `capabilities` is what the adapter reported before `reset`. Everything
+    is checked before the folder is created, so a bad value leaves nothing behind. Raises
+    RunFolderExistsError if the folder exists.
     """
     if not isinstance(settings, Mapping):
         raise RunRecordError("settings must be an object")
@@ -129,6 +183,7 @@ def start_run(
         map=map,
         seed=seed,
         settings=dict(settings),
+        capabilities=capabilities,
         code=CodeRef(commit=commit, diff=diff_ref),
     )
     text = _encode(record)  # validates the record, as passed
@@ -256,6 +311,11 @@ def _check_values(record: RunRecord) -> None:
 def _encode(record: RunRecord) -> str:
     _validate(record)
     _check_values(record)
+    capabilities = record.capabilities
+    if not isinstance(capabilities, Capabilities):
+        raise RunRecordError(
+            f"capabilities must be a Capabilities, got {type(capabilities).__name__}"
+        )
     diff = record.code.diff
     body = {
         "format": RUN_FORMAT,
@@ -266,6 +326,11 @@ def _encode(record: RunRecord) -> str:
         "map": record.map,
         "seed": record.seed,
         "settings": record.settings,
+        "capabilities": {
+            "can_pause": capabilities.can_pause,
+            "fixed_step": capabilities.fixed_step,
+            "seeded": capabilities.seeded.value,
+        },
         "code": {
             "commit": record.code.commit,
             "diff": None if diff is None else {"path": diff.path, "sha256": diff.sha256},
@@ -313,11 +378,22 @@ def _dist(value: object, label: str, path: Path) -> Distribution:
     return Distribution(data["name"], data["version"])
 
 
-def _check_format(value: object, path: Path) -> None:
-    if value == RUN_FORMAT:
-        return
+def _capabilities(value: object, path: Path) -> Capabilities:
+    data = _object(value, {"can_pause", "fixed_step", "seeded"}, "capabilities", path)
+    try:
+        return Capabilities(data["can_pause"], data["fixed_step"], Seeded(data["seeded"]))
+    except (TypeError, ValueError) as error:
+        raise RunRecordError(f"{path}: capabilities: {error}") from None
+
+
+def _check_format(value: object, path: Path) -> int:
+    """Return the version a record's `format` names, or raise if this reader does not know it."""
+    formats = {f"{RUN_FORMAT_NAME}/{v}": v for v in KNOWN_RUN_VERSIONS}
+    version = formats.get(value) if isinstance(value, str) else None
+    if version is not None:
+        return version
     match = _FORMAT.fullmatch(value) if isinstance(value, str) else None
-    known = ", ".join(f"{RUN_FORMAT_NAME}/{v}" for v in KNOWN_RUN_VERSIONS)
+    known = ", ".join(formats)
     problem = (
         "an unknown version"
         if match and match["name"] == RUN_FORMAT_NAME
@@ -344,13 +420,8 @@ def _decode(raw: bytes, path: Path) -> RunRecord:
     if not isinstance(data, dict):
         raise RunRecordError(f"{path}: a run record must be a JSON object")
     # The format is checked first, so a newer file gets the update message, not a field error.
-    _check_format(data.get("format"), path)
-    top = _object(
-        data,
-        {"format", "run", "game", "pack", "core", "map", "seed", "settings", "code"},
-        "the record",
-        path,
-    )
+    version = _check_format(data.get("format"), path)
+    top = _object(data, _FIELDS[version], "the record", path)
     code = _object(top["code"], {"commit", "diff"}, "code", path)
     diff = code["diff"]
     diff_ref = None
@@ -365,6 +436,8 @@ def _decode(raw: bytes, path: Path) -> RunRecord:
         map=top["map"],
         seed=top["seed"],
         settings=top["settings"],
+        # A version 1 record does not hold them, and nothing is made up in their place.
+        capabilities=_capabilities(top["capabilities"], path) if "capabilities" in top else None,
         code=CodeRef(commit=code["commit"], diff=diff_ref),
     )
     try:

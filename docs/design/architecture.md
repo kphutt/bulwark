@@ -48,7 +48,7 @@ The third rule keeps guesses out of the core. With one game, a shared shape is o
 | Run loop | Asks the adapter for an observation, asks the agent for actions, sends them, and advances the game | One loop runs a Mindustry game and any later game the same way |
 | Adapter interface | The methods every game provides, plus the capabilities it reports | `reset`, `observe`, `act`, `step`, `capabilities` |
 | Agent interface | How a policy receives an observation and returns actions | A scripted agent and a model-driven agent plug in the same way |
-| [Run records](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | One record per run: game, pack version, map, seed, settings, code commit | Two runs can be compared because both record the same fields |
+| [Run records](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | One record per run: game, pack version, map, seed, settings, the adapter's capabilities, code commit | Two runs can be compared because both record the same fields |
 | [Event log](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) | An append-only list of what happened at each step | Step 120: observation received, two actions sent, one refused |
 | [Scoring and outcome](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) | The shape of a result and how two results compare | Outcome is win, loss or none, plus named scores, each higher or lower is better |
 | Storage | Where run records and logs are written, and their file layout | Every run gets its own folder under `runs/` |
@@ -173,6 +173,8 @@ The record's `settings` holds three objects, so no name in one can clash with a 
 | `agent` | The agent's configuration, as the `Recording` gives it |
 | `loop` | `steps_per_decision` and `max_steps` |
 
+The record's `capabilities` holds what the adapter reported before `reset`: `can_pause`, `fixed_step` and `seeded`. So a reader can tell from the folder alone whether the adapter said a replay could be expected to match. This is version 2 of the record, `bulwark-run/2`, as [decision 0012](../decisions/0012-the-run-record-holds-the-adapters-capabilities.md) sets. A version 1 record still reads, with no capabilities: `RunRecord.capabilities` is None, which means the record does not say.
+
 The record's `game` and `pack` come from the adapter lookup, never from the caller: the `Recording` holds the lookup's result, and the loop refuses, before `reset`, an adapter whose type is not exactly the class the lookup found. A subclass is refused too, since it can run code from another distribution than the one the record would name. [Finding and building an adapter](#finding-and-building-an-adapter) has the lookup. The record's `core` is the installed `bulwark-core`, unless the caller passes another. The caller supplies the rest of the record: the commit and the patch of uncommitted changes. `bulwark_core.code_state.capture_code_state` reads the commit and builds the patch.
 
 ### Replaying a run
@@ -243,3 +245,4 @@ The result names the better run, and what decided it: the outcome, a score by na
 - [Decision 0004](../decisions/0004-a-json-run-record-and-a-json-lines-event-log.md) records the files each run writes under `runs/`: the run record, the event log, and their formats.
 - [Decision 0006](../decisions/0006-an-ended-step-carries-the-final-observation-and-the-outcome.md) records why the step that ends an episode carries the final observation and the outcome.
 - [Decision 0007](../decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) records how a pack declares its scores, event log version 2, and how two runs compare.
+- [Decision 0012](../decisions/0012-the-run-record-holds-the-adapters-capabilities.md) records run record version 2, which holds the adapter's capabilities.

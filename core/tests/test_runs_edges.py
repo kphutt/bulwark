@@ -7,10 +7,11 @@ from typing import Any
 
 import pytest
 
-from bulwark_core.adapter import ResetResult
+from bulwark_core.adapter import Capabilities, ResetResult, Seeded
 from bulwark_core.runs import Distribution, RunRecordError, read_run, start_run
 
 COMMIT = "3f5a9c1e8b2d4f60718293a4b5c6d7e8f9012345"
+CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
 LONE = "\ud800"  # a lone surrogate: a Python str that cannot be encoded as UTF-8
 
 
@@ -23,6 +24,7 @@ def make(runs_dir: Path, **over: Any) -> Path:
         "map": "m",
         "seed": 1,
         "settings": {},
+        "capabilities": CAPABILITIES,
         "commit": COMMIT,
         "diff": b"",
     }
@@ -138,7 +140,7 @@ def test_format_version_with_non_ascii_digits_is_not_a_known_version(tmp_path: P
     folder = make(tmp_path / "a")
     path = folder / "run.json"
     text = path.read_text(encoding="utf-8")
-    path.write_text(text.replace("bulwark-run/1", "bulwark-run/٢"), encoding="utf-8")
+    path.write_text(text.replace("bulwark-run/2", "bulwark-run/٢"), encoding="utf-8")
     with pytest.raises(RunRecordError, match="not a bulwark run record"):
         read_run(folder)
 
@@ -154,6 +156,7 @@ def test_settings_from_a_reset_result_go_into_the_record_as_they_are(tmp_path: P
         map="m",
         seed=1,
         settings=reset.settings,
+        capabilities=CAPABILITIES,
         commit=COMMIT,
         diff=b"",
     )
