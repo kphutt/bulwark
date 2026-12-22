@@ -81,4 +81,5 @@ markers = [
 testpaths = [
     "core/tests",
     "games/mindustry/adapter/tests",
+    "scripts/tests",
 ]
