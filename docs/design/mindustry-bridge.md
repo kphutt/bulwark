@@ -217,7 +217,7 @@ The integration tests in `test_history_integration.py` each start a server of th
 
 - Each message is a 4-byte, big-endian length prefix, then a JSON body in UTF-8.
 - Requests and replies pair one to one, in order.
-- An observation can include an optional compact map grid. It sends the tile map as one packed array instead of one JSON object per tile.
+- The map grid is planned, as an optional, compact part of an observation. It will send the tile map as one packed array instead of one JSON object per tile.
 
 The [protocol reference](../../games/mindustry/protocol.md) is the wire contract: the framing, the request and reply envelope, the error reply, and a section for each message.
 
