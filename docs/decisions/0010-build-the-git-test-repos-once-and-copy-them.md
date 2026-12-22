@@ -40,8 +40,8 @@ Nothing was timed below the test level. A single `git init` and a single `git su
 Build each repo shape once per test session and copy the folder for each test.
 
 1. A session-scoped fixture builds the plain repo (the current `repo` contents) once in a folder from `tmp_path_factory`.
-2. `make_submodule_repo` is a plain function that eight tests call as `make_submodule_repo(tmp_path)`, so it cannot ask for a fixture. The one mechanism is a module-level cache keyed by the submodule's name, plus an autouse session fixture that hands the cache its `tmp_path_factory` folder. The first call for a name builds the pair in that folder. Each later call copies it. There are two names, `sub` and `my sub`.
-3. The function-scoped `repo` fixture copies the plain template into the test's `tmp_path` with `shutil.copytree`. `make_submodule_repo` copies the cached `top` the same way. Neither starts a `git` process after the first build.
+2. `make_submodule_repo` is a plain function that eight tests call as `make_submodule_repo(tmp_path)`, so it cannot ask for a fixture. The one mechanism is a module-level cache keyed by the submodule's name, plus an autouse session fixture that hands the cache its `tmp_path_factory` folder. The first call for a name builds the pair in that folder. Every call, the first included, returns a copy. There are two names, `sub` and `my sub`.
+3. The function-scoped `repo` fixture copies the plain template into the test's `tmp_path` with `shutil.copytree`. `make_submodule_repo` copies the cached `top` the same way. Every test gets a copy, including the first one to ask for a shape, and neither starts a `git` process after the first build.
 4. The tests, their calls to `make_submodule_repo(tmp_path)`, the helper `git()` and the code under test do not change. A test that edits its repo edits its own copy.
 
 **Expected saving, from the measured numbers.**
