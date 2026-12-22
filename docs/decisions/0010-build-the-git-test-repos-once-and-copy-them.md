@@ -46,7 +46,7 @@ Build each repo shape once per test session and copy the folder for each test.
 
 **Expected saving, from the measured numbers.**
 
-- Plain repo: 16 builds at 2.3 s become 1 build at about 2.3 s plus 16 copies. A copy of a repo with three small files is a few dozen small file writes, taken here as at most 0.2 s on Windows, which is a guess to be checked by the run. Saving: 37.6 - (2.3 + 16 x 0.2) = about 32 s.
+- Plain repo: 16 builds at 2.3 s become 1 build at about 2.3 s plus 16 copies. A copy of a repo with four small files is a few dozen small file writes, taken here as at most 0.2 s on Windows, which is a guess to be checked by the run. Saving: 37.6 - (2.3 + 16 x 0.2) = about 32 s.
 - Submodule pair: eight tests call `make_submodule_repo`, and two names mean 2 builds and 8 copies of `top` at 0.4 s. The seven submodule-only tests cost 42.6 s, about 6 s each, and `test_a_foreign_index_does_not_hide_a_registered_submodule` costs about 4.8 s. If those times were all setup, the saving would be 42.6 - (2 x 6 + 7 x 0.4) = about 28 s for the seven and 4.8 - 0.4 = about 4 s for the eighth. That is an upper bound, because each test still runs its own `git` calls after the copy.
 - Total saving: at most about 64 s, so the suite lands at about 50 s at best. The seven tests' own 36 `git` calls, at about 0.16 s each, add about 6 s, which puts it nearer 55 s against the 60 s target. The margin is 5 to 10 s.
 
