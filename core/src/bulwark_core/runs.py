@@ -54,9 +54,8 @@ class Distribution:
 def installed_core() -> Distribution:
     """Return the name and version of the installed `bulwark-core` distribution.
 
-    It reads the installed metadata each time it is called, so a record names the core that is
-    installed when the run starts. Raises `importlib.metadata.PackageNotFoundError` when the core
-    is not installed as a distribution.
+    It reads the installed metadata each time it is called. Raises
+    `importlib.metadata.PackageNotFoundError` when the core is not installed as a distribution.
     """
     dist = importlib.metadata.distribution("bulwark-core")
     return Distribution(dist.metadata["Name"], dist.version)
