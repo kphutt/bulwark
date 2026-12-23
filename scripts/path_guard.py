@@ -20,9 +20,11 @@ anything it cannot read. It does not judge the review or the word chosen. Whoeve
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 
 # The gate paths under "Who merges a pull request" in AGENTS.md. Keep that list the same as this
 # one. Gitleaks skips the findings .gitleaksignore lists, integration_needed.py can skip the
@@ -36,6 +38,22 @@ GATE_PATHS = (
     "scripts/check_junit.py",
     "scripts/integration_needed.py",
     "scripts/path_guard.py",
+)
+
+# Files that can change which tests pytest runs, or what it reports. Each counts in every folder,
+# because the folder pytest starts its search in depends on the command. pyproject.toml counts too,
+# but only when its pytest settings change or it names pytest11, the entry point for pytest plugins.
+# .gitattributes is here because it can make the file that pytest reads differ from the text git
+# stores, which this script reads.
+GATE_NAMES = (
+    "conftest.py",
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+    ".gitattributes",
 )
 
 REVIEW = "Security review: "
@@ -72,8 +90,42 @@ def changed_paths(head: str) -> list[str]:
     return [name.decode("utf-8", "surrogateescape") for name in names.split(b"\0") if name]
 
 
+def file_name(path: str) -> str:
+    # In lower case, because Windows opens Conftest.py when pytest asks for conftest.py.
+    return posixpath.basename(path).lower()
+
+
 def is_gate_path(path: str) -> bool:
+    if file_name(path) in GATE_NAMES:
+        return True
     return any(path == gate or path.startswith(f"{gate}/") for gate in GATE_PATHS)
+
+
+def pytest_settings(commit: str, path: str) -> object:
+    """The pytest settings in the pyproject.toml file at `path`, or None if it has none."""
+    # The entry is `<mode> <type> <id> <path>`, or nothing when the commit has no such file. Without
+    # --literal-pathspecs, git reads a path that starts with a colon as a pattern.
+    entry = git("--literal-pathspecs", "ls-tree", commit, "--", path).split()
+    if not entry:
+        return None
+    if not entry[0].startswith(b"100"):
+        raise ValueError  # A link or a submodule.
+    text = git("cat-file", "blob", entry[2].decode())
+    if len(text) > 64_000:
+        raise ValueError  # The parser can take minutes on a long line.
+    data = tomllib.loads(text.decode())
+    if "pytest11" in repr(data):
+        raise ValueError  # The name that makes pytest load a plugin from an installed package.
+    return data.get("tool", {}).get("pytest")
+
+
+def changes_pytest_settings(path: str) -> bool:
+    if file_name(path) != "pyproject.toml":
+        return False
+    try:
+        return pytest_settings("HEAD^1", path) != pytest_settings("HEAD", path)
+    except (ValueError, AttributeError, RecursionError):
+        return True  # Not a file with settings this script can read, so it counts.
 
 
 def marked_lines(body: str) -> list[tuple[str, bool]]:
@@ -114,7 +166,8 @@ def problems(body: str) -> list[str]:
 def main() -> int:
     try:
         body = os.environ["PR_BODY"]
-        gates = [path for path in changed_paths(os.environ["PR_HEAD_SHA"]) if is_gate_path(path)]
+        changed = changed_paths(os.environ["PR_HEAD_SHA"])
+        gates = [path for path in changed if is_gate_path(path) or changes_pytest_settings(path)]
     except KeyError as error:
         print(f"path guard: the environment variable {error} is not set")
         return 1
@@ -126,8 +179,9 @@ def main() -> int:
         return 0
     print("path guard: this pull request changes gate paths:")
     for path in gates:
-        # !a keeps a line break in a file name from starting a new line in the log.
-        print(f"  {path!a}")
+        # !a keeps a line break in a file name from starting a new line in the log. The runner can
+        # take `##[` as the start of a command anywhere in a line.
+        print(f"  {path!a}".replace("##[", "# #["))
     wrong = problems(body)
     if not wrong:
         print("path guard: the body has both lines")
