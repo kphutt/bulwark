@@ -1,0 +1,9 @@
+# The pre-commit that ci.yml installs. pre-commit.txt pins it and every package it needs, by hash.
+# Dependabot's weekly updates do not reach these two files. To update them by hand:
+#
+# 1. Change the version below, to a release at least 7 days old.
+# 2. From the repo root, run the command at the top of pre-commit.txt with two changes: set
+#    --exclude-newer to 7 days ago, and add --upgrade, which lets the other packages move too.
+#
+# Run unchanged, the command writes the same file again.
+pre-commit==4.7.0
