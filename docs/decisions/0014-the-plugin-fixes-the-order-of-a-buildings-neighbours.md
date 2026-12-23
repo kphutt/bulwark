@@ -71,6 +71,6 @@ All of this ran on Mindustry v160.8 with Eclipse Temurin JDK 17.0.21+9, on one W
 
 - The plugin changes the order in which Mindustry handles neighbouring buildings. The sets hold the same buildings, so no rule changes, but a run with drills and belts can differ from one recorded before.
 - D still depends on private code: two fields of Mindustry and two of Arc. A new version of either can break it. A reset then says why, and the plugin needs a new fix.
-- One longer run did not match its replays, in the position of the player's unit at tick 300. The [bridge doc](../design/mindustry-bridge.md#a-fourth-finding-the-order-of-a-buildings-neighbours) has what is known. The cause was not looked for, so this decision does not claim that every run repeats.
+- A longer run of 8 waves, recorded on three fresh servers, matched all 6 of its replays. Recorded after a game that was reset before its next tick, it matched 0 of 6. That has another cause, a list of waiting physics bodies that no reset clears, and this decision does not fix it. The [bridge doc](../design/mindustry-bridge.md#a-fourth-finding-the-order-of-a-buildings-neighbours) has the measurements.
 - Nothing here ran on a JDK newer than 17. D writes no `final` field and calls nothing that JDK 17 marks as deprecated.
 - Look at this again when the pinned Mindustry version or the pinned JDK changes.
