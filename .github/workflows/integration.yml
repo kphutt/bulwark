@@ -2,8 +2,8 @@ name: integration
 
 # Runs the integration tests, which start a real Mindustry server, on GitHub's runner instead of a
 # contributor's machine. Runs on every pull request into main. When the pull request changes only
-# docs, as scripts/integration_needed.py decides, the job passes without running the tests. It is
-# not a required check yet.
+# docs, as the base branch's scripts/integration_needed.py decides, the job passes without running
+# the tests, and says so in the job summary. It is not a required check yet.
 #
 # It can also be started by hand, on any branch, and then it always runs the tests:
 #
@@ -39,13 +39,30 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # Uses the runner's own python3, so a pull request with only docs installs nothing. -I keeps
-      # a new file in scripts/, such as re.py, from being imported in place of Python's own. Every
-      # step below runs unless this one printed `needed=false`. If this step fails, the job fails.
+      # The script comes from the base branch, so a pull request that edits it is judged by the old
+      # copy, as in path-guard.yml. With no copy on the base, the tests run. Any other failure, of
+      # git or of the script, fails this step and so the job. Uses the runner's own python3, so a
+      # pull request with only docs installs nothing. -I keeps a new file in the checkout, such as
+      # re.py, from being imported in place of Python's own. Every step below runs unless this one
+      # wrote `needed=false`.
       - name: Check whether only docs changed
         id: docs
         if: github.event_name == 'pull_request'
-        run: python3 -I scripts/integration_needed.py >> "${GITHUB_OUTPUT}"
+        run: |
+          listed="$(git ls-tree --name-only HEAD^1 -- scripts/integration_needed.py)"
+          if [ -z "${listed}" ]
+          then
+            echo "needed=true" >> "${GITHUB_OUTPUT}"
+          else
+            git show HEAD^1:scripts/integration_needed.py > "${RUNNER_TEMP}/integration_needed.py"
+            python3 -I "${RUNNER_TEMP}/integration_needed.py" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # A pass that ran nothing must not look like a real one.
+      - name: Say that only docs changed
+        if: steps.docs.outputs.needed == 'false'
+        run: |
+          echo "Integration tests skipped: only docs changed." >> "${GITHUB_STEP_SUMMARY}"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.docs.outputs.needed != 'false'
@@ -91,5 +108,16 @@ jobs:
 
       - name: Run the integration tests
         if: steps.docs.outputs.needed != 'false'
-        # -ra prints why a test was skipped, because a run with skipped tests still passes.
-        run: mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20
+        # -ra prints why a test was skipped. The report lets the next step see that tests passed.
+        run: >-
+          mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20
+          --junitxml="${RUNNER_TEMP}/integration-junit.xml"
+
+      # pytest exits 0 when it runs no test, for example with --collect-only in its options. This
+      # fails unless the report shows a test passed, and none skipped or failed, and puts the
+      # counts in the job summary. Code in the pull request runs in this same job and can still
+      # fake the report, so read every change to pyproject.toml, mise.toml, conftest.py and
+      # scripts/check_junit.py.
+      - name: Check that the tests ran
+        if: steps.docs.outputs.needed != 'false'
+        run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" >> "${GITHUB_STEP_SUMMARY}"

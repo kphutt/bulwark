@@ -138,7 +138,12 @@ class Repo:
         self.git("merge", "--quiet", "--no-ff", "--message=merge", "change")
 
     def output(self) -> str:
-        command = [sys.executable, "-I", "scripts/integration_needed.py"]
+        # The copy sits outside the repo, as the workflow's does, so the script must find the repo
+        # from the working directory.
+        copy = self.folder.parent / "copy" / "integration_needed.py"
+        copy.parent.mkdir(exist_ok=True)
+        shutil.copy(SCRIPT, copy)
+        command = [sys.executable, "-I", str(copy)]
         done = subprocess.run(  # noqa: S603
             command, cwd=self.folder, env=self.env, capture_output=True, text=True, check=True
         )
@@ -219,26 +224,133 @@ def test_a_failed_diff_needs_the_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     assert script.needed()
 
 
-def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false() -> None:
+def load_workflow() -> dict[str, Any]:
     text = WORKFLOW.read_text(encoding="utf-8")
     # BaseLoader keeps the key `on` as text, where YAML 1.1 reads it as true.
-    workflow: dict[str, Any] = yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506
+    return yaml.load(text, Loader=yaml.BaseLoader)  # type: ignore[no-any-return]  # noqa: S506
+
+
+def decide_step() -> str:
+    return str(load_workflow()["jobs"]["integration"]["steps"][1]["run"])
+
+
+def run_decide_step(repo: Repo) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's deciding step in `repo`, as GitHub does: bash -e, python3 on PATH."""
+    bash = shutil.which("bash")
+    if bash is None or "system32" in bash.lower():
+        pytest.skip("needs bash, and the one in System32 starts WSL")
+    temp = repo.folder.parent / "runner-temp"
+    temp.mkdir(exist_ok=True)
+    out = temp / "output"
+    out.write_text("", encoding="utf-8")
+    bin_dir = temp / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    shim = bin_dir / "python3"
+    shim.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    env = repo.env | {
+        "PATH": os.pathsep.join([str(bin_dir), os.environ["PATH"]]),
+        "RUNNER_TEMP": str(temp),
+        "GITHUB_OUTPUT": str(out),
+    }
+    return subprocess.run(  # noqa: S603
+        [bash, "-e", "-c", decide_step()],
+        cwd=repo.folder,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def written(repo: Repo) -> str:
+    return (repo.folder.parent / "runner-temp" / "output").read_text(encoding="utf-8")
+
+
+def test_the_step_runs_the_script_on_the_base_and_not_the_pull_requests_copy(repo: Repo) -> None:
+    fake = "print('needed=false')\n"
+    (repo.folder / "scripts" / "integration_needed.py").write_text(fake, encoding="utf-8")
+    repo.merge()
+    done = run_decide_step(repo)
+    assert done.returncode == 0
+    assert written(repo) == "needed=true\n"
+
+
+def test_the_step_skips_for_a_docs_only_pull_request(repo: Repo) -> None:
+    (repo.folder / "docs" / "a.md").write_text("changed\n", encoding="utf-8")
+    repo.merge()
+    assert run_decide_step(repo).returncode == 0
+    assert written(repo) == "needed=false\n"
+
+
+def test_the_step_runs_the_tests_when_the_base_has_no_script(repo: Repo) -> None:
+    repo.git("checkout", "--quiet", "main")
+    repo.git("rm", "--quiet", "scripts/integration_needed.py")
+    repo.git("commit", "--quiet", "--message=no script")
+    repo.git("checkout", "--quiet", "change")
+    (repo.folder / "docs" / "a.md").write_text("changed\n", encoding="utf-8")
+    repo.commit()
+    repo.git("checkout", "--quiet", "--detach", "main")
+    repo.git("merge", "--quiet", "--no-ff", "--message=merge", "change")
+    assert run_decide_step(repo).returncode == 0
+    assert written(repo) == "needed=true\n"
+
+
+def test_the_step_fails_and_does_not_skip_when_git_cannot_read_the_base(repo: Repo) -> None:
+    # A single commit has no HEAD^1, so git fails for a reason other than a missing file.
+    repo.git("checkout", "--quiet", "main")
+    done = run_decide_step(repo)
+    assert done.returncode != 0
+    assert "needed=false" not in written(repo)
+
+
+KNOWN_STEP_KEYS = {"name", "id", "if", "uses", "with", "env", "run", "working-directory"}
+PYTEST_COMMAND = (
+    "mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20 "
+    '--junitxml="${RUNNER_TEMP}/integration-junit.xml"'
+)
+NEEDED = "steps.docs.outputs.needed != 'false'"
+
+
+def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false() -> None:
+    workflow = load_workflow()
     assert workflow["on"] == {"workflow_dispatch": "", "pull_request": {"branches": ["main"]}}
     assert workflow["permissions"] == {"contents": "read"}
+    # No workflow-level env or defaults, which could change how a step runs or hide a failure.
+    assert set(workflow) == {"name", "on", "permissions", "concurrency", "jobs"}
     assert list(workflow["jobs"]) == ["integration"]
     job = workflow["jobs"]["integration"]
-    assert not {"if", "continue-on-error", "permissions"} & job.keys()
+    # No job-level env, defaults, if, continue-on-error or permissions either.
+    assert set(job) == {"runs-on", "timeout-minutes", "steps"}
 
-    checkout, decide, *rest = job["steps"]
+    checkout, decide, summary, *rest = job["steps"]
     assert checkout["with"] == {"fetch-depth": "2", "persist-credentials": "false"}
     # A run started by hand skips this step, so `needed` is empty and every later step runs.
     assert decide["id"] == "docs"
     assert decide["if"] == "github.event_name == 'pull_request'"
-    assert decide["run"] == 'python3 -I scripts/integration_needed.py >> "${GITHUB_OUTPUT}"'
-    assert len(rest) == 7
-    assert {step.get("if") for step in rest} == {"steps.docs.outputs.needed != 'false'"}
-    assert "pytest -m integration" in rest[-1]["run"]
+    assert (
+        'python3 -I "${RUNNER_TEMP}/integration_needed.py" >> "${GITHUB_OUTPUT}"' in decide["run"]
+    )
+    assert "git show HEAD^1:scripts/integration_needed.py > " in decide["run"]
+    assert summary["if"] == "steps.docs.outputs.needed == 'false'"
+    assert summary["run"] == (
+        'echo "Integration tests skipped: only docs changed." >> "${GITHUB_STEP_SUMMARY}"\n'
+    )
+    assert len(rest) == 8
+    assert {step.get("if") for step in rest} == {NEEDED}
+    # The whole command, so nothing after it, such as `; true`, can hide a failure.
+    assert rest[-2]["run"] == PYTEST_COMMAND
+    assert rest[-1]["run"] == (
+        'python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" '
+        '>> "${GITHUB_STEP_SUMMARY}"'
+    )
     for step in job["steps"]:
-        assert "continue-on-error" not in step
-        assert "${{" not in step.get("run", "")
-        assert "||" not in step.get("run", "")
+        # `shell` and `continue-on-error` are not known keys, so a new one fails here.
+        assert set(step) <= KNOWN_STEP_KEYS
+        run = step.get("run", "")
+        assert "${{" not in run
+        assert not any(token in run for token in ("||", ";", "set +e"))
+    # Only the mise step sets env, and only its two pins.
+    assert {step["name"]: set(step["env"]) for step in job["steps"] if "env" in step} == {
+        "Install mise": {"MISE_VERSION", "MISE_SHA256"}
+    }

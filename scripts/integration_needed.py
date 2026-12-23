@@ -2,7 +2,8 @@
 
     python scripts/integration_needed.py
 
-Prints `needed=false` when every changed file is a doc, and `needed=true` otherwise. The workflow
+Run it from the root of the checkout. The workflow runs the base branch's copy of this file. It
+prints `needed=false` when every changed file is a doc, and `needed=true` otherwise. The workflow
 appends that line to its step output.
 
 GitHub checks out a pull request as a merge commit whose first parent is the base branch, so the
@@ -16,13 +17,12 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-
-# The docs: these files, and every .md file under docs/. No build and no integration test depends on
-# what they say. Do not add a file that any test reads, such as games/mindustry/README.md, which
-# test_maps.py reads. The backlog check reads the bulwark-*.md files, but in the verify workflow.
+# The docs: these files, and every .md file under docs/. No integration test depends on what they
+# say. test_recorded_run_integration.py reads every file of the checkout and compares it with a
+# fresh clone, but only for a match, so a doc's text does not matter to it. Do not add a file that
+# a test reads for its content, such as games/mindustry/README.md, which test_maps.py reads. The
+# backlog check reads the bulwark-*.md files, but in the verify workflow.
 ROOT_DOCS = {
     "AGENTS.md",
     "CLAUDE.md",
@@ -43,7 +43,7 @@ PLAIN_CHANGE = re.compile(
 
 def git(*args: str) -> str | None:
     """Return what git prints, or None when it fails."""
-    done = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)  # noqa: S603, S607
+    done = subprocess.run(["git", *args], capture_output=True, check=False)  # noqa: S603, S607
     return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
 
 

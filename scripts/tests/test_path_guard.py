@@ -28,6 +28,7 @@ GATE_FILES = (
     ".pre-commit-config.yaml",
     ".gitleaks.toml",
     ".gitleaksignore",
+    "scripts/check_junit.py",
     "scripts/integration_needed.py",
     "scripts/path_guard.py",
 )
@@ -491,3 +492,11 @@ def test_the_step_fails_when_main_has_no_script(base: Path, run_guard: Guard) ->
     done = run_the_workflow_step(base, GOOD)
     assert done.returncode != 0
     assert done.stdout == ""
+
+
+def test_agents_md_names_every_gate_path_in_its_third_point() -> None:
+    text = (REPO / "AGENTS.md").read_text(encoding="utf-8")
+    start = text.index("3. **Gate paths need a security review.**")
+    point = text[start : text.index("\n4. ", start)]
+    for gate in guard.GATE_PATHS:
+        assert f"`{gate}`" in point or f"`{gate}/`" in point
