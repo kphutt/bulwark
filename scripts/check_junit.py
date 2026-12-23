@@ -8,17 +8,19 @@ and a dropped test is not in the report. With `--setup-plan` or `--setup-only` i
 yet the report lists every test, and none as failed. This reads the report and exits 1 unless at
 least <minimum> tests passed, every file in EXPECTED_FILES has a passed test outside a class, pytest
 counted at least as many results as tests, no two passed tests share both their class name and test
-name, and none failed, errored or was skipped. pytest gives each test of a normal run its own pair,
-even for parametrised tests and a test that errors in teardown, and a passed subtest adds no entry.
-Only a file named twice with `--keep-duplicates`, or a hook, lists a pair twice. Without this, the
-minimum would not mean that many different tests ran. No test is
-skipped today, so a skip means a test that did not run: fix it or make this check allow it. The
-workflow sets the minimum, a little under the real count, so the loss of a few tests can still pass
-while each file keeps one. On success it prints one line with the counts and the minimum, for the
-job summary. It gives a missing file's place in EXPECTED_FILES, not its name, because the runner
-reads commands from a step's output. It does name a repeated test, class name first, and that holds
-its file's path. The name is a Python string literal on one line, cut to NAME_LIMIT characters,
-after fixed text, so a name cannot start a command or flood the log.
+name, and none failed, errored or was skipped. pytest makes the ids differ within one `parametrize`,
+and a passed subtest adds no entry. But ids joined across stacked decorators, or dotted file paths
+such as `t/a/test_x.py` and `t/a.test_x.py`, can still match, and then this fails an honest run
+until the tests get different ids or names. A file named twice with `--keep-duplicates`, or a hook,
+also lists a pair twice. Without this check, the minimum would not mean that many different tests
+ran. No test is skipped today, so a skip means a test that did not run: fix it or make this check
+allow it. The workflow sets the minimum, a little under the real count, so the loss of a few
+tests can still pass while each file keeps one. On success it prints one line with the counts and
+the minimum, for the job summary. It gives a missing file's place in EXPECTED_FILES, not its name,
+because the runner reads commands from a step's output. It does name a repeated test, class name
+first, and that holds its file's path. The name is `repr` of the text, so it stays on one line,
+with the runner's older `##[` command start escaped, cut to NAME_LIMIT characters, and put after
+fixed text. So a name cannot start a command or flood the log.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -110,6 +112,17 @@ def places_without_a_pass(passed: list[tuple[str, str]]) -> list[int]:
     return places
 
 
+def printable(classname: str, name: str) -> str:
+    """Return a test's name for the message: on one line, safe in a log, and cut short.
+
+    repr keeps it on one line, so it cannot start a workflow command with `::`. The runner also
+    reads the older `##[` anywhere in a line, so that is escaped. The cut comes last, so it cannot
+    bring either back, and what it cuts is the escaped text.
+    """
+    text = repr(f"{classname}::{name}").replace("##[", "##\\x5b")
+    return text if len(text) <= NAME_LIMIT else text[:NAME_LIMIT] + "..."
+
+
 def main(args: list[str]) -> int:
     # A minimum of 0, or one that is not a number, would let an empty run pass.
     if len(args) != 2 or not re.fullmatch("[1-9][0-9]*", args[1]):
@@ -150,15 +163,12 @@ def main(args: list[str]) -> int:
             "take it off that list.\n"
         )
     if again:
-        # repr keeps a name on one line, so it cannot start a workflow command.
-        named = [repr(f"{classname}::{name}") for classname, name in again[:SHOWN]]
-        shown = ", ".join(
-            text if len(text) <= NAME_LIMIT else text[:NAME_LIMIT] + "..." for text in named
-        )
+        shown = ", ".join(printable(classname, name) for classname, name in again[:SHOWN])
         more = f", and {len(again) - SHOWN} more" if len(again) > SHOWN else ""
         sys.stderr.write(
             f"{len(again)} tests passed more than once under the same class name and test name, "
-            f"so the count does not mean that many different tests ran: {shown}{more}.\n"
+            f"so the count does not mean that many different tests ran: {shown}{more}. "
+            "If the run is honest, give those tests different ids or file names.\n"
         )
     if passed < minimum or places or again:
         return 1

@@ -141,13 +141,17 @@ def test_read_adds_up_the_results_of_every_suite() -> None:
     assert script.read("<testsuites/>") == ([], 0, 0, 0)
 
 
+FIX = " If the run is honest, give those tests different ids or file names.\n"
+
+
 def again(*tests: str, more: int = 0) -> str:
     """The message for repeated tests, each as classname::name."""
     shown = ", ".join(repr(test) for test in tests)
     tail = f", and {more} more" if more else ""
     return (
         f"{len(tests) + more} tests passed more than once under the same class name and test "
-        f"name, so the count does not mean that many different tests ran: {shown}{tail}.\n"
+        f"name, so the count does not mean that many different tests ran: {shown}{tail}."
+        f"{FIX}"
     )
 
 
@@ -222,10 +226,36 @@ def test_a_long_repeated_name_is_cut_after_repr(tmp_path: Path, length: int, cut
     assert done.returncode == 1
     text = repr("a::" + "n" * length)
     expected = text[: script.NAME_LIMIT] + "..." if cut else text
-    assert done.stderr.endswith(f": {expected}.\n")
+    assert done.stderr.endswith(f": {expected}.{FIX}")
     assert done.stderr.count("...") == int(cut)
     huge = f'<testcase classname="a" name="{"n" * 100000}"/>'
     assert len(run(tmp_path, report(*EVERY, huge, huge)).stderr) < 1000
+
+
+def test_a_cut_name_is_cut_after_its_escapes(tmp_path: Path) -> None:
+    # repr turns each newline into 2 characters. Cut first, the name would print 400 of them.
+    name = "&#10;" * 300
+    long = f'<testcase classname="a" name="{name}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    expected = repr("a::" + "\n" * 300)[: script.NAME_LIMIT] + "..."
+    assert done.stderr.endswith(f": {expected}.{FIX}")
+    assert len(expected) == script.NAME_LIMIT + 3
+
+
+@pytest.mark.parametrize("filler", [0, 1, script.NAME_LIMIT - 7, script.NAME_LIMIT - 6, 250])
+def test_an_older_command_start_in_a_name_is_escaped(tmp_path: Path, filler: int) -> None:
+    name = "n" * filler + "##[error]boom ###[warning]x"
+    sneaky = f'<testcase classname="a" name="{name}"/>'
+    done = run(tmp_path, report(*EVERY, sneaky, sneaky))
+    assert done.returncode == 1
+    assert "##[" not in done.stderr
+    assert len(done.stderr.splitlines()) == 1
+
+
+def test_an_older_command_start_is_escaped_where_it_is_printed(tmp_path: Path) -> None:
+    sneaky = '<testcase classname="a" name="##[error]boom"/>'
+    done = run(tmp_path, report(*EVERY, sneaky, sneaky))
+    assert done.stderr == again("a::x").replace("'a::x'", "'a::##\\x5berror]boom'")
 
 
 def test_repeated_and_places_helpers() -> None:
