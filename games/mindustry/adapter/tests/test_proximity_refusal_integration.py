@@ -3,10 +3,10 @@
 They are marked `integration`, so a plain pytest run and the hooks leave them out. See conftest.py
 for the command that runs them.
 
-The plugin's `Proximity` class writes to two `static final` fields of the game, and a new Java or
-Mindustry version may stop it. The shipped plugin has no switch that turns the fix off, so each
-test here builds a copy of the plugin's source with one line of `Proximity.java` changed, to
-stand in for such a version. The copy lives in the test's own folder.
+The plugin's `Proximity` class reaches four private fields, two of Mindustry's and two of Arc's,
+and a new version of either may drop or change one. The shipped plugin has no switch that turns the
+fix off, so each test here builds a copy of the plugin's source with one line of `Proximity.java`
+changed, to stand in for such a version. The copy lives in the test's own folder.
 """
 
 from __future__ import annotations
@@ -26,22 +26,30 @@ pytestmark = pytest.mark.integration
 PROXIMITY = Path("src/main/java/bulwark/mindustry/Proximity.java")
 
 BROKEN = {
-    "the field is missing": (
+    "a set's field is missing": (
         'set(Tile.class, "tileSet")',
         'set(Tile.class, "noSuchField")',
         "noSuchField",
     ),
-    "the field is not a plain ObjectSet": (
+    "a set's field does not hold a plain ObjectSet": (
         'set(Building.class, "tmpTiles")',
         'set(Building.class, "sleepingEntities")',
         "Building.sleepingEntities is not a plain ObjectSet",
     ),
-    "the new set does not stay in the field": (
-        "Object ordered = new OrderedSet<Object>();\n"
-        "        unsafe.putObjectVolatile(unsafe.staticFieldBase(field), "
-        "unsafe.staticFieldOffset(field), ordered);",
-        "Object ordered = new OrderedSet<Object>();",
-        "did not take the new set",
+    "an iterator's field is missing": (
+        '{"iterator1", "iterator2"}',
+        '{"iterator1", "noSuchField"}',
+        "noSuchField",
+    ),
+    "an iterator's field has another type": (
+        '{"iterator1", "iterator2"}',
+        '{"iterator1", "size"}',
+        "Can not set int field arc.struct.ObjectSet.size",
+    ),
+    "the set does not use the new iterators": (
+        "field.set(set, new ByPosition(set));",
+        "",
+        "ObjectSet.iterator does not use the new iterators",
     ),
 }
 """For each fault: the source it replaces, what replaces it, and what the server's log then says."""
