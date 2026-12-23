@@ -28,6 +28,7 @@ GATE_FILES = (
     ".pre-commit-config.yaml",
     ".gitleaks.toml",
     ".gitleaksignore",
+    "scripts/integration_needed.py",
     "scripts/path_guard.py",
 )
 CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {

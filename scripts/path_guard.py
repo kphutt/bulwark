@@ -24,13 +24,15 @@ import re
 import subprocess
 import sys
 
-# The gate paths under "Who merges a pull request" in AGENTS.md, and two more files: gitleaks skips
-# the findings .gitleaksignore lists, and a change to this script changes what the others need.
+# The gate paths under "Who merges a pull request" in AGENTS.md, and three more files: gitleaks
+# skips the findings .gitleaksignore lists, integration_needed.py can skip the integration tests,
+# and a change to this script changes what the others need.
 GATE_PATHS = (
     ".github",
     ".pre-commit-config.yaml",
     ".gitleaks.toml",
     ".gitleaksignore",
+    "scripts/integration_needed.py",
     "scripts/path_guard.py",
 )
 
