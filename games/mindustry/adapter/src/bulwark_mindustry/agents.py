@@ -244,7 +244,9 @@ class ScriptedAgent:
         self.layout = layout
 
     def decide(self, observation: bytes) -> Sequence[bytes]:
-        parsed = client.parse_observation(envelope.decode_json(observation, "the observation"))
+        parsed = client.parse_observation(
+            envelope.decode_json(observation, "the observation"), with_episode=False
+        )
         return [encode_action(action) for action in decide(self.layout, parsed)]
 
 

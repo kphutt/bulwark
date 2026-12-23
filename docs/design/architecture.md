@@ -93,7 +93,7 @@ An episode can also end between two calls. The proof found that too: after a gam
 - `observe` and `act` raise `EpisodeEndedError` when the episode has ended since the last step.
 - `step` returns a result that says the episode ended.
 
-The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step. The map then stays loaded until the next `reset`.
+The pack finds the change, since only it can read the game. The Mindustry adapter, in `games/mindustry/adapter/src/bulwark_mindustry/adapter.py`, compares the plugin's count of map loads in `observe`, and has the plugin refuse an action sent for another map. In `step` it sees the game's tick start again near 0. The bridge also reports a game over in the step reply, and stops the step at the tick the game ended in, so a lost or won game ends the episode in that step. The map then stays loaded until the next `reset`.
 
 ### The final observation and the outcome
 

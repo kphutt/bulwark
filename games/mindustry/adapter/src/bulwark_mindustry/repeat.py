@@ -108,6 +108,16 @@ class Divergence:
     fields: tuple[str, ...]
 
 
+def without_episode(observation: Any) -> Any:
+    """Return an observation without its `episode`, which counts the server's map loads.
+
+    It differs between two runs on one server, so a comparison must leave it out.
+    """
+    if not isinstance(observation, dict):
+        return observation
+    return {name: value for name, value in observation.items() if name != "episode"}
+
+
 def canonical(value: Any) -> bytes:
     """Return the bytes the plugin writes for a JSON value: members in order, no spaces, UTF-8.
 
@@ -196,7 +206,8 @@ def play(
 ) -> Run:
     """Run one seeded run on a connected bridge, and return its steps."""
     reset = bridge.call("reset", {"map": map_name, "seed": seed})
-    observation = reset["observation"]
+    episode = reset["observation"]["episode"]
+    observation = without_episode(reset["observation"])
     steps = [Step(0, (), observation, digest(observation))]
     for start, length in schedule(actions, ticks, step_ticks):
         # Send the step's requests together, then read their replies in order. The plugin serves
@@ -204,7 +215,8 @@ def play(
         # of the server's wait per request.
         sent = [
             bridge.send_request(
-                "place", {"block": a.block, "x": a.x, "y": a.y, "rotation": a.rotation}
+                "place",
+                {"block": a.block, "x": a.x, "y": a.y, "rotation": a.rotation, "episode": episode},
             )
             for a in actions
             if a.tick == start
@@ -227,7 +239,7 @@ def play(
         if not step.game_over and tick != start + length:
             # Another map loaded between two steps, such as from the server's console.
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
-        observation = replies[-1].result
+        observation = without_episode(replies[-1].result)
         if not isinstance(observation, dict) or observation.get("tick") != tick:
             # The observe is normally served in the same frame as the end of the step, before the
             # server's console could load another map, but check rather than trust that.
