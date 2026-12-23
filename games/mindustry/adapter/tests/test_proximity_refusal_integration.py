@@ -57,12 +57,26 @@ BROKEN = {
 
 @pytest.mark.parametrize("fault", BROKEN)
 def test_a_reset_is_refused_and_changes_nothing(fault: str, tmp_path: Path) -> None:
-    old, new, reason = BROKEN[fault]
+    assert_refused(
+        tmp_path,
+        PROXIMITY,
+        BROKEN[fault],
+        message="neighbours a fixed order",
+        logged="bulwark proximity: cannot give neighbours a fixed order",
+    )
+
+
+def assert_refused(
+    tmp_path: Path, java: Path, fault: tuple[str, str, str], message: str, logged: str
+) -> None:
+    """Build a copy of the plugin with one line of `java` changed, and check that every reset is
+    refused with `message` and changes nothing, and that the log says `logged` and the reason."""
+    old, new, reason = fault
     plugin = tmp_path / "plugin"
     shutil.copytree(server.PLUGIN_DIR, plugin, ignore=shutil.ignore_patterns("build", ".gradle"))
-    source = (plugin / PROXIMITY).read_text(encoding="utf-8")
-    assert source.count(old) == 1, "Proximity.java no longer has the line this test changes"
-    (plugin / PROXIMITY).write_text(source.replace(old, new), encoding="utf-8")
+    source = (plugin / java).read_text(encoding="utf-8")
+    assert source.count(old) == 1, f"{java.name} no longer has the line this test changes"
+    (plugin / java).write_text(source.replace(old, new), encoding="utf-8")
     jar = build_plugin_locked(server.find_java(), plugin, tmp_path / "jar")
 
     with (
@@ -71,7 +85,7 @@ def test_a_reset_is_refused_and_changes_nothing(fault: str, tmp_path: Path) -> N
     ):
         before = bridge.call("observe")
         for _ in range(2):
-            with pytest.raises(RemoteError, match="neighbours a fixed order") as refused:
+            with pytest.raises(RemoteError, match=message) as refused:
                 bridge.reset("Maze", 0)
             assert refused.value.code == envelope.INTERNAL_ERROR
         after = bridge.call("observe")
@@ -79,5 +93,5 @@ def test_a_reset_is_refused_and_changes_nothing(fault: str, tmp_path: Path) -> N
 
     # The same map is still loaded, at the same tick. `episode` in it counts map loads.
     assert after == before
-    assert "bulwark proximity: cannot give neighbours a fixed order" in log
+    assert logged in log
     assert reason in log

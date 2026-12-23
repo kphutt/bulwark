@@ -190,9 +190,9 @@ final class Reset {
     }
 
     /**
-     * The random sources and counters a reset sets, and the private fields it reaches them by. The
-     * bridge doc's Seeding section lists every random source in Mindustry v160.8 and says why each
-     * one is or is not here.
+     * The random sources, counters and lists a reset sets, and the private fields it reaches them
+     * by. The bridge doc's Seeding section lists every random source in Mindustry v160.8 and says
+     * why each one is or is not here.
      */
     static final class Seeds {
         private static Seeds found;
@@ -205,6 +205,8 @@ final class Reset {
         private final Field physicsWorlds;
         /** {@code PhysicsProcess.PhysicsWorld.rand}: each world's generator for stacked bodies. */
         private final Field physicsRand;
+        /** {@code PhysicsProcess.pendingAdds}: new units' bodies, waiting for the next tick. */
+        private final Field physicsPending;
         /**
          * {@code ConstructBlock.lastPlayed}: the wall-clock time of the last build sound. It
          * decides whether a finished build draws from {@code Mathf.rand}. See {@link #beforeLoad}.
@@ -220,6 +222,10 @@ final class Reset {
             lightningSeed = open(Lightning.class, "lastSeed");
             physicsWorlds = open(PhysicsProcess.class, "physics");
             physicsRand = open(PhysicsProcess.PhysicsWorld.class, "rand");
+            physicsPending = open(PhysicsProcess.class, "pendingAdds");
+            if (physicsPending.getType() != Seq.class) {
+                throw new NoSuchFieldException("PhysicsProcess.pendingAdds is not a Seq");
+            }
             buildSoundTime = open(ConstructBlock.class, "lastPlayed");
             freeQueue = open(Groups.class, "freeQueue");
             pools = open(Pools.class, "typePools");
@@ -230,10 +236,10 @@ final class Reset {
                 try {
                     found = new Seeds();
                 } catch (ReflectiveOperationException | RuntimeException e) {
-                    arc.util.Log.err("bulwark reset: cannot reach a random source", e);
+                    arc.util.Log.err("bulwark reset: cannot reach a field a reset sets", e);
                     throw new Methods.CallError(Protocol.INTERNAL_ERROR,
-                            "The plugin cannot reach every random source in this Mindustry build, "
-                                    + "so it cannot start a repeatable run.");
+                            "The plugin cannot reach every field a reset sets in this Mindustry "
+                                    + "build, so it cannot start a repeatable run.");
                 }
             }
             return found;
@@ -249,6 +255,10 @@ final class Reset {
         void beforeLoad(long seed) {
             try {
                 emptyPools();
+                // PhysicsProcess.reset clears its other lists but not this one. A unit added after
+                // the old map's last physics step, such as the builder or a wave's units, would
+                // leave its body here, and that body would push the new map's units.
+                ((Seq<?>) physicsPending.get(Vars.unitPhysics)).clear();
                 // Entity ids feed Mathf.randomSeed and the air units' drift, so they start again at 0.
                 entityId.setInt(null, 0);
                 lightningSeed.setInt(null, 0);
