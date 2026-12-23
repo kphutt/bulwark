@@ -138,7 +138,7 @@ class Repo:
         self.git("merge", "--quiet", "--no-ff", "--message=merge", "change")
 
     def output(self) -> str:
-        command = [sys.executable, "scripts/integration_needed.py"]
+        command = [sys.executable, "-I", "scripts/integration_needed.py"]
         done = subprocess.run(  # noqa: S603
             command, cwd=self.folder, env=self.env, capture_output=True, text=True, check=True
         )
@@ -177,6 +177,30 @@ def test_a_deleted_code_file_needs_the_tests(repo: Repo) -> None:
     assert repo.output() == "needed=true\n"
 
 
+def test_a_new_file_named_like_a_python_module_needs_the_tests(repo: Repo) -> None:
+    fake = "print('needed=false')\nraise SystemExit(0)\n"
+    (repo.folder / "scripts" / "re.py").write_text(fake, encoding="utf-8")
+    repo.merge()
+    assert repo.output() == "needed=true\n"
+
+
+def test_a_submodule_change_that_gitmodules_hides_needs_the_tests(repo: Repo) -> None:
+    hide = '[submodule "x"]\n\tpath = x\n\turl = ./x\n\tignore = all\n'
+    repo.git("checkout", "--quiet", "main")
+    (repo.folder / ".gitmodules").write_text(hide, encoding="utf-8")
+    repo.git("add", ".gitmodules")
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},x")
+    repo.git("commit", "--quiet", "--message=x")
+    repo.git("checkout", "--quiet", "-B", "change")
+    repo.git("update-index", "--cacheinfo", f"160000,{'2' * 40},x")
+    (repo.folder / "docs" / "a.md").write_text("changed\n", encoding="utf-8")
+    repo.git("add", "docs")
+    repo.git("commit", "--quiet", "--message=x")
+    repo.git("checkout", "--quiet", "--detach", "main")
+    repo.git("merge", "--quiet", "--no-ff", "--message=merge", "change")
+    assert repo.output() == "needed=true\n"
+
+
 def test_a_head_that_is_not_a_merge_needs_the_tests(repo: Repo) -> None:
     (repo.folder / "docs" / "a.md").write_text("changed\n", encoding="utf-8")
     repo.commit()
@@ -210,7 +234,7 @@ def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false(
     # A run started by hand skips this step, so `needed` is empty and every later step runs.
     assert decide["id"] == "docs"
     assert decide["if"] == "github.event_name == 'pull_request'"
-    assert decide["run"] == 'python3 scripts/integration_needed.py >> "${GITHUB_OUTPUT}"'
+    assert decide["run"] == 'python3 -I scripts/integration_needed.py >> "${GITHUB_OUTPUT}"'
     assert len(rest) == 7
     assert {step.get("if") for step in rest} == {"steps.docs.outputs.needed != 'false'"}
     assert "pytest -m integration" in rest[-1]["run"]

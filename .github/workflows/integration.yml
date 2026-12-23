@@ -39,12 +39,13 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # Uses the runner's own python3, so a pull request with only docs installs nothing. Every
+      # Uses the runner's own python3, so a pull request with only docs installs nothing. -I keeps
+      # a new file in scripts/, such as re.py, from being imported in place of Python's own. Every
       # step below runs unless this one printed `needed=false`. If this step fails, the job fails.
       - name: Check whether only docs changed
         id: docs
         if: github.event_name == 'pull_request'
-        run: python3 scripts/integration_needed.py >> "${GITHUB_OUTPUT}"
+        run: python3 -I scripts/integration_needed.py >> "${GITHUB_OUTPUT}"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.docs.outputs.needed != 'false'

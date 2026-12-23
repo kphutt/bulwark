@@ -69,7 +69,9 @@ def needed() -> bool:
     # With no second parent, HEAD is not GitHub's merge commit, and HEAD^1 is not the base.
     if git("rev-parse", "--verify", "--quiet", "HEAD^2") is None:
         return True
-    diff = git("diff", "--raw", "-z", "--find-renames", "HEAD^1", "HEAD")
+    # A committed .gitmodules can hide a submodule change from git diff, so ask for all of them.
+    options = ("--raw", "-z", "--find-renames", "--ignore-submodules=none")
+    diff = git("diff", *options, "HEAD^1", "HEAD")
     return diff is None or not only_docs(diff)
 
 
