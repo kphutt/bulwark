@@ -58,7 +58,8 @@ def read(report: str) -> tuple[list[str], int, int, int]:
     only set up adds none, but still gets a testcase that looks like a passed one. Each subtest adds
     one too, so an honest run can have more results than tests, never fewer. These are totals, so
     the extra results of subtests can make up for a test with no result. With `--trace`, a test adds
-    one though its body never ran, so the workflow names a debugger that makes such a test fail.
+    one though its body never ran. So the workflow names a debugger that makes such a test fail,
+    and asks for the plugin that reads that name.
     """
     root = ET.fromstring(report)  # noqa: S314
     passed = []

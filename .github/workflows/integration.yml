@@ -127,10 +127,12 @@ jobs:
         # -ra prints why a test was skipped. The report lets the next step see that tests passed.
         # --pdbcls names a debugger that does not exist, so a test that would stop in one fails.
         # Without it, --trace in pytest's settings stops each test at its first line and, with no
-        # input to read, reports it as passed. pytest uses the last --pdbcls it reads, this one.
+        # input to read, reports it as passed. pytest uses the last --pdbcls it reads, this one, but
+        # only while its debugging plugin is on. So `-p debugging` asks for that plugin: if the
+        # settings turn it off, pytest stops with an error and writes no report.
         run: >-
           mise exec -- uv run --frozen python -m pytest -m integration
-          --pdbcls=builtins:no_debugger -ra --durations=20
+          -p debugging --pdbcls=builtins:no_debugger -ra --durations=20
           --junitxml="${RUNNER_TEMP}/integration-junit.xml"
 
       # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
