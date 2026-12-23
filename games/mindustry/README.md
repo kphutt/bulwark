@@ -67,7 +67,7 @@ mise exec -- uv run python -m pytest -m integration
 
 The first run downloads the server jar and Gradle, so it needs the network. A full run on a Windows PC took 272 seconds.
 
-GitHub runs them on every pull request into `main`, except one that changes only docs. To run them there without a pull request, push your branch, then start the workflow on it:
+GitHub runs them on every pull request into `main`, except one that changes only docs, and on every push to `main`. To run them there without a pull request, push your branch, then start the workflow on it:
 
 ```sh
 gh workflow run integration.yml --ref <branch>

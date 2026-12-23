@@ -75,7 +75,7 @@ pre-commit run --all-files --hook-stage manual
 
 The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the hooks.
 
-A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides, and says which in the job summary. The job fails unless a test passed and none was skipped. That run is not a required check yet, so read its result before you merge. To run them on your machine:
+A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides, and says which in the job summary. It also runs them on every push to `main`, whatever changed. The job fails when a test is skipped or when fewer tests pass than the minimum the workflow sets. A few tests can go before that fails, so a pull request that removes more than a few on purpose lowers the minimum. That run is not a required check yet, so read its result before you merge. To run them on your machine:
 
 ```sh
 mise exec -- uv run python -m pytest -m integration
@@ -159,7 +159,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
 2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
-   - The names of the checks that are green on that SHA.
+   - The names of the checks that are green on that SHA. For `integration`, also say "tests ran" or "skipped, only docs changed", because the check is green either way. The run's job summary says which.
    - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
    - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python; for a change under point 4, what gets weaker, the Decision or Dial line, and when the body last changed, which must be before the clean review started.
 
