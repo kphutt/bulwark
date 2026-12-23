@@ -116,7 +116,7 @@ Games differ in what they allow. A pack reports its game's capabilities, and the
 |---|---|---|
 | Can pause | The game waits between calls, so a step runs its count of steps and then holds, unless the episode ends first | Yes |
 | Fixed step | Each step is the same length of game time | Yes, one step is one tick at 1/60 of a second |
-| Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | Yes, as measured: every run measured with the plugin's fixes repeats at every step, on one server or on two. The runs measured are few, and the [bridge doc](mindustry-bridge.md#what-a-run-can-rely-on) lists them and what is not yet measured |
+| Seeded | Whether the same map, seed, settings and actions give the same run, as measured: yes, no, or not measured | Yes for most runs measured with the plugin's fixes: they repeat at every step, on one server or on two. One long run did not. The runs measured are few, and the [bridge doc](mindustry-bridge.md#what-a-run-can-rely-on) lists them and what is not yet measured |
 
 Seeded has three values because the plan said yes, and the first measurement said no. Mindustry said yes only after a fix, and a second measurement. Later measurements of other kinds of runs found more causes, and each had its own fix. Yes and no are both results of a measurement. A pack that has not measured says so, and never claims yes. Only yes lets a caller expect a replay to match.
 
