@@ -91,7 +91,7 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
 
 ## Conventions
 
-- Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.
+- Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge, and what it must show first.
 - Keep the core free of game terms. If code names a turret, a wave or an ore, it belongs in a game pack.
 - Start shared code in a pack. Move it to `core/` only when a second pack needs it.
 - Write scripts in Python, not shell pipelines, so they run the same on Windows, macOS and Linux.
@@ -140,7 +140,7 @@ Run these from a clean checkout of `main`, on a branch named for the pass.
 
 ## Who merges a pull request
 
-Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2. [Decision 0005](docs/decisions/0005-the-agent-merges-on-recorded-evidence.md) has the reasons.
+Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2. [Decision 0013](docs/decisions/0013-the-agent-merges-a-weakening-change-on-evidence.md) has the reasons.
 
 1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
 2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
@@ -159,7 +159,13 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 
    On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet.
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
-4. **A person merges any weakening change.** A change that weakens, removes or skips a check is always merged by a person, never the agent. That covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. It also covers any change to this section, or to the rules that send a change to a person.
+4. **A weakening change needs its reason on record.** The agent may merge a change that weakens, removes, skips or narrows a check, or that changes this section or another merge or review rule, when all of these hold:
+   - The pull request's body says what gets weaker.
+   - The body gives the reason with its evidence, as a dated Decision line, or as a Dial line that names the signal that would move it. A choice put off for later does not merge.
+   - The automated review is clean on the final head, and the body already said both of these when that review ran.
+
+   This covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. Points 1 to 3 still apply.
+5. **Some actions need the maintainer's yes first, whoever merges.** They are changing who can see the repo, deleting data or a resource, spending money or adding a cost, handling a secret value, sending a message, publishing a release, taking a live site down, and opening new access or a new public surface. A change to a repo security setting, branch protection included, is one too. So is a pull request that removes or narrows this list, or drops proof that points 1 to 4 ask for. The agent asks in chat, records the yes on the pull request, then merges.
 
 ## License for contributors
 

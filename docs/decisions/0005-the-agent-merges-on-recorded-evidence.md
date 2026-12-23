@@ -1,6 +1,6 @@
 ---
 type: record
-status: active
+status: superseded
 created: 2026-11-28
 ---
 
@@ -8,7 +8,7 @@ created: 2026-11-28
 
 ## Status
 
-Accepted
+Superseded by [decision 0013](0013-the-agent-merges-a-weakening-change-on-evidence.md) on 2026-12-22. A person no longer has to merge a change that weakens a check or changes the merge rule. The text below is the rule as it stood before then.
 
 ## Context
 
@@ -37,4 +37,4 @@ The agent merges a pull request on recorded evidence. Gate paths also need a sec
 
 - AGENTS.md "Who merges a pull request" states the rule. `.github/CODEOWNERS` records ownership and names the gate paths.
 - Branch protection requires a pull request and the strict `verify` check. A required path guard for the gate paths is backlog item BW-2.
-- To change this rule, write a new record that supersedes this one. A person merges it.
+- To change this rule, write a new record that supersedes this one. Under this record a person merged it; decision 0013 replaces that.
