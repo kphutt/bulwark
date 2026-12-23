@@ -47,8 +47,9 @@ def test_capabilities_refuse_a_flag_that_is_not_a_bool(field: str, value: object
 
 @pytest.mark.parametrize("value", ["no", True, False, None])
 def test_capabilities_refuse_seeded_that_is_not_a_seeded_value(value: object) -> None:
-    with pytest.raises(TypeError, match="seeded"):
+    with pytest.raises(TypeError) as caught:
         Capabilities(can_pause=True, fixed_step=True, seeded=value)  # type: ignore[arg-type]
+    assert str(caught.value) == f"seeded must be a Seeded value, got {value!r}"
 
 
 def test_capabilities_are_frozen() -> None:
