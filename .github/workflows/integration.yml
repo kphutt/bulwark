@@ -131,11 +131,11 @@ jobs:
 
       # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
       # a few, for example with -k. This fails unless the report shows at least 223 tests passed, at
-      # least one of them in every file the script lists, and none skipped or failed. It puts the
-      # counts in the job summary. The suite held 233 tests when 223 was chosen, on 2026-12-23. While
-      # 233 pass, the job stays green when up to 10 are lost and each file keeps one, and more as the
-      # suite grows. When more than 243 pass, raise the minimum to 10 under the count, here and in
-      # scripts/tests/test_integration_needed.py.
+      # least one of them outside a class in every file the script lists, and none skipped or failed.
+      # It puts the counts in the job summary. The suite held 233 tests when 223 was chosen, on
+      # 2026-12-23. While 233 pass, the job stays green when up to 10 are lost and each file keeps
+      # one, and more as the suite grows. When more than 243 pass, raise the minimum to 10 under the
+      # count, here and in scripts/tests/test_integration_needed.py.
       #
       # Code in the pull request runs in this same job and can still fake the report. So read every
       # change to any code or configuration the job runs, such as scripts/check_junit.py, a test or

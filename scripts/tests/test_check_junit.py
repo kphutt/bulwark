@@ -23,10 +23,10 @@ spec.loader.exec_module(script)
 FILES: tuple[str, ...] = script.EXPECTED_FILES
 
 
-def passed_in(path: str, group: str = "") -> str:
-    """A passed test as pytest reports it: the file's path with dots, then any test class."""
+def passed_in(path: str, after: str = "") -> str:
+    """A passed test as pytest reports it: the file's path with dots, then <after>."""
     module = path.removesuffix(".py").replace("/", ".")
-    return f'<testcase classname="{module}{group}" name="p"/>'
+    return f'<testcase classname="{module}{after}" name="p"/>'
 
 
 # One passed test in every expected file, so only the thing a test adds or removes can fail.
@@ -74,8 +74,8 @@ def too_few(passed: int, minimum: int) -> str:
 
 def no_pass(*positions: int) -> str:
     return (
-        f"No test passed in {len(positions)} of the {ALL} expected test files. Their places in "
-        f"EXPECTED_FILES in scripts/check_junit.py, counted from 1: "
+        f"No test outside a class passed in {len(positions)} of the {ALL} expected test files. "
+        f"Their places in EXPECTED_FILES in scripts/check_junit.py, counted from 1: "
         f"{', '.join(map(str, positions))}. If a file was removed on purpose, take it off that "
         "list.\n"
     )
@@ -155,11 +155,6 @@ def test_a_file_with_only_a_skipped_test_fails(tmp_path: Path) -> None:
     assert done.stderr == f"Not every test ran: {ALL - 1} passed, 1 skipped, 0 failed.\n"
 
 
-def test_a_test_in_a_class_counts_for_its_file() -> None:
-    read = script.read(report(*[passed_in(path, ".TestA.TestB") for path in FILES]))
-    assert script.places_without_a_pass(read[0]) == []
-
-
 @pytest.mark.parametrize(
     "case",
     [
@@ -171,6 +166,9 @@ def test_a_test_in_a_class_counts_for_its_file() -> None:
         passed_in(Path(FILES[0]).name),
         passed_in(FILES[0].replace("_integration.py", "_more_integration.py")),
         passed_in(FILES[0], "_more"),
+        # A test class, or a file in a folder with the listed file's name: the two look the same.
+        passed_in(FILES[0], ".TestA"),
+        passed_in(FILES[0], ".test_x"),
     ],
 )
 def test_a_test_that_is_not_from_the_file_does_not_count_for_it(case: str) -> None:
@@ -194,35 +192,83 @@ def test_the_list_matches_the_integration_test_files_in_the_repo() -> None:
     assert list(FILES) == sorted(found)
 
 
+MARKED = "import pytest\npytestmark = pytest.mark.integration\ndef test_a(): pass\n"
+
+
+def write(folder: Path, files: dict[str, str]) -> None:
+    """Write a small repo that has this repo's own pytest settings."""
+    shutil.copy(REPO / "pyproject.toml", folder)
+    for path, text in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(text, encoding="utf-8")
+
+
+def run_pytest(folder: Path, *options: str) -> str:
+    kept = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    command = [sys.executable, "-m", "pytest", "-m", "integration", *options]
+    return subprocess.run(  # noqa: S603
+        command, cwd=folder, env=kept, capture_output=True, text=True, check=True
+    ).stdout
+
+
+def check_a_real_report(folder: Path, *options: str) -> tuple[int, str]:
+    run_pytest(folder, f"--junitxml={folder / 'junit.xml'}", *options)
+    done = run(folder, None)
+    return done.returncode, done.stderr
+
+
 def test_a_real_pytest_report_names_each_file_as_the_check_expects(tmp_path: Path) -> None:
-    """Run stub files at the real paths, under the repo's own pytest settings."""
-    shutil.copy(REPO / "pyproject.toml", tmp_path)
-    for path in FILES:
-        stub = tmp_path / path
-        stub.parent.mkdir(parents=True, exist_ok=True)
-        stub.write_text(
-            "import pytest\npytestmark = pytest.mark.integration\ndef test_a(): pass\n",
-            encoding="utf-8",
-        )
-    # The second file holds only a test in a class.
-    (tmp_path / FILES[1]).write_text(
-        "import pytest\n@pytest.mark.integration\nclass TestA:\n    def test_a(self): pass\n",
-        encoding="utf-8",
-    )
-    junit = tmp_path / "junit.xml"
-
-    def check(*options: str) -> tuple[int, str]:
-        kept = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-        command = [sys.executable, "-m", "pytest", "-m", "integration", f"--junitxml={junit}"]
-        subprocess.run(  # noqa: S603
-            [*command, *options], cwd=tmp_path, env=kept, capture_output=True, check=True
-        )
-        done = run(tmp_path, None)
-        return done.returncode, done.stderr
-
-    assert check() == (0, "")
+    write(tmp_path, dict.fromkeys(FILES, MARKED))
+    assert check_a_real_report(tmp_path) == (0, "")
     # A dropped file is not in the report at all, and pytest still exits 0.
-    assert check(f"--ignore={FILES[1]}", f"--deselect={FILES[2]}") == (1, no_pass(2, 3))
+    options = [f"--ignore={FILES[1]}", f"--deselect={FILES[2]}"]
+    assert check_a_real_report(tmp_path, *options) == (1, no_pass(2, 3))
+
+
+@pytest.mark.parametrize("inside", ["test_x.py", "Testx_test.py", "TestA/test_x.py"])
+def test_a_folder_with_the_name_of_a_missing_file_does_not_stand_in_for_it(
+    tmp_path: Path, inside: str
+) -> None:
+    folder = FILES[1].removesuffix(".py")
+    write(tmp_path, dict.fromkeys([FILES[0], f"{folder}/{inside}", *FILES[2:]], MARKED))
+    assert check_a_real_report(tmp_path) == (1, no_pass(2))
+    # The test in the folder did run, so its name in the report was not taken for the file.
+    assert (tmp_path / "junit.xml").read_text(encoding="utf-8").count("<testcase ") == ALL
+
+
+def files_with_the_mark(folder: Path) -> list[str]:
+    """Ask pytest which files hold a test with the mark, so it counts however it is written."""
+    listed = run_pytest(folder, "--collect-only", "-q")
+    return sorted(set(re.findall(r"^(\S+\.py)::", listed, re.MULTILINE)))
+
+
+def test_every_file_with_the_integration_mark_is_in_the_list() -> None:
+    assert files_with_the_mark(REPO) == list(FILES)
+
+
+def test_the_mark_is_found_however_it_is_written(tmp_path: Path) -> None:
+    head = "import pytest\nfrom pytest import mark as m\n"
+    marked = {
+        "alias": f"{head}@m.integration\ndef test_a(): pass\n",
+        "class": f"{head}@pytest.mark.integration\nclass TestA:\n    def test_a(self): pass\n",
+        "decorator": f"{head}@pytest.mark.integration\ndef test_a(): pass\n",
+        "hook": "def test_hook(): pass\n",
+        "list": f"{head}pytestmark = [pytest.mark.integration]\ndef test_a(): pass\n",
+        "param": f"{head}@pytest.mark.parametrize('a', [1, "
+        "pytest.param(2, marks=pytest.mark.integration)])\ndef test_a(a): pass\n",
+        "pytestmark": MARKED,
+    }
+    files = {f"scripts/tests/test_{name}.py": text for name, text in marked.items()}
+    only_words = "# pytest.mark.integration\nMARK = 'pytest.mark.integration'\n"
+    others = {
+        "scripts/tests/test_words.py": f"{only_words}def test_integration(): pass\n",
+        "scripts/tests/conftest.py": "def pytest_collection_modifyitems(items):\n"
+        "    for item in items:\n"
+        "        if item.name == 'test_hook':\n"
+        "            item.add_marker('integration')\n",
+    }
+    write(tmp_path, files | others)
+    assert files_with_the_mark(tmp_path) == sorted(files)
 
 
 @pytest.mark.parametrize(
