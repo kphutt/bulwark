@@ -70,9 +70,9 @@ To run every commit-stage check across the repo:
 pre-commit run --all-files
 ```
 
-The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep them fast. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
+The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep them fast. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the hooks.
 
-A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. Run them by hand before you open a pull request that touches the plugin or the adapter's client:
+A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides. That run is not a required check yet, so read its result before you merge. To run them on your machine:
 
 ```sh
 mise exec -- uv run python -m pytest -m integration
