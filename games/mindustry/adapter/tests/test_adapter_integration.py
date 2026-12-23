@@ -162,7 +162,7 @@ def test_each_action_sent_after_another_connection_reset_the_map_is_refused(
     assert bridge.record == [(json.loads(action)["type"], client.MAP_ENDED)]
 
 
-def test_the_first_map_is_episode_one_and_each_load_adds_one(
+def test_a_step_keeps_the_episode_and_a_reset_adds_one(
     mindustry_server: RunningServer, episode: tuple[MindustryAdapter, RecordingBridge]
 ) -> None:
     mindustry, bridge = episode
