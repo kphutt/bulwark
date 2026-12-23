@@ -10,11 +10,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 TEST_JOBS = ("linux", "windows")
-MANUAL_RUN = re.compile(r"pre-commit run (\S+) --all-files --hook-stage manual\b.*")
+# The whole command, so nothing after it, such as `|| true`, can hide a failure.
+MANUAL_RUN = re.compile(
+    r"pre-commit run (\S+) --all-files --hook-stage manual --show-diff-on-failure"
+)
 
 
 def problems(config: dict[str, Any], workflow: dict[str, Any]) -> list[str]:
@@ -30,8 +34,14 @@ def problems(config: dict[str, Any], workflow: dict[str, Any]) -> list[str]:
         found.append("no hook is at the manual stage")
     jobs = workflow["jobs"]
     for name in TEST_JOBS:
-        runs = [MANUAL_RUN.fullmatch(str(step.get("run", ""))) for step in jobs[name]["steps"]]
-        named = {match.group(1) for match in runs if match}
+        named = set()
+        for step in jobs[name]["steps"]:
+            match = MANUAL_RUN.fullmatch(str(step.get("run", "")))
+            # Any other key, such as `if` or `continue-on-error`, can skip the step or its failure.
+            if match and set(step) == {"name", "run"}:
+                named.add(match.group(1))
+        if not set(jobs[name]) <= {"runs-on", "timeout-minutes", "steps"}:
+            found.append(f"{name} has a setting that could skip it or change how its steps run")
         if named != manual:
             found.append(f"{name} runs {sorted(named)}, the manual stage has {sorted(manual)}")
     verify = jobs["verify"]
@@ -65,6 +75,35 @@ def test_a_hook_missing_from_one_job_is_reported() -> None:
     config, workflow = load()
     workflow["jobs"]["windows"]["steps"].pop()
     assert [line.split()[0] for line in problems(config, workflow)] == ["windows"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"run": "pre-commit run pytest --all-files --hook-stage manual || true"},
+        {
+            "run": "pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure"
+            " || true"
+        },
+        {"continue-on-error": True},
+        {"if": "false"},
+        {"shell": "bash {0} || true"},
+    ],
+)
+def test_a_step_that_can_hide_a_failure_does_not_count(change: dict[str, Any]) -> None:
+    config, workflow = load()
+    steps = workflow["jobs"]["linux"]["steps"]
+    next(step for step in steps if "run pytest " in step.get("run", "")).update(change)
+    assert [line.split()[0] for line in problems(config, workflow)] == ["linux"]
+
+
+@pytest.mark.parametrize("key", ["if", "continue-on-error", "defaults", "env"])
+def test_a_job_setting_that_can_hide_a_failure_is_reported(key: str) -> None:
+    config, workflow = load()
+    workflow["jobs"]["windows"][key] = "anything"
+    assert problems(config, workflow) == [
+        "windows has a setting that could skip it or change how its steps run"
+    ]
 
 
 def test_an_empty_manual_stage_is_reported() -> None:
