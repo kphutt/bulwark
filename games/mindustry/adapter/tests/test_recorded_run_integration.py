@@ -103,8 +103,10 @@ class Recorded:
     tree: dict[str, bytes]
 
 
-def record(port: int, agent: Agent, runs_dir: Path) -> Recorded:
-    """Record one run of Maze at seed 0 with `agent`, from the checkout this file is in."""
+def record(
+    port: int, agent: Agent, runs_dir: Path, map_name: str = MAP, loop: LoopSettings = LOOP
+) -> Recorded:
+    """Record one run of `map_name` at seed 0 with `agent`, from the checkout this file is in."""
     top = Path(git(Path(__file__).parent, "rev-parse", "--show-toplevel").decode().strip())
     code = capture_code_state(top)
     before = tree(top)
@@ -122,10 +124,10 @@ def record(port: int, agent: Agent, runs_dir: Path) -> Recorded:
                 mindustry,
                 agent,
                 scorer=MindustryScorer(),
-                map=MAP,
+                map=map_name,
                 seed=SEED,
                 settings={},
-                loop=LOOP,
+                loop=loop,
                 record=recording,
             )
         finally:

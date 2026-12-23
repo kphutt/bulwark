@@ -146,6 +146,11 @@ final class Reset {
                     "The plugin cannot run this Mindustry build's pathfinder on game time, "
                             + "so it cannot start a repeatable run.");
         }
+        if (!Proximity.ready()) {
+            throw new Methods.CallError(Protocol.INTERNAL_ERROR,
+                    "The plugin cannot give buildings' neighbours a fixed order in this Mindustry "
+                            + "build, so it cannot start a repeatable run.");
+        }
 
         Vars.logic.reset();
         seeds.beforeLoad(params.seed());

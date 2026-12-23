@@ -21,7 +21,7 @@ The game waits while the agent decides. Then it runs a set number of ticks, each
 - Scores and an outcome. The Mindustry scores are `waves_run` and `core_health`.
 - A replay. The core sends the logged actions to a fresh game, and every observation must match the log.
 - A comparison of two runs, on the outcome first and then on each score.
-- Repeatable runs. On Fork, two runs with the same seed and actions gave the same observations at every step through five waves.
+- Repeatable runs on what was tested. Mindustry's own order for handling neighbouring buildings changes from run to run, so the plugin changes it to the order they were added. With that, on Fork, a run with drills, merging belts and routers feeding guns matched its replay 30 times out of 30. On Maze at seed 0, all 66 pairs of scripted runs matched. Untested: other machines, and long runs with big factories, power or liquids through waves. The [bridge doc](docs/design/mindustry-bridge.md#what-a-run-can-rely-on) has the limits.
 
 The 9 waves are one map and one seed. An agent that sends no actions runs 2 on Maze. The [pack README](games/mindustry/README.md#the-scripted-agent) has the settings.
 

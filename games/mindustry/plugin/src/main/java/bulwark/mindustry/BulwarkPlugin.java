@@ -38,6 +38,8 @@ public class BulwarkPlugin extends Plugin {
             clock.install();
             // The ground pathfinder works once per tick on the game thread, not on its own thread.
             Pathing.install();
+            // Each building lists its neighbours in a fixed order, not by the JVM's identity hashes.
+            Proximity.install();
             // The game thread calls the bridge's update once per frame, to drain its request queue.
             Core.app.addListener(bridge);
             InetSocketAddress address = bridge.address();
