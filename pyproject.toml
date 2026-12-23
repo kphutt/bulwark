@@ -64,6 +64,7 @@ files = [
     "games/mindustry/adapter/src",
     "games/mindustry/adapter/tests",
     "scripts/integration_needed.py",
+    "scripts/path_guard.py",
     "scripts/python_checks.py",
     "scripts/tests",
 ]

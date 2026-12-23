@@ -149,6 +149,15 @@ def test_reset_sends_the_settings_it_is_given(pair: tuple[BridgeClient, socket.s
     }
 
 
+def test_a_reset_sets_the_episode_the_client_sends_next(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    reply_with(plugin, reset_result())
+    assert bridge.reset("Fork", 42).observation.episode == 3
+    assert bridge.episode == 3
+
+
 def test_a_refused_reset_raises_remote_error(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     error = {"code": envelope.INVALID_PARAMS, "message": 'The server has no map named "Nowhere".'}

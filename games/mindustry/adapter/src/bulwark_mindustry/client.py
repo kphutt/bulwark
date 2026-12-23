@@ -36,7 +36,8 @@ NO_GAME = -32000
 """The error code for a step or observe sent with no map loaded. Clock.NO_GAME must match."""
 
 MAP_ENDED = -32001
-"""The error code for a step whose map ended before its ticks ran. Clock.MAP_ENDED must match."""
+"""The error code for a step whose map ended before its ticks ran, and for a place, remove or
+rotate sent for another episode than the loaded map's. Clock.MAP_ENDED must match."""
 
 COMING_WAVES = 10
 """How many waves an observation's coming list holds. Observation.COMING_WAVES must match."""
@@ -161,7 +162,12 @@ class Unit:
 
 @dataclass(frozen=True)
 class Observation:
-    """The observe reply. Positions are in tiles, and times are in ticks of 1/60 s."""
+    """The observe reply. Positions are in tiles, and times are in ticks of 1/60 s.
+
+    `episode` counts the server's map loads, as the protocol's Episode section says. It is None
+    in an observation the adapter handed out, which leaves it out so that a run's bytes do not
+    depend on how many maps the server loaded before.
+    """
 
     tick: int
     team: str
@@ -169,6 +175,7 @@ class Observation:
     core: Core | None
     buildings: tuple[Building, ...]
     units: tuple[Unit, ...]
+    episode: int | None
 
 
 @dataclass(frozen=True)
@@ -214,6 +221,9 @@ class BridgeClient:
     def __init__(self, sock: socket.socket) -> None:
         self._sock = sock
         self._next_id = 0
+        self.episode: int | None = None
+        """The episode of the last observation this client read, from `reset` or `observe`. A place,
+        remove or rotate that is not given an episode sends this one."""
 
     @classmethod
     def connect(
@@ -320,7 +330,9 @@ class BridgeClient:
         It runs no ticks. With no map loaded, the plugin refuses it with NO_GAME, which raises
         RemoteError.
         """
-        return parse_observation(self.call("observe"))
+        observation = parse_observation(self.call("observe"))
+        self.episode = observation.episode
+        return observation
 
     def reset(
         self, map_name: str, seed: int, settings: Mapping[str, Any] | None = None
@@ -333,38 +345,60 @@ class BridgeClient:
         params: dict[str, Any] = {"map": map_name, "seed": seed}
         if settings is not None:
             params["settings"] = dict(settings)
-        return parse_reset_result(self.call("reset", params))
+        result = parse_reset_result(self.call("reset", params))
+        self.episode = result.observation.episode
+        return result
 
-    def place(self, block: str, x: int, y: int, rotation: int) -> PlaceResult:
+    def _episode_param(self, episode: int | None) -> int:
+        if episode is not None:
+            return episode
+        if self.episode is None:
+            raise ValueError("this client has read no observation, so give an episode")
+        return self.episode
+
+    def place(
+        self, block: str, x: int, y: int, rotation: int, episode: int | None = None
+    ) -> PlaceResult:
         """Ask the game to build `block` at tile (x, y), facing `rotation`, under its normal rules.
 
         It runs no ticks. An accepted plan is only queued: the team's builder builds it during
         later steps, and the core pays for it as it goes. A plan the game would not build comes
         back with accepted False and a reason. A bad param, such as an unknown block, raises
         RemoteError with INVALID_PARAMS, and so does no map, with NO_GAME.
+
+        The plugin refuses a plan for another episode than the loaded map's, which raises
+        RemoteError with MAP_ENDED. `episode` defaults to the last one this client read.
         """
-        params = {"block": block, "x": x, "y": y, "rotation": rotation}
+        params = {
+            "block": block,
+            "x": x,
+            "y": y,
+            "rotation": rotation,
+            "episode": self._episode_param(episode),
+        }
         return parse_place_result(self.call("place", params))
 
-    def remove(self, x: int, y: int) -> RemoveResult:
+    def remove(self, x: int, y: int, episode: int | None = None) -> RemoveResult:
         """Ask the game to deconstruct the building on tile (x, y), under its normal rules.
 
         It runs no ticks. An accepted plan is only queued: the team's builder takes the building
         down during later steps, and the core is refunded as it goes. A request the game would
         not carry out, such as an empty tile or the core, comes back with accepted False and a
         reason. A bad param raises RemoteError with INVALID_PARAMS, and no map raises it with
-        NO_GAME.
+        NO_GAME. As for `place`, another episode raises it with MAP_ENDED.
         """
-        return parse_remove_result(self.call("remove", {"x": x, "y": y}))
+        params = {"x": x, "y": y, "episode": self._episode_param(episode)}
+        return parse_remove_result(self.call("remove", params))
 
-    def rotate(self, x: int, y: int, rotation: int) -> RotateResult:
+    def rotate(self, x: int, y: int, rotation: int, episode: int | None = None) -> RotateResult:
         """Turn the building on tile (x, y) to face `rotation`, the way a player's rotate key does.
 
         It takes effect at once and runs no ticks. A building that cannot turn, an empty tile or
         another team's building comes back with accepted False and a reason. A bad param raises
-        RemoteError with INVALID_PARAMS, and no map raises it with NO_GAME.
+        RemoteError with INVALID_PARAMS, and no map raises it with NO_GAME. As for `place`, another
+        episode raises it with MAP_ENDED.
         """
-        params = {"x": x, "y": y, "rotation": rotation}
+        params = {"x": x, "y": y, "rotation": rotation, "episode": self._episode_param(episode)}
         return parse_rotate_result(self.call("rotate", params))
 
     def _read_exactly(self, count: int) -> bytes:
@@ -653,15 +687,19 @@ def _unit_key(unit: Unit) -> tuple[float, float, str, str, float]:
     return (unit.y, unit.x, unit.type, unit.team, unit.health)
 
 
-def parse_observation(result: Any) -> Observation:
+def parse_observation(result: Any, *, with_episode: bool = True) -> Observation:
     """Return the observation from an observe result, or raise ProtocolError if it is malformed.
+
+    The plugin's result ends with the `episode` member. An observation the adapter handed out has
+    none, and `with_episode=False` reads that shape instead.
 
     It checks the shape games/mindustry/protocol.md gives, member order included, since a
     seeded run's observations are compared byte for byte. It also checks the orders the reference
     sets: the buildings in tile order, row by row, with no tile twice; the units by position, then
     type, team and health; and each coming wave's enemies by type and then team.
     """
-    observation = _object(result, "result", ("tick", "team", "wave", "core", "buildings", "units"))
+    members = ("tick", "team", "wave", "core", "buildings", "units")
+    observation = _object(result, "result", (*members, "episode") if with_episode else members)
     raw_buildings = _list(observation["buildings"], "buildings")
     buildings = tuple(_parse_building(entry, i) for i, entry in enumerate(raw_buildings))
     for i in range(1, len(buildings)):
@@ -687,4 +725,5 @@ def parse_observation(result: Any) -> Observation:
         core=_parse_core(observation["core"]),
         buildings=buildings,
         units=units,
+        episode=_whole(observation["episode"], "episode") if with_episode else None,
     )
