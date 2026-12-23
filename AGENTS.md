@@ -101,7 +101,7 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
   - pytest: `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`
   - ruff and mypy: `ruff.toml`, `.ruff.toml`, `mypy.ini` and `.mypy.ini`
   - git, because it can hide a file from ruff or change what a tool reads: `.gitignore`, `.ignore` and `.gitattributes`
-  - uv and mise: `uv.toml`, `.python-version`, `.tool-versions`, and `mise.toml` with its lock file and every other name mise reads
+  - uv and mise: `uv.toml`, `.python-version`, `.python-versions`, `.tool-versions`, and `mise.toml` with its lock file and every other name mise reads
 - a file that Python runs when it starts, in any folder: `sitecustomize`, `usercustomize` or any `.pth` file
 - code that a diff does not show, or that mypy reads in place of the source, in any folder: a `.pyc`, `.pyd`, `.so`, `.dll`, `.exe`, `.jar` or `.pyi` file
 - what a tool would take for an installed package, an environment or its own cache, in any folder: `.dist-info`, `.egg-info`, `.venv`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
@@ -195,7 +195,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 
    On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet.
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`. It also applies to every other script in `scripts/` but its tests, to anything in a `src/` folder outside its one package, `bulwark_core/` or `bulwark_<game>/`, and to a `.py` file at the root or in a top-level folder other than `core/`, `games/`, `scripts/` and `docs/`. In any folder, it applies to:
-   - the settings files `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.cfg`, `ruff.toml`, `.ruff.toml`, `mypy.ini`, `.mypy.ini`, `.gitignore`, `.ignore`, `.gitattributes`, `uv.toml`, `.python-version`, `.tool-versions` and `mise.toml`, with the other names mise reads
+   - the settings files `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.cfg`, `ruff.toml`, `.ruff.toml`, `mypy.ini`, `.mypy.ini`, `.gitignore`, `.ignore`, `.gitattributes`, `uv.toml`, `.python-version`, `.python-versions`, `.tool-versions` and `mise.toml`, with the other names mise reads
    - Python's start-up files `sitecustomize`, `usercustomize` and `.pth`, and `.pyc`, `.pyd`, `.so`, `.dll`, `.exe`, `.jar` and `.pyi` files
    - `.dist-info`, `.egg-info`, `.venv`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
    - a symbolic link, a submodule, and a name with `~1` or another digit after the `~`

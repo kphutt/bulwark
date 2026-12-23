@@ -65,8 +65,9 @@ GATE_NAMES = (
     "mypy.ini",
     ".mypy.ini",
     "uv.toml",
-    # uv takes a path to a Python program here, not only a version.
+    # uv takes a path to a Python program in these two, not only a version.
     ".python-version",
+    ".python-versions",
     ".tool-versions",
 )
 
@@ -111,10 +112,10 @@ GATE_PATTERN = re.compile("|".join(GATE_PATTERNS.values()), re.DOTALL)
 
 # The most bytes this script reads of a file, and of one line in it. The TOML parser can take
 # minutes on a long line.
-PROJECT_LIMITS = (64_000, 64_000)
+PROJECT_LIMITS = (64_000,) * 2  # All of it can be one line.
 LOCK_LIMITS = (1_000_000, 2_000)
-# A package pinned to one version, such as uv_build==0.13.14.
-PINNED = re.compile(r"([\w.-]+)==[\w.]+")
+# A package pinned to one version, such as uv_build==0.13.14. The `^` keeps a link out.
+PINNED = re.compile(r"^([\w.-]+)==[\w.]+")
 # A file on PyPI's own host. The group is its name.
 PYPI_FILE = re.compile(
     r"https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/"
@@ -156,14 +157,15 @@ def changed_paths(head: str) -> dict[str, bool]:
         raise GuardError("HEAD is not the merge of this pull request's last commit into its base")
     # Without --ignore-submodules=none, a .gitmodules file in the pull request can hide a change.
     options = ["-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none"]
-    fields = git("diff-tree", *options, parents[0], "HEAD").split(b"\0")
+    # Each field ends with a zero byte, so the last piece is empty.
+    fields = git("diff-tree", *options, parents[0], "HEAD").split(b"\0")[:-1]
     # Each change is two fields: `:<old mode> <new mode> <old id> <new id> <letter>`, then the path.
     # A file's mode starts with 100, and 000000 means there is none.
     return {
         path.decode("utf-8", "surrogateescape"): any(
             not mode.startswith((b"100", b"000000")) for mode in entry[1:].split()[:2]
         )
-        for entry, path in zip(fields[:-1:2], fields[1::2], strict=True)
+        for entry, path in zip(fields[::2], fields[1::2], strict=True)
     }
 
 
@@ -186,21 +188,25 @@ def read_toml(text: bytes, most: int, most_in_a_line: int) -> dict[str, Any]:
     return tomllib.loads(text.decode())
 
 
+def drop(table: dict[str, Any], *keys: str) -> None:
+    for key in table.keys() & set(keys):
+        del table[key]
+
+
 def project_settings(data: dict[str, Any]) -> list[str]:
     """Everything in a pyproject.toml file but its version, its description and its dependencies.
 
     A package that a dependency brings in is in uv.lock. The packages that build the project are
-    not, so those stay, without the version.
+    not, so those stay. An exact version is cut to `==`, so losing it still shows.
     """
     if "pytest11" in repr(data):
         raise ValueError  # The name that makes pytest load a plugin from an installed package.
-    data.pop("dependency-groups", None)
+    drop(data, "dependency-groups")
     project = data.get("project", {})
-    for key in ("version", "description", "dependencies", "optional-dependencies"):
-        project.pop(key, None)
+    drop(project, "version", "description", "dependencies", "optional-dependencies")
     build = data.get("build-system", {})
     if "requires" in build:
-        build["requires"] = [PINNED.sub(r"\1", name) for name in build["requires"]]
+        build["requires"] = [PINNED.sub(r"\1==", name) for name in build["requires"]]
     # As text, because Python reads 1 and True as equal.
     return [repr(data)]
 
@@ -209,13 +215,10 @@ def same_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def same_version(version: str) -> list[str]:
+def same_version(version: str) -> list[int | str]:
     """The numbers, words and marks in a version, so that 1.0rc1 and 1.0.RC01 give the same."""
     parts = re.findall(r"[0-9]+|[a-z]+|[!+]", version.lower())
-    return [
-        part.lstrip("0") or "0" if part.isdigit() else VERSION_WORDS.get(part, part)
-        for part in parts
-    ]
+    return [int(part) if part.isdigit() else VERSION_WORDS.get(part, part) for part in parts]
 
 
 def is_own_file(package: dict[str, Any], url: str, *, wheel: bool) -> bool:
@@ -223,17 +226,18 @@ def is_own_file(package: dict[str, Any], url: str, *, wheel: bool) -> bool:
     match = PYPI_FILE.fullmatch(url.replace("%21", "!").replace("%2B", "+"))
     if not match:
         return False
+    file = match[1]
     if wheel:
         # <name>-<version>-<build, often left out>-<python>-<abi>-<platform>.whl
-        parts = match[1].removesuffix(".whl").split("-")
-        if not match[1].endswith(".whl") or len(parts) not in (5, 6):
+        parts = file.split("-")
+        if not file.endswith(".whl") or len(parts) not in (5, 6):
             return False
         name, version = parts[:2]
     else:
         # <name>-<version>.tar.gz, where an old name can hold a dash.
-        stem = re.sub(r"\.(tar\.gz|zip)$", "", match[1])
+        stem = re.sub(r"\.(tar\.gz|zip)$", "", file)
         name, dash, version = stem.rpartition("-")
-        if stem == match[1] or not dash:
+        if stem == file or not dash:
             return False
     # Each on its own, because `a_1-1.0` and `a-1_1.0` would read the same as one text.
     return same_name(name) == same_name(package["name"]) and same_version(version) == same_version(
@@ -242,8 +246,8 @@ def is_own_file(package: dict[str, Any], url: str, *, wheel: bool) -> bool:
 
 
 def lock_sources(data: dict[str, Any]) -> list[str]:
-    """Each package in a uv.lock file with its source, and each file that has no SHA-256 or is not
-    that package's own file on PyPI.
+    """Each package in a uv.lock file with its source, and each file whose hash is not SHA-256 or
+    that is not that package's own file on PyPI. A file with no hash is a KeyError.
     """
     found = []
     for package in data.get("package", []):
@@ -254,7 +258,7 @@ def lock_sources(data: dict[str, Any]) -> list[str]:
         found += [
             repr(file)
             for file, wheel in files
-            if not SHA256.fullmatch(file.get("hash", ""))
+            if not SHA256.fullmatch(file["hash"])
             or not is_own_file(package, file["url"], wheel=wheel)
         ]
     return found
@@ -332,7 +336,7 @@ def main() -> int:
     except KeyError as error:
         print(f"path guard: the environment variable {error} is not set")
         return 1
-    except (GuardError, OSError, subprocess.CalledProcessError) as error:
+    except (GuardError, OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"path guard: cannot list the changed files: {error}")
         return 1
     if not gates:

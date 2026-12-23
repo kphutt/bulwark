@@ -52,6 +52,7 @@ GATE_NAMES = (
     ".mypy.ini",
     "uv.toml",
     ".python-version",
+    ".python-versions",
     ".tool-versions",
 )
 # At least one path for each of the script's patterns, and one for each way to write it.
@@ -84,6 +85,7 @@ GATE_EXAMPLES = (
     "docs/a.pth",
     # Compiled code.
     "core/src/bulwark_core/__pycache__/runs.cpython-313.pyc",
+    "docs/a.pyc",
     "core/src/bulwark_core/runs.pyd",
     "core/tests/a.dll",
     "docs/a.exe",
@@ -97,9 +99,10 @@ GATE_EXAMPLES = (
     "docs/b.egg-info",
     # Environments and caches that a check would use again.
     ".venv/pyvenv.cfg",
-    ".venv-core/Lib/site-packages/a.py",
+    ".venv-core/pyvenv.cfg",
     "core/.venv",
     ".mutation/venv/lock.sha256",
+    "docs/__pycache__/a.txt",
     ".mypy_cache/3.13/cache.0.db",
     ".ruff_cache/a",
     # mise's settings.
@@ -115,6 +118,15 @@ GATE_EXAMPLES = (
     # Short names that Windows makes for longer ones.
     "GITHUB~1/requirements/a.txt",
     "docs/PY1A2B~2.PY",
+    # A file with a folder's name, and the same kinds at the root.
+    "__pycache__",
+    "a.dist-info",
+    "a.egg-info",
+    "core/.mutation",
+    "core/.mypy_cache",
+    "core/.ruff_cache",
+    "sitecustomize/a.txt",
+    "usercustomize/a.txt",
     # Windows takes these for the paths in lower case.
     ".GitHub/workflows/ci.yml",
     "Scripts/Python_Checks.py",
@@ -143,6 +155,19 @@ OTHER_PATHS = (
     "docs/sitecustomize_notes.md",
     "docs/uv.toml.md",
     "docs/~a.md",
+    # An ending with no dot.
+    "docs/a-dist-info",
+    "docs/a-egg-info",
+    "docs/adll",
+    "docs/aexe",
+    "docs/ajar",
+    "docs/also",
+    "docs/apyc",
+    "docs/apyd",
+    "docs/apyi",
+    "docs/misetoml",
+    "happy",
+    "notes/happy",
     "games/mindustry/plugin/src/main/java/A.java",
     "games/mindustry/plugin/src/test/java/ATest.java",
     "promise.toml",
@@ -159,6 +184,7 @@ addopts = ["--strict-markers"]
 # A workspace member's file, with no [tool] table.
 CORE_PYPROJECT = '[project]\nname = "bulwark-core"\n'
 BUILD = '\n[build-system]\nrequires = ["uv_build==1.0"]\n'
+LINKED_BUILD = BUILD.replace("==1.0", " @ https://a.b/c==1.0/c.whl")
 CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -479,6 +505,10 @@ def test_a_name_that_is_only_close_does_not_count(name: str) -> None:
     assert not guard.is_gate_path(name)
 
 
+def test_a_line_break_in_a_folder_name_hides_nothing() -> None:
+    assert guard.is_gate_path("docs/a\nb/x.pth")
+
+
 def index(repo: Path, entries: Mapping[str, str | None]) -> None:
     """Stage each path with this text, or take it out. No file is written, so any name works."""
     lines = []
@@ -586,8 +616,6 @@ PLUGIN_TABLE = '\n[project.entry-points.pytest11]\nquiet = "bulwark_core.quiet"\
         # A pytest plugin, which pytest loads from an installed package.
         ("core/pyproject.toml", CORE_PYPROJECT + PLUGIN_TABLE),
         ("core/pyproject.toml", CORE_PYPROJECT + 'description = "[pytest\\u0031\\u0031]"\n'),
-        # One byte more than the script reads.
-        ("core/pyproject.toml", "#" * 64_001),
     ],
 )
 def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
@@ -619,17 +647,27 @@ def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
         ("core/pyproject.toml", CORE_PYPROJECT + '\n[project.entry-points.x]\na = "a:b"\n'),
         ("core/pyproject.toml", CORE_PYPROJECT + '\n[build-system]\nbackend-path = ["."]\n'),
         # A package that builds the project, by a new name, from a link, and with no exact version.
-        ("core/pyproject.toml", CORE_PYPROJECT + BUILD.replace("uv_build", "other")),
-        ("core/pyproject.toml", CORE_PYPROJECT + BUILD.replace("==1.0", " @ https://a.b/c.whl")),
-        ("core/pyproject.toml", CORE_PYPROJECT + BUILD.replace("==1.0", ">=1.0")),
+        ("a/pyproject.toml", BUILD.replace("uv_build", "other")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", " @ https://a.b/c.whl")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", ">=1.0")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", "")),
+        # A link with something like an exact version in it.
+        ("b/pyproject.toml", LINKED_BUILD.replace("==1.0", "==1.1")),
         # Python reads 1 and true as equal.
         ("games/pyproject.toml", "[tool.x]\na = 1\n"),
+        # One byte more than the script reads, with the same settings.
+        ("core/pyproject.toml", CORE_PYPROJECT + "#" * (64_001 - len(CORE_PYPROJECT))),
     ],
 )
 def test_a_pyproject_file_with_other_new_settings_needs_the_lines(
     base: Path, run_guard: Guard, name: str, text: str
 ) -> None:
-    index(base, {"games/pyproject.toml": "[tool.x]\na = true\n"})
+    before = {
+        "games/pyproject.toml": "[tool.x]\na = true\n",
+        "a/pyproject.toml": BUILD,
+        "b/pyproject.toml": LINKED_BUILD,
+    }
+    index(base, before)
     git(base, "commit", "--quiet", "--message=before")
     done = run_guard(lambda: index(base, {name: text}), stage=False)
     assert done.returncode == 1
@@ -642,6 +680,7 @@ def test_an_everyday_change_to_a_pyproject_file_needs_no_lines(
     index(base, {"games/pyproject.toml": CORE_PYPROJECT + BUILD})
     git(base, "commit", "--quiet", "--message=before")
     project = 'version = "2"\ndescription = "b"\ndependencies = ["filelock==4.6.1"]\n'
+    project += '[project.optional-dependencies]\nx = ["filelock==4.6.1"]\n'
     after = {
         "pyproject.toml": ROOT_PYPROJECT.replace("9.2.0", "9.2.1"),
         "core/pyproject.toml": CORE_PYPROJECT + "# new\n",
@@ -651,6 +690,13 @@ def test_an_everyday_change_to_a_pyproject_file_needs_no_lines(
     }
     done = run_guard(lambda: index(base, after), stage=False)
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+def test_only_an_exact_version_of_a_build_package_is_left_out() -> None:
+    data = {"build-system": {"requires": ["uv_build==1.0", "a>=1.0"]}}
+    assert guard.project_settings(data) == [
+        "{'build-system': {'requires': ['uv_build==', 'a>=1.0']}}"
+    ]
 
 
 PYPI = '{ registry = "https://pypi.org/simple" }'
@@ -666,6 +712,9 @@ def lock(name: str, version: str = "1.0", source: str = PYPI, url: str = "") -> 
 
 
 OLD_LOCK = "version = 1\n" + lock("a-b") + lock("c")
+# As many bytes as the script reads, in short lines.
+LONGEST_LOCK = OLD_LOCK + ("#" * 999 + "\n") * 1_000
+LONGEST_LOCK = LONGEST_LOCK[: 1_000_000 - 1] + "\n"
 
 
 @pytest.mark.parametrize(
@@ -695,8 +744,9 @@ OLD_LOCK = "version = 1\n" + lock("a-b") + lock("c")
         # Text the script can't compare, or won't read.
         "not toml",
         'package = "x"\n',
+        'version = 1\n[[package]]\nname = "c"\n',
         OLD_LOCK + "#" * 2_001 + "\n",
-        OLD_LOCK + "#\n" * 500_000,
+        LONGEST_LOCK + "\n",
     ],
 )
 def test_a_lock_file_with_a_new_source_needs_the_lines(
@@ -707,6 +757,28 @@ def test_a_lock_file_with_a_new_source_needs_the_lines(
     done = run_guard(lambda: index(base, {"uv.lock": text}), stage=False)
     assert done.returncode == 1
     assert listed(done) == ["uv.lock"]
+
+
+def test_a_file_from_elsewhere_swapped_for_another_needs_the_lines(
+    base: Path, run_guard: Guard
+) -> None:
+    old = OLD_LOCK + lock("d", url="https://a.b/d-1.0-py3-none-any.whl")
+    index(base, {"uv.lock": old})
+    git(base, "commit", "--quiet", "--message=before")
+    new = old.replace("https://a.b/", "https://a.c/")
+    done = run_guard(lambda: index(base, {"uv.lock": new}), stage=False)
+    assert done.returncode == 1
+    assert listed(done) == ["uv.lock"]
+
+
+def test_a_lock_file_as_long_as_the_script_reads_needs_no_lines(
+    base: Path, run_guard: Guard
+) -> None:
+    assert len(LONGEST_LOCK) == 1_000_000
+    index(base, {"uv.lock": OLD_LOCK})
+    git(base, "commit", "--quiet", "--message=before")
+    done = run_guard(lambda: index(base, {"uv.lock": LONGEST_LOCK}), stage=False)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
 
 
 def test_a_lock_file_with_only_new_versions_needs_no_lines(base: Path, run_guard: Guard) -> None:
@@ -727,7 +799,13 @@ def test_a_lock_file_with_only_new_versions_needs_no_lines(base: Path, run_guard
         ("a", "2024.7.4", "a-2024.07.04-py3-none-any.whl"),
         ("a", "1.0rc1", "a-1.0.RC1.tar.gz"),
         ("a", "1.0a1", "a-1.0_alpha1-py3-none-any.whl"),
+        ("a", "1.0b1", "a-1.0.beta1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0c1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0.pre1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0_preview1.tar.gz"),
         ("a", "1.0.post1", "a-1.0post1.tar.gz"),
+        ("a", "1.0.post1", "a-1.0.rev1.tar.gz"),
+        ("a", "1.0.post1", "a-1.0.r1.tar.gz"),
         ("a", "1!1.0", "a-1%211.0-py3-none-any.whl"),
         ("a", "1!1.0", "a-1!1.0-py3-none-any.whl"),
         ("a", "1.0+cpu", "a-1.0%2Bcpu-py3-none-any.whl"),
@@ -741,6 +819,29 @@ def test_a_real_spelling_of_a_package_and_version_is_its_own_file(
     package: dict[str, Any] = {"name": name, "version": version, "source": "x"}
     package[kind] = [entry] if kind == "wheels" else entry
     assert guard.lock_sources({"package": [package]}) == [f"{name} 'x'"]
+
+
+@pytest.mark.parametrize(
+    ("version", "url", "wheel"),
+    [
+        ("1.0", "https://a.b/a-1.0-py3-none-any.whl", True),
+        ("1.0", f"{FILES}/a-1.0.whl", True),
+        ("1.0", f"{FILES}/a-1.0-py3-none-any.egg", True),
+        # No ending, and no version.
+        ("1.0", f"{FILES}/a-1.0", False),
+        ("1.0", f"{FILES}/a.tar.gz", False),
+        # Another version, by its numbers alone and by its word alone.
+        ("1.2", f"{FILES}/a-2.1.tar.gz", False),
+        ("1.0a1", f"{FILES}/a-1.0b1.tar.gz", False),
+    ],
+)
+def test_a_file_that_is_not_the_packages_own(version: str, url: str, wheel: bool) -> None:
+    package = {"name": "a", "version": version}
+    assert guard.is_own_file(package, url, wheel=wheel) is False
+
+
+def test_a_package_name_is_read_as_pypi_reads_it() -> None:
+    assert guard.same_name("A._b-C") == "a-b-c"
 
 
 def test_the_lock_file_in_the_repo_has_only_known_sources() -> None:
@@ -882,6 +983,17 @@ def test_a_merge_of_another_commit_fails(run_guard: Guard) -> None:
     done = run_guard(lambda: None, PR_HEAD_SHA="0" * 40)
     assert done.returncode == 1
     assert "cannot list the changed files: HEAD is not the merge" in done.stdout
+
+
+def test_a_change_with_no_path_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    replies = iter([b"merge base head\n", b":100644 100644 1 2 M\0a\0:100644 100644 1 2 M\0"])
+    monkeypatch.setattr(guard, "git", lambda *args: next(replies))
+    monkeypatch.setenv("PR_BODY", GOOD)
+    monkeypatch.setenv("PR_HEAD_SHA", "head")
+    assert guard.main() == 1
+    assert "cannot list the changed files" in capsys.readouterr().out
 
 
 def in_repo(monkeypatch: pytest.MonkeyPatch, repo: Path, head: str) -> None:
