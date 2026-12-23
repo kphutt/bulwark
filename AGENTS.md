@@ -73,15 +73,15 @@ pre-commit run --all-files
 pre-commit run --all-files --hook-stage manual
 ```
 
-The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
+The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the hooks.
 
-A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. Run them by hand before you open a pull request that touches the plugin or the adapter's client:
+A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides, and says which in the job summary. The job fails unless a test passed and none was skipped. That run is not a required check yet, so read its result before you merge. To run them on your machine:
 
 ```sh
 mise exec -- uv run python -m pytest -m integration
 ```
 
-The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the core or the Mindustry adapter, or `scripts/path_guard.py`, at a time. Push the branch first, then name the file:
+The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the core or the Mindustry adapter, `scripts/check_junit.py`, `scripts/integration_needed.py` or `scripts/path_guard.py`, at a time. Push the branch first, then name the file:
 
 ```sh
 gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
@@ -91,7 +91,7 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
 
 ### Pull requests that touch a gate path
 
-`.github/workflows/path-guard.yml` runs on every pull request into `main`. When one adds, changes, moves or deletes a file under a gate path (`.github/`, `.pre-commit-config.yaml` or `.gitleaks.toml`), or changes `.gitleaksignore` or `scripts/path_guard.py`, it fails unless the body has these two lines:
+`.github/workflows/path-guard.yml` runs on every pull request into `main`. When one adds, changes, moves or deletes a file under a gate path (`.github/`, `.pre-commit-config.yaml` or `.gitleaks.toml`), or changes `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` or `scripts/path_guard.py`, it fails unless the body has these two lines:
 
 ```text
 Security review: https://<link to the review>
@@ -172,7 +172,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    ```
 
    On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet.
-3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
+3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
 4. **A weakening change needs its reason on record.** The agent may merge a change that weakens, removes, skips or narrows a check, or that changes this section or another merge or review rule, when all of these hold:
    - The pull request's body says what gets weaker.
    - The body gives the reason with its evidence, as a dated Decision line, or as a Dial line that names the signal that would move it. A choice put off for later does not merge.
