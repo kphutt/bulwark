@@ -61,30 +61,31 @@ def hook_commands(config: dict[str, Any]) -> list[str]:
 
 
 def listed_commands(source: str) -> list[str]:
-    """Return each list in a script that starts with `*uv()`, as one line."""
+    """Return each list in a script that names Python or starts with `*uv()`, as one line."""
     lists = [
         [item.value if isinstance(item, ast.Constant) else ast.unparse(item) for item in node.elts]
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.List)
     ]
-    return [" ".join(["uv", *map(str, words[1:])]) for words in lists if words[:1] == ["*uv()"]]
+    commands = [words for words in lists if "python" in words or words[:1] == ["*uv()"]]
+    return [" ".join(map(str, words)).replace("*uv()", "uv", 1) for words in commands]
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
-def test_every_python_in_a_workflow_is_isolated(path: Path) -> None:
+def test_every_python_command_in_a_workflow_is_isolated(path: Path) -> None:
     commands = run_steps(yaml.safe_load(path.read_text(encoding="utf-8")))
     assert commands
     assert [bad for command in commands for bad in not_isolated(command)] == []
 
 
-def test_every_python_in_a_hook_is_isolated() -> None:
+def test_every_python_command_in_a_hook_is_isolated() -> None:
     config = yaml.safe_load((REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     commands = hook_commands(config)
     assert any("python -" in command for command in commands)
     assert [bad for command in commands for bad in not_isolated(command)] == []
 
 
-def test_every_python_that_python_checks_starts_is_isolated() -> None:
+def test_every_python_command_in_python_checks_is_isolated() -> None:
     commands = listed_commands((REPO / "scripts" / "python_checks.py").read_text(encoding="utf-8"))
     assert len(commands) == 3
     assert [bad for command in commands for bad in not_isolated(command)] == []
@@ -137,6 +138,8 @@ def test_the_readers_see_args_and_lists() -> None:
     hooks = [{"id": "a", "entry": "python", "args": ["-m", "a"]}, {"id": "b"}]
     assert hook_commands({"repos": [{"hooks": hooks}]}) == ["python -m a", ""]
     assert listed_commands('a = [*uv(), "python", "-m", "b"]\nc = ["d"]') == ["uv python -m b"]
+    assert listed_commands('a = ["python", "-m", "b"]') == ["python -m b"]
+    assert listed_commands('a = [*uv(), "-m", "b"]') == ["uv -m b"]
 
 
 @pytest.fixture
