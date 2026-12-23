@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from bulwark_core.adapter import Capabilities, Seeded
 from bulwark_core.code_state import (
     DirtySubmoduleError,
     NestedRepositoryError,
@@ -150,6 +151,7 @@ def test_captured_state_feeds_a_run_record(repo: Path, tmp_path: Path) -> None:
         map="m",
         seed=1,
         settings={},
+        capabilities=Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES),
         commit=state.commit,
         diff=state.diff,
     )
