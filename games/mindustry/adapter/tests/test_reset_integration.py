@@ -345,6 +345,79 @@ def test_a_wave_spawned_on_the_last_tick_leaves_no_body_in_the_next_game(
     assert units_after_the_wave() == first
 
 
+# ---- what the old game's regen projectors were about to heal ----
+
+MEND_MAP = "Domain"
+"""The only built-in map where the game lets the team build a regen projector."""
+
+MEND_SPOT = (163, 87)
+"""The first projector's tile. The ground around it is flat and empty."""
+
+MEND_WALL_HEALTH = 50.0
+
+MEND_LEFT = (
+    "var f = java.lang.Class.forName('mindustry.world.blocks.defense.RegenProjector')"
+    ".getDeclaredField('mendMap'); f.setAccessible(true); f.get(null).size"
+)
+"""A script that counts the heals written down for the next tick."""
+
+
+def build_now(bridge: BridgeClient, block: str, x: int, y: int) -> None:
+    """Place a block and run the game until it stands."""
+    assert bridge.place(block, x, y, 0).accepted
+    for _ in range(200):
+        bridge.step(5)
+        if (block, x, y) in {(b.block, b.x, b.y) for b in bridge.observe().buildings}:
+            return
+    pytest.fail(f"{block} was never built")
+
+
+def start_with_a_damaged_wall(running: RunningServer, bridge: BridgeClient) -> tuple[int, int]:
+    """Reset, build one wall, damage it, and return its tile."""
+    bridge.reset(MEND_MAP, 0, {"mode": "sandbox"})
+    x, y = MEND_SPOT[0] + 2, MEND_SPOT[1] - 1
+    build_now(bridge, "beryllium-wall", x, y)
+    run_script(running, f"Vars.world.build({x}, {y}).health = {MEND_WALL_HEALTH}; 1")
+    return x, y
+
+
+def wall_beside_an_idle_projector(running: RunningServer, bridge: BridgeClient) -> list[float]:
+    """Play a game with a damaged wall and one projector that has no power, so nothing in this
+    game heals the wall. Return the wall's health after each of the last ticks."""
+    wall = start_with_a_damaged_wall(running, bridge)
+    build_now(bridge, "regen-projector", *MEND_SPOT)
+    seen = []
+    for _ in range(5):
+        bridge.step(1)
+        seen += [b.health for b in bridge.observe().buildings if (b.x, b.y) == wall]
+    return seen
+
+
+def stop_while_two_projectors_heal(running: RunningServer, bridge: BridgeClient) -> None:
+    """Play a game in which two running projectors heal the same wall, and stop part way."""
+    x, y = MEND_SPOT
+    wall = start_with_a_damaged_wall(running, bridge)
+    build_now(bridge, "power-source", x + 2, y + 1)
+    build_now(bridge, "liquid-source", x + 2, y)
+    run_script(running, f"Vars.world.build({x + 2}, {y}).configure(Liquids.hydrogen); 1")
+    build_now(bridge, "regen-projector", x, y)
+    build_now(bridge, "regen-projector", x + 4, y)
+    bridge.step(10)
+    (health,) = [b.health for b in bridge.observe().buildings if (b.x, b.y) == wall]
+    assert health > MEND_WALL_HEALTH, "the projectors healed nothing"
+    assert run_script(running, MEND_LEFT) == "1", "the last tick left no heal behind"
+
+
+def test_a_heal_the_old_game_had_waiting_is_not_given_to_the_next_one(
+    fresh_server: RunningServer,
+) -> None:
+    with BridgeClient.connect(fresh_server.port, timeout=120) as bridge:
+        first = wall_beside_an_idle_projector(fresh_server, bridge)
+        assert first == [MEND_WALL_HEALTH] * 5
+        stop_while_two_projectors_heal(fresh_server, bridge)
+        assert wall_beside_an_idle_projector(fresh_server, bridge) == first
+
+
 # ---- the test maps ----
 
 
