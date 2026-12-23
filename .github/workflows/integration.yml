@@ -127,11 +127,11 @@ jobs:
       # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
       # a few, for example with -k. This fails unless the report shows at least 210 tests passed,
       # and none skipped or failed, and puts the counts in the job summary. 220 tests passed when
-      # 210 was chosen, on 2026-12-23. So up to 10 can go without an edit here, but dropping
-      # any test file that held 11 or more fails the job. When more than 230 pass, raise the minimum to 10
-      # under the count, here and in scripts/tests/test_integration_needed.py. Code in the pull request runs in this same job and can still
-      # fake the report, so read every change to pyproject.toml, mise.toml, conftest.py and
-      # scripts/check_junit.py.
+      # 210 was chosen, on 2026-12-23. So up to 10 can go without an edit here, but dropping any
+      # test file that held 11 or more fails the job. When more than 230 pass, raise the minimum to
+      # 10 under the count, here and in scripts/tests/test_integration_needed.py. Code in the pull
+      # request runs in this same job and can still fake the report, so read every change to
+      # pyproject.toml, mise.toml, conftest.py and scripts/check_junit.py.
       - name: Check that the tests ran
         if: steps.docs.outputs.needed != 'false'
         run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 210 >> "${GITHUB_STEP_SUMMARY}"
