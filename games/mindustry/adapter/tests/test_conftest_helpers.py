@@ -95,8 +95,8 @@ def test_free_game_port_tries_again_when_the_udp_side_is_taken(
 
     monkeypatch.setattr(socket, "socket", _UdpTakenOnce)
     port = conftest.free_game_port()
-    assert len(udp_binds) == 2
-    assert port == udp_binds[1]
+    assert len(udp_binds) > 1
+    assert port != udp_binds[0]
 
 
 def test_free_game_port_does_not_repeat_a_port_that_is_in_use() -> None:
@@ -151,8 +151,9 @@ def test_free_game_port_binds_both_protocols_on_all_interfaces(
 
     monkeypatch.setattr(socket, "socket", _Recording)
     conftest.free_game_port()
-    # The last two, since a port whose UDP side is taken makes the helper pick again.
-    assert binds[-2:] == [(socket.SOCK_STREAM, ""), (socket.SOCK_DGRAM, "")]
+    # The last two, since a port with one side taken makes the helper pick again. A later pick can
+    # start with either protocol.
+    assert sorted(binds[-2:]) == [(socket.SOCK_STREAM, ""), (socket.SOCK_DGRAM, "")]
     assert {host for _, host in binds} == {""}
 
 
@@ -167,6 +168,68 @@ def test_free_game_port_gives_up_when_every_pick_is_taken(monkeypatch: pytest.Mo
     with pytest.raises(OSError, match="no port free for both TCP and UDP"):
         conftest.free_game_port()
     assert tries == [0] * conftest.MAX_PORT_TRIES
+
+
+class _HeldPort:
+    """A stand-in for a socket bound to `port`."""
+
+    def __init__(self, port: int) -> None:
+        self.port = port
+
+    def __enter__(self) -> _HeldPort:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def getsockname(self) -> tuple[str, int]:
+        return ("0.0.0.0", self.port)  # noqa: S104
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("blocked", [socket.SOCK_STREAM, socket.SOCK_DGRAM], ids=["tcp", "udp"])
+def test_free_game_port_gets_past_a_block_reserved_for_one_protocol(
+    monkeypatch: pytest.MonkeyPatch, blocked: socket.SocketKind
+) -> None:
+    # Windows hands out ports in order, from a separate counter for each protocol, and can reserve
+    # a block of ports for one protocol only. Its own picks for that protocol skip the block. The
+    # other protocol's picks walk through it, one port at a time.
+    block = range(50000, 50000 + 4 * conftest.MAX_PORT_TRIES)
+    counters = {socket.SOCK_STREAM: block.start, socket.SOCK_DGRAM: block.start}
+    counters[blocked] = 60000
+
+    def claim(kind: socket.SocketKind, port: int) -> _HeldPort:
+        if port == 0:
+            port = counters[kind]
+            counters[kind] += 1
+        if kind == blocked and port in block:
+            raise OSError("reserved")
+        return _HeldPort(port)
+
+    monkeypatch.setattr(conftest, "_claim", claim)
+    assert conftest.free_game_port() not in block
+
+
+def test_free_game_port_says_which_ports_it_tried_and_why_the_last_one_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picks = iter([50001, 60001, 50002])
+
+    def claim(kind: socket.SocketKind, port: int) -> _HeldPort:
+        if port != 0:
+            raise OSError(f"{port} is reserved")
+        return _HeldPort(next(picks))
+
+    monkeypatch.setattr(conftest, "_claim", claim)
+    monkeypatch.setattr(conftest, "MAX_PORT_TRIES", 3)
+    with pytest.raises(OSError, match="no port free for both TCP and UDP") as caught:
+        conftest.free_game_port()
+    assert str(caught.value) == (
+        "no port free for both TCP and UDP after 3 tries. "
+        "Ports the OS picked: TCP 50001, UDP 60001, TCP 50002. Last error: 50002 is reserved"
+    )
 
 
 def test_a_server_folder_is_the_tests_own_with_its_own_copy_of_the_server_jar(

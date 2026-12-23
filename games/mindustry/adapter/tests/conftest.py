@@ -110,19 +110,31 @@ def free_game_port() -> int:
     """Return a port that is free for both TCP and UDP, which Mindustry's game port uses.
 
     The server opens its game port on all interfaces, so the check binds on all interfaces too: a
-    port held on any address, by another test run or any other program, counts as taken. The OS
-    picks a TCP port, and the helper checks the same UDP port is free too. The port is released
-    before the server binds it, so a rare race remains, as with any pick-then-bind.
+    port held on any address, by another test run or any other program, counts as taken.
+
+    The OS picks a port for one protocol, and the helper checks the other. The tries take turns, TCP
+    first. Windows hands out ports in order and can reserve a block of them for one protocol, so
+    picks for the other protocol alone can all land in that block. The port is released before the
+    server binds it, so a rare race remains, as with any pick-then-bind.
     """
-    for _ in range(MAX_PORT_TRIES):
+    tcp, udp = ("TCP", socket.SOCK_STREAM), ("UDP", socket.SOCK_DGRAM)
+    picked: list[str] = []
+    last_error: OSError | None = None
+    for attempt in range(MAX_PORT_TRIES):
+        (name, kind), (_, other) = (tcp, udp) if attempt % 2 == 0 else (udp, tcp)
         try:
-            with _claim(socket.SOCK_STREAM, 0) as tcp:
-                port: int = tcp.getsockname()[1]
-                _claim(socket.SOCK_DGRAM, port).close()
-        except OSError:
+            with _claim(kind, 0) as held:
+                port: int = held.getsockname()[1]
+                picked.append(f"{name} {port}")
+                _claim(other, port).close()
+        except OSError as error:
+            last_error = error
             continue
         return port
-    raise OSError(f"no port free for both TCP and UDP after {MAX_PORT_TRIES} tries")
+    raise OSError(
+        f"no port free for both TCP and UDP after {MAX_PORT_TRIES} tries. "
+        f"Ports the OS picked: {', '.join(picked) or 'none'}. Last error: {last_error}"
+    )
 
 
 def _wait_for_listening(process: subprocess.Popen[str], log: list[str]) -> tuple[str, int]:
