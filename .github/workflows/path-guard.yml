@@ -1,0 +1,48 @@
+name: path-guard
+
+# Fails a pull request into main that touches a gate path unless its body has the two lines
+# scripts/path_guard.py asks for. An edit to the body runs it again.
+#
+# What it cannot stop: a pull request runs its own copy of this file, so one that edits this file
+# can make the check pass. That edit is under .github/, so the diff shows it, and whoever merges
+# must read any change here. The check proves that the two lines are there, not that they are true.
+# A re-run from the Actions tab reads the body as it was when that run first started.
+on:
+  pull_request:
+    # Only main: a check result belongs to a commit, so a pass against another base branch would
+    # count for main too.
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per pull request, so the newest body and commit win.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  path-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The merge commit and its two parents: the tip of main and the pull request's last commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # The script comes from main, so a pull request that edits it is judged by the old copy. With
+      # no copy on main, the step fails. -I keeps Python from importing the pull request's files.
+      - name: Check the pull request body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git show HEAD^1:scripts/path_guard.py > "${RUNNER_TEMP}/path_guard.py"
+          python -I "${RUNNER_TEMP}/path_guard.py"

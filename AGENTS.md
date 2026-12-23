@@ -86,6 +86,17 @@ gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.p
 
 The branch must contain `.github/workflows/mutation.yml`. The run is started by hand and is not a required check.
 
+### Pull requests that touch a gate path
+
+`.github/workflows/path-guard.yml` runs on every pull request into `main`. When one adds, changes, moves or deletes a file under a gate path (`.github/`, `.pre-commit-config.yaml` or `.gitleaks.toml`) or `scripts/path_guard.py`, it fails unless the body has these two lines:
+
+```text
+Security review: https://<link to the review>
+Gate paths: <strengthens, neutral or weakens>, <what changes>
+```
+
+Start a paragraph with them, above any HTML tag, HTML comment or code fence, and write each line once. Post the review first, then edit the body to add its link: an edit runs the check again. A Dependabot pull request needs the lines too, so whoever reviews it adds them at the top of its body. If Dependabot rewrites the body, add them again.
+
 ## Conventions
 
 - Every change lands through a reviewed pull request. See "Who merges a pull request" for when the agent may merge and when a person must.
