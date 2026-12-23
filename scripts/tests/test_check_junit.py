@@ -272,14 +272,15 @@ def test_a_real_pytest_report_names_each_file_as_the_check_expects(tmp_path: Pat
 
 
 def add_to_settings(folder: Path, where: str, option: str) -> str:
-    """Set a pytest option in one place, and return what PYTEST_ADDOPTS must hold."""
+    """Set pytest options in one place, and return what PYTEST_ADDOPTS must hold."""
     if where == "PYTEST_ADDOPTS":
         return option
     settings = (folder / "pyproject.toml").read_text(encoding="utf-8")
     start = "addopts = ["
     assert settings.count(start) == 1
     if where == "pyproject.toml":
-        changed = settings.replace(start, f'{start}"{option}", ')
+        quoted = "".join(f'"{part}", ' for part in option.split())
+        changed = settings.replace(start, start + quoted)
         (folder / where).write_text(changed, encoding="utf-8")
     else:
         text = f"[pytest]\naddopts = --import-mode=importlib {option}\nmarkers = integration: x\n"
@@ -312,20 +313,64 @@ def test_a_real_report_with_subtests_passes(tmp_path: Path) -> None:
     assert check_a_real_report(tmp_path) == (0, "")
 
 
+# With this option, pytest cannot start a debugger, so a test that would stop in one fails.
+WORKFLOW_OPTION = "--pdbcls=builtins:no_debugger"
+UNITTEST = f"{MARKED}import unittest\nclass TestB(unittest.TestCase):\n    def test_b(self): BODY\n"
+
+
+def not_all_passed(passed: int, failed: int) -> str:
+    return f"Not every test ran: {passed} passed, 0 skipped, {failed} failed.\n"
+
+
+def check_with_the_workflows_option(folder: Path, addopts: str = "") -> tuple[int, int, str]:
+    """Return pytest's exit code, then the check's exit code and its error text."""
+    path = folder / "junit.xml"
+    path.unlink(missing_ok=True)
+    options = [*WORKFLOW_OPTION.split(), f"--junitxml={path}"]
+    pytest_code = start_pytest(folder, *options, addopts=addopts).returncode
+    done = run(folder, None)
+    return pytest_code, done.returncode, done.stderr
+
+
 @pytest.mark.parametrize("where", PLACES)
-def test_the_workflows_options_make_pytest_refuse_trace(tmp_path: Path, where: str) -> None:
+def test_trace_cannot_hide_a_failing_test_from_the_workflow(tmp_path: Path, where: str) -> None:
     # With no input to read, --trace stops each test at its first line and reports it as passed.
-    # The report then looks like a real one, so the workflow turns the option's plugin off.
-    failing = MARKED.replace("pass", "assert False")
-    write(tmp_path, dict.fromkeys(FILES, failing))
+    # The report then looks like a real one. pytest starts the debugger for a unittest.TestCase
+    # test in another way, so the first file has one of those too.
+    failing = dict.fromkeys(FILES, MARKED.replace("pass", "assert False"))
+    write(tmp_path, failing | {FILES[0]: UNITTEST.replace("BODY", "assert False")})
     addopts = add_to_settings(tmp_path, where, "--trace")
     assert check_a_real_report(tmp_path, addopts=addopts) == (0, "")
-    (tmp_path / "junit.xml").unlink()
-    options = ["-p", "no:debugging", f"--junitxml={tmp_path / 'junit.xml'}"]
-    done = start_pytest(tmp_path, *options, addopts=addopts)
-    assert done.returncode == pytest.ExitCode.USAGE_ERROR
-    assert "unrecognized arguments: --trace" in done.stderr
-    assert run(tmp_path, None).stderr == UNREADABLE
+    expected = (pytest.ExitCode.TESTS_FAILED, 1, not_all_passed(0, ALL + 1))
+    assert check_with_the_workflows_option(tmp_path, addopts) == expected
+
+
+@pytest.mark.parametrize("where", PLACES)
+@pytest.mark.parametrize(
+    "plugins", ["-p _pytest.debugging", "-p no:debugging -p _pytest.debugging", "-p pdbtrace"]
+)
+def test_loading_the_debugging_plugin_again_does_not_bring_trace_back(
+    tmp_path: Path, plugins: str, where: str
+) -> None:
+    write(tmp_path, dict.fromkeys(FILES, MARKED.replace("pass", "assert False")))
+    addopts = add_to_settings(tmp_path, where, f"{plugins} --trace")
+    pytest_code, code, error = check_with_the_workflows_option(tmp_path, addopts)
+    assert pytest_code != 0
+    assert (code, error) == (1, UNREADABLE)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("pass", (pytest.ExitCode.OK, 0, "")),
+        ("assert False", (pytest.ExitCode.TESTS_FAILED, 1, not_all_passed(ALL, 1))),
+    ],
+)
+def test_the_workflows_option_lets_a_unittest_test_run(
+    tmp_path: Path, body: str, expected: tuple[int, int, str]
+) -> None:
+    write(tmp_path, dict.fromkeys(FILES, MARKED) | {FILES[0]: UNITTEST.replace("BODY", body)})
+    assert check_with_the_workflows_option(tmp_path) == expected
 
 
 @pytest.mark.parametrize("inside", ["test_x.py", "Testx_test.py", "TestA/test_x.py"])

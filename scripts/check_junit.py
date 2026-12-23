@@ -7,12 +7,12 @@ skipped. It also exits 0 when a `-k`, a `--deselect` or a conftest.py hook drops
 and a dropped test is not in the report. With `--setup-plan` or `--setup-only` it runs no test body,
 yet the report lists every test, and none as failed. This reads the report and exits 1 unless at
 least <minimum> tests passed, every file in EXPECTED_FILES has a passed test outside a class, pytest
-counted a result for every test, and none failed, errored or was skipped. No test is skipped today,
-so a skip means a test that did not run: fix it or make this check allow it. The workflow sets the
-minimum, a little under the real count, so the loss of a few tests can still pass while each file
-keeps one. On success it prints one line with the counts and the minimum, for the job summary. It
-prints no test name and no test file's name, because the runner reads commands from a step's output.
-It gives a missing file's place in EXPECTED_FILES instead.
+counted at least as many results as tests, and none failed, errored or was skipped. No test is
+skipped today, so a skip means a test that did not run: fix it or make this check allow it. The
+workflow sets the minimum, a little under the real count, so the loss of a few tests can still pass
+while each file keeps one. On success it prints one line with the counts and the minimum, for the
+job summary. It prints no test name and no test file's name, because the runner reads commands from
+a step's output. It gives a missing file's place in EXPECTED_FILES instead.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -56,8 +56,9 @@ def read(report: str) -> tuple[list[str], int, int, int]:
     The count of results is the suite's `tests` attribute. pytest adds one to it for each
     test it called that did not fail, and one for a failure, an error or a skip. A test that was
     only set up adds none, but still gets a testcase that looks like a passed one. Each subtest adds
-    one too, so an honest run can have more results than tests, never fewer. With `--trace`, a test
-    adds one though its body never ran, so the workflow makes pytest refuse that option.
+    one too, so an honest run can have more results than tests, never fewer. These are totals, so
+    the extra results of subtests can make up for a test with no result. With `--trace`, a test adds
+    one though its body never ran, so the workflow names a debugger that makes such a test fail.
     """
     root = ET.fromstring(report)  # noqa: S314
     passed = []
@@ -105,6 +106,7 @@ def main(args: list[str]) -> int:
             f"Not every test ran: {passed} passed, {skipped} skipped, {failed} failed.\n"
         )
         return 1
+    # More results than tests is allowed, because each subtest adds one.
     if counted < passed:
         sys.stderr.write(
             f"pytest did not run every test: the report lists {passed} tests as passed, but "
