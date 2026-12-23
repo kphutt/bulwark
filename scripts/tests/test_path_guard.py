@@ -1,0 +1,492 @@
+"""Tests for scripts/path_guard.py: the body rules, and the changed paths in a real git repo."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parent.parent.parent
+SCRIPT = REPO / "scripts" / "path_guard.py"
+WORKFLOWS = REPO / ".github" / "workflows"
+
+REVIEW = "Security review: https://github.com/kphutt/bulwark/pull/1#issuecomment-2"
+VERDICT = "Gate paths: neutral. Only a comment changes."
+GOOD = f"Why.\n\n{REVIEW}\n\n{VERDICT}\n\nCloses: none"
+# Written out, so that a path dropped from the script fails a test.
+GATE_FILES = (
+    ".github/workflows/ci.yml",
+    ".pre-commit-config.yaml",
+    ".gitleaks.toml",
+    ".gitleaksignore",
+    "scripts/path_guard.py",
+)
+CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("path_guard_under_test", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+guard = load()
+
+
+# The body rules.
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        GOOD,
+        GOOD.replace("\n", "\r\n"),
+        GOOD.replace("\n", "\r"),
+        f"{VERDICT}\n\n{REVIEW}",
+        f"{REVIEW}\n\n{VERDICT}\nmore text",
+        f"{REVIEW} no findings\n\n{VERDICT}\n\n<details>\nlater HTML\n</details>",
+        f"{REVIEW}\n\nGate paths: Weakens: drops a hook.",
+        f"{REVIEW}\n\nGate paths: strengthens, adds a check.",
+        f"a < b\n \t\n{REVIEW}\n \t\n{VERDICT}",
+    ],
+)
+def test_a_body_with_both_lines_passes(body: str) -> None:
+    assert guard.problems(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        f"<!--\n\n{REVIEW}\n\n{VERDICT}\n\n-->",
+        f"<!-- \n-->\n\n{REVIEW}\n\n{VERDICT}",
+        f'<a title="\n\n{REVIEW}\n\n{VERDICT}\n">x</a>',
+        f"</p>\n\n{REVIEW}\n\n{VERDICT}",
+        f"<?\n\n{REVIEW}\n\n{VERDICT}",
+        f"```\n\n{REVIEW}\n\n{VERDICT}\n```",
+        f"~~~\n\n{REVIEW}\n\n{VERDICT}\n~~~",
+        f"- ```\n\n{REVIEW}\n\n{VERDICT}",
+        f"    {REVIEW}\n\n    {VERDICT}",
+        f"> {REVIEW}\n\n> {VERDICT}",
+        f"text\u2028{REVIEW}\u2028{VERDICT}",
+    ],
+)
+def test_lines_that_a_reader_may_not_see_do_not_count(body: str) -> None:
+    assert guard.problems(body) == [
+        "needs one line that starts `Security review: `, found 0",
+        "needs one line that starts `Gate paths: `, found 0",
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'[x]: https://a.b/c "\n{REVIEW}\n{VERDICT}\n"',
+        f'[x]: https://a.b/c "\n\u00a0\n{REVIEW}\n{VERDICT}\n"',
+    ],
+)
+def test_lines_inside_a_link_definition_do_not_count(body: str) -> None:
+    assert guard.problems(body) == [
+        "needs a blank line above `Security review: `",
+        "needs a blank line above `Gate paths: `",
+    ]
+
+
+@pytest.mark.parametrize("mark", ["", "!"])
+@pytest.mark.parametrize(
+    ("first", "second", "hidden"),
+    [(REVIEW, VERDICT, "Gate paths: "), (VERDICT, REVIEW, "Security review: ")],
+)
+def test_a_line_inside_a_link_or_image_on_the_line_above_does_not_count(
+    mark: str, first: str, second: str, hidden: str
+) -> None:
+    # GitHub shows the second line only as the title of the link or image.
+    assert guard.problems(f'{first} {mark}[x](https://a.b "\n{second}\n")') == [
+        f"needs a blank line above `{hidden}`"
+    ]
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_a_line_right_under_the_other_does_not_count(end: str) -> None:
+    # A body edited on GitHub's web page has \r\n line ends. One must not read as a blank line.
+    assert guard.problems(f"{REVIEW}{end}{VERDICT}") == ["needs a blank line above `Gate paths: `"]
+
+
+def test_a_line_right_under_a_one_letter_line_does_not_count() -> None:
+    assert guard.problems(f"X\n{REVIEW}\n\n{VERDICT}") == [
+        "needs a blank line above `Security review: `"
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Security review: https://...",
+        "Security review: https://github.com",
+        "Security review: https://github.com/",
+        "Security review: http://github.com/a",
+        "Security review: no findings, see https://github.com/a",
+    ],
+)
+def test_the_review_line_needs_a_link(line: str) -> None:
+    assert guard.problems(f"{line}\n\n{VERDICT}") == [
+        "after `Security review: ` the line needs a link that starts with https://"
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Gate paths: neutral",
+        "Gate paths: neutral.",
+        "Gate paths: neutrally done",
+        "Gate paths: `.github/`. Neutral: a comment.",
+        "Gate paths: none",
+    ],
+)
+def test_the_verdict_line_needs_one_of_three_words_and_what_changes(line: str) -> None:
+    assert guard.problems(f"{REVIEW}\n\n{line}") == [
+        "after `Gate paths: ` the line needs strengthens, neutral or weakens, then what changes"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "problem"),
+    [
+        (REVIEW, "needs one line that starts `Gate paths: `, found 0"),
+        (VERDICT, "needs one line that starts `Security review: `, found 0"),
+        (
+            f"{GOOD}\n\nGate paths: weakens a check.",
+            "needs one line that starts `Gate paths: `, found 2",
+        ),
+        (f"{GOOD}\n\n{REVIEW}", "needs one line that starts `Security review: `, found 2"),
+        # A second copy counts with no blank line above it, before or after the good one.
+        (
+            f"{REVIEW}\n\n{VERDICT}\nGate paths: weakens, drops a hook.",
+            "needs one line that starts `Gate paths: `, found 2",
+        ),
+        (
+            f"text\nGate paths: weakens, drops a hook.\n\n{GOOD}",
+            "needs one line that starts `Gate paths: `, found 2",
+        ),
+        (
+            f"{REVIEW}\n\n{VERDICT.replace('paths', 'path')}",
+            "needs one line that starts `Gate paths: `, found 0",
+        ),
+    ],
+)
+def test_each_line_is_needed_exactly_once(body: str, problem: str) -> None:
+    assert guard.problems(body) == [problem]
+
+
+# The changed paths, read from a merge commit like the one GitHub checks out.
+
+
+def git(repo: Path, *args: str) -> str:
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args]
+    done = subprocess.run(  # noqa: S603
+        command,
+        cwd=repo,
+        env=CLEAN_ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A repo whose branch `main` holds each gate path, the real script and one other file."""
+    repo = tmp_path_factory.mktemp("repo")
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    for name in (*GATE_FILES, "README.md"):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"the text of {name}\n" * 5, encoding="utf-8")
+    shutil.copy(SCRIPT, repo / "scripts" / "path_guard.py")
+    git(repo, "add", "--all")
+    git(repo, "commit", "--quiet", "--message=base")
+    return repo
+
+
+@pytest.fixture
+def base(template: Path, tmp_path: Path) -> Path:
+    """This test's own copy of the repo."""
+    return Path(shutil.copytree(template, tmp_path / "base"))
+
+
+Guard = Callable[..., subprocess.CompletedProcess[str]]
+
+
+@pytest.fixture
+def run_guard(base: Path) -> Guard:
+    """Commit what `change` does on a branch, merge it into main and run the script there."""
+
+    def run(
+        change: Callable[[], object], stage: bool = True, **env: str | None
+    ) -> subprocess.CompletedProcess[str]:
+        git(base, "checkout", "--quiet", "--detach")
+        change()
+        if stage:
+            git(base, "add", "--all")
+        git(base, "commit", "--quiet", "--allow-empty", "--message=change")
+        head = git(base, "rev-parse", "HEAD")
+        merge = git(base, "commit-tree", "HEAD^{tree}", "-p", "main", "-p", head, "-m", "merge")
+        git(base, "update-ref", "--no-deref", "HEAD", merge)
+        values = CLEAN_ENV | {"PR_BODY": "", "PR_HEAD_SHA": head} | env
+        return subprocess.run(  # noqa: S603
+            [sys.executable, "-I", str(SCRIPT)],
+            cwd=base,
+            env={name: value for name, value in values.items() if value is not None},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    return run
+
+
+def test_a_change_outside_the_gate_paths_needs_no_lines(base: Path, run_guard: Guard) -> None:
+    def change() -> None:
+        (base / "README.md").write_text("new", encoding="utf-8")
+        (base / ".github-notes").write_text("not under .github/", encoding="utf-8")
+
+    done = run_guard(change)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+@pytest.mark.parametrize("name", [*GATE_FILES, ".github/new/file.yml"])
+def test_each_gate_path_needs_the_lines(base: Path, run_guard: Guard, name: str) -> None:
+    def change() -> None:
+        (base / name).parent.mkdir(exist_ok=True)
+        (base / name).write_text("new", encoding="utf-8")
+
+    done = run_guard(change)
+    assert done.returncode == 1
+    assert done.stdout == (
+        "path guard: this pull request changes gate paths:\n"
+        f"  '{name}'\n"
+        "path guard: the pull request body\n"
+        "  needs one line that starts `Security review: `, found 0\n"
+        "  needs one line that starts `Gate paths: `, found 0\n"
+        "Put a blank line above each line, and both above any HTML, HTML comment or code fence.\n"
+        "AGENTS.md, under Checks, shows both lines. Editing the body runs this check again.\n"
+    )
+
+
+def test_a_gate_path_with_both_lines_passes(base: Path, run_guard: Guard) -> None:
+    done = run_guard((base / ".gitleaks.toml").unlink, PR_BODY=GOOD)
+    assert done.returncode == 0
+    assert done.stdout.endswith("path guard: the body has both lines\n")
+
+
+def test_a_deletion_and_a_rename_out_of_a_gate_path_count(base: Path, run_guard: Guard) -> None:
+    def change() -> None:
+        (base / ".gitleaks.toml").unlink()
+        (base / ".github/workflows/ci.yml").rename(base / "ci.yml")
+
+    done = run_guard(change)
+    assert done.returncode == 1
+    assert "  '.github/workflows/ci.yml'\n  '.gitleaks.toml'\n" in done.stdout
+
+
+def test_a_submodule_set_to_be_ignored_counts(base: Path, run_guard: Guard) -> None:
+    def change() -> None:
+        (base / ".gitmodules").write_text(
+            '[submodule "x"]\n\tpath = .github/x\n\turl = ./x\n\tignore = all\n', encoding="utf-8"
+        )
+        git(base, "init", "--quiet", ".github/x")
+        git(base / ".github/x", "commit", "--quiet", "--allow-empty", "--message=x")
+
+    done = run_guard(change)
+    assert done.returncode == 1
+    assert "  '.github/x'\n" in done.stdout
+
+
+def test_a_gate_path_is_found_among_thousands_of_files(base: Path, run_guard: Guard) -> None:
+    def change() -> None:
+        # GitHub's API lists at most 3000 files of a pull request. These go straight to the index.
+        blob = git(base, "hash-object", "-w", "README.md")
+        entries = "".join(f"100644 {blob}\t.a/{number}\n" for number in range(3100))
+        (base / ".git/entries").write_text(entries, encoding="utf-8", newline="\n")
+        with (base / ".git/entries").open("rb") as file:
+            command = ["git", "update-index", "--index-info"]
+            subprocess.run(command, cwd=base, env=CLEAN_ENV, stdin=file, check=True)  # noqa: S603
+        git(base, "rm", "--quiet", ".gitleaks.toml")
+
+    done = run_guard(change, stage=False)
+    assert done.returncode == 1
+    assert "  '.gitleaks.toml'\n" in done.stdout
+
+
+def test_a_file_name_cannot_start_a_line_in_the_log(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    names = b".github/a\n::error::b\0.github/\xff\0"
+    replies = iter([b"merge base head\n", names])
+    monkeypatch.setattr(guard, "git", lambda *args: next(replies))
+    monkeypatch.setenv("PR_BODY", GOOD)
+    monkeypatch.setenv("PR_HEAD_SHA", "head")
+    assert guard.main() == 0
+    out = capsys.readouterr().out
+    assert "  '.github/a\\n::error::b'\n  '.github/\\udcff'\n" in out
+
+
+# Anything the script cannot read fails the check, even when no gate path changed.
+
+
+@pytest.mark.parametrize("name", ["PR_BODY", "PR_HEAD_SHA"])
+def test_a_missing_variable_fails(run_guard: Guard, name: str) -> None:
+    done = run_guard(lambda: None, **{name: None})
+    assert done.returncode == 1
+    assert done.stdout == f"path guard: the environment variable '{name}' is not set\n"
+
+
+def test_a_merge_of_another_commit_fails(run_guard: Guard) -> None:
+    done = run_guard(lambda: None, PR_HEAD_SHA="0" * 40)
+    assert done.returncode == 1
+    assert "cannot list the changed files: HEAD is not the merge" in done.stdout
+
+
+def in_repo(monkeypatch: pytest.MonkeyPatch, repo: Path, head: str) -> None:
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("PR_BODY", GOOD)
+    monkeypatch.setenv("PR_HEAD_SHA", head)
+
+
+def test_a_checkout_with_no_base_commit_fails(
+    base: Path,
+    tmp_path: Path,
+    run_guard: Guard,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert run_guard(lambda: None).returncode == 0
+    head = git(base, "rev-parse", "HEAD^2")
+    git(base, "branch", "--force", "merged", "HEAD")
+    shallow = tmp_path / "shallow"
+    git(base, "clone", "--quiet", "--depth=1", "--branch=merged", base.as_uri(), str(shallow))
+    in_repo(monkeypatch, shallow, head)
+    assert guard.main() == 1
+    assert "HEAD is not the merge" in capsys.readouterr().out
+
+
+def test_a_folder_with_no_repo_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    in_repo(monkeypatch, tmp_path, "head")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    assert guard.main() == 1
+    assert "cannot list the changed files" in capsys.readouterr().out
+
+
+def test_a_git_command_that_fails_is_an_error_and_not_an_empty_list() -> None:
+    # An empty list of changed files would read as "no gate path changed", which passes.
+    with pytest.raises(subprocess.CalledProcessError):
+        guard.git("diff-tree", "no-such-commit", "HEAD")
+
+
+def test_no_git_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def missing(*args: str) -> bytes:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(guard, "git", missing)
+    monkeypatch.setenv("PR_BODY", GOOD)
+    monkeypatch.setenv("PR_HEAD_SHA", "head")
+    assert guard.main() == 1
+    assert "cannot list the changed files: git" in capsys.readouterr().out
+
+
+# The workflow.
+
+
+def workflow(name: str) -> dict[Any, Any]:
+    loaded = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def test_the_workflow_keeps_the_body_out_of_the_shell_and_has_no_extra_rights() -> None:
+    path_guard = workflow("path-guard.yml")
+    # YAML 1.1 reads the key `on` as True.
+    assert path_guard[True] == {
+        "pull_request": {
+            "branches": ["main"],
+            "types": ["opened", "synchronize", "reopened", "edited"],
+        }
+    }
+    assert path_guard["permissions"] == {"contents": "read"}
+    assert list(path_guard["jobs"]) == ["path-guard"]
+    job = path_guard["jobs"]["path-guard"]
+    assert "permissions" not in job
+    assert [step["run"] for step in job["steps"] if "${{" in step.get("run", "")] == []
+    # The version is not read from a file, because the pull request could change that file.
+    assert job["steps"][1]["with"] == {"python-version": "3.13"}
+    script = job["steps"][-1]
+    assert script["env"] == {
+        "PR_BODY": "${{ github.event.pull_request.body }}",
+        "PR_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
+    }
+    assert "git show HEAD^1:scripts/path_guard.py" in script["run"]
+
+
+def run_the_workflow_step(repo: Path, body: str) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's last step in `repo`, as GitHub does: bash -e, with python on PATH."""
+    bash = shutil.which("bash")
+    if bash is None or "system32" in bash.lower():
+        pytest.skip("needs bash, and the one in System32 starts WSL")
+    temp = repo.parent / "runner-temp"
+    temp.mkdir(exist_ok=True)
+    step = workflow("path-guard.yml")["jobs"]["path-guard"]["steps"][-1]
+    env = CLEAN_ENV | {
+        "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]]),
+        "RUNNER_TEMP": str(temp),
+        "PR_BODY": body,
+        "PR_HEAD_SHA": git(repo, "rev-parse", "HEAD^2"),
+    }
+    return subprocess.run(  # noqa: S603
+        [bash, "-e", "-c", step["run"]],
+        cwd=repo,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_pull_request_is_judged_by_the_script_on_main(base: Path, run_guard: Guard) -> None:
+    def change() -> None:
+        (base / "scripts/path_guard.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+
+    run_guard(change)
+    done = run_the_workflow_step(base, "")
+    assert done.returncode == 1
+    assert "gate paths:\n  'scripts/path_guard.py'\n" in done.stdout
+    assert run_the_workflow_step(base, GOOD).returncode == 0
+
+
+def test_the_step_fails_when_main_has_no_script(base: Path, run_guard: Guard) -> None:
+    git(base, "rm", "--quiet", "scripts/path_guard.py")
+    git(base, "commit", "--quiet", "--message=no script")
+    run_guard(lambda: None)
+    done = run_the_workflow_step(base, GOOD)
+    assert done.returncode != 0
+    assert done.stdout == ""

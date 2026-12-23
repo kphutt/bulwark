@@ -93,6 +93,7 @@ def state(
         core=the_core,
         buildings=tuple(buildings),
         units=tuple(units or []),
+        episode=None,
     )
 
 
@@ -353,6 +354,11 @@ def test_the_scripted_agent_refuses_an_observation_the_protocol_does_not_give() 
         ScriptedAgent().decide(encode_observation(result))
 
 
+def test_the_scripted_agent_says_what_it_could_not_read() -> None:
+    with pytest.raises(envelope.ProtocolError, match=r"^the observation is not valid UTF-8"):
+        ScriptedAgent().decide(b"\xff")
+
+
 def test_the_idle_agent_sends_nothing() -> None:
     agent: Agent = IdleAgent()
     assert list(agent.decide(maze_observation())) == []
@@ -592,6 +598,7 @@ def test_the_plans_action_table_on_maze() -> None:
             core=client.Core("core-shard", 111, 84, 1100.0, {"copper": copper}),
             buildings=tuple(own),
             units=(unit(*builder),) if builder else (),
+            episode=None,
         )
 
     # Tick 0: nothing stands, so all three walls are placed, innermost first.

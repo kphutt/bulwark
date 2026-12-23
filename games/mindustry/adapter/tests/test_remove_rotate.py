@@ -75,30 +75,32 @@ def reply_with(plugin: socket.socket, body: dict[str, Any]) -> None:
     plugin.sendall(framing.encode_frame(json.dumps({"jsonrpc": "2.0", "id": 0, **body}).encode()))
 
 
-def test_remove_sends_x_and_y_in_order(pair: tuple[BridgeClient, socket.socket]) -> None:
+def test_remove_sends_x_y_and_episode_in_order(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     reply_with(plugin, {"result": {"accepted": True}})
-    assert bridge.remove(12, 34) == RemoveResult(accepted=True, reason=None)
+    assert bridge.remove(12, 34, 5) == RemoveResult(accepted=True, reason=None)
     request = sent_request(plugin)
     assert request["method"] == "remove"
-    assert request["params"] == {"x": 12, "y": 34}
-    assert list(request["params"]) == ["x", "y"]
+    assert request["params"] == {"x": 12, "y": 34, "episode": 5}
+    assert list(request["params"]) == ["x", "y", "episode"]
 
 
-def test_rotate_sends_x_y_and_rotation_in_order(pair: tuple[BridgeClient, socket.socket]) -> None:
+def test_rotate_sends_x_y_rotation_and_episode_in_order(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
     bridge, plugin = pair
     reply_with(plugin, {"result": {"accepted": True}})
-    assert bridge.rotate(12, 34, 3) == RotateResult(accepted=True, reason=None)
+    assert bridge.rotate(12, 34, 3, 5) == RotateResult(accepted=True, reason=None)
     request = sent_request(plugin)
     assert request["method"] == "rotate"
-    assert request["params"] == {"x": 12, "y": 34, "rotation": 3}
-    assert list(request["params"]) == ["x", "y", "rotation"]
+    assert request["params"] == {"x": 12, "y": 34, "rotation": 3, "episode": 5}
+    assert list(request["params"]) == ["x", "y", "rotation", "episode"]
 
 
 def test_remove_returns_a_refusal_without_raising(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
     reply_with(plugin, {"result": REFUSED})
-    result = bridge.remove(5, 6)
+    result = bridge.remove(5, 6, 5)
     assert not result.accepted
     assert result.reason == REFUSED["reason"]
 
@@ -108,7 +110,7 @@ def test_rotate_returns_a_refusal_without_raising(pair: tuple[BridgeClient, sock
     reply_with(
         plugin, {"result": {"accepted": False, "reason": "duo at (1, 2) cannot be rotated."}}
     )
-    result = bridge.rotate(1, 2, 0)
+    result = bridge.rotate(1, 2, 0, 5)
     assert result == RotateResult(accepted=False, reason="duo at (1, 2) cannot be rotated.")
 
 
@@ -119,7 +121,7 @@ def test_remove_and_rotate_raise_remote_error_for_bad_params(
     error = {"code": envelope.INVALID_PARAMS, "message": "rotation must be at most 3, got 4."}
     reply_with(plugin, {"error": error})
     with pytest.raises(client.RemoteError) as caught:
-        bridge.rotate(1, 2, 4)
+        bridge.rotate(1, 2, 4, 5)
     assert caught.value.code == envelope.INVALID_PARAMS
 
 
@@ -127,7 +129,7 @@ def test_remove_refuses_a_malformed_result(pair: tuple[BridgeClient, socket.sock
     bridge, plugin = pair
     reply_with(plugin, {"result": {"accepted": False}})
     with pytest.raises(envelope.ProtocolError, match="the remove result"):
-        bridge.remove(1, 2)
+        bridge.remove(1, 2, 5)
 
 
 def test_the_plugin_dispatches_both_messages() -> None:
@@ -135,3 +137,30 @@ def test_the_plugin_dispatches_both_messages() -> None:
     source = (PLUGIN_SOURCE / "Methods.java").read_text(encoding="utf-8")
     assert 'case "remove" -> construction.remove(' in source
     assert 'case "rotate" -> construction.rotate(' in source
+
+
+def test_remove_and_rotate_send_the_episode_the_client_last_read(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    bridge.episode = 4
+    reply_with(plugin, {"result": {"accepted": True}})
+    bridge.remove(1, 2)
+    assert sent_request(plugin)["params"] == {"x": 1, "y": 2, "episode": 4}
+    plugin.sendall(
+        framing.encode_frame(
+            json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"accepted": True}}).encode()
+        )
+    )
+    bridge.rotate(1, 2, 3)
+    assert sent_request(plugin)["params"] == {"x": 1, "y": 2, "rotation": 3, "episode": 4}
+
+
+def test_remove_and_rotate_with_no_episode_known_raise_before_sending(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, _ = pair
+    with pytest.raises(ValueError, match="give an episode"):
+        bridge.remove(1, 2)
+    with pytest.raises(ValueError, match="give an episode"):
+        bridge.rotate(1, 2, 0)

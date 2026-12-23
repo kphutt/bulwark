@@ -26,8 +26,9 @@ import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
  * The {@code observe} reply: the game's state as JSON-ready maps and lists. Its section in
  * games/mindustry/protocol.md gives the shape, and where in Mindustry v160.8 each value comes from.
  *
- * <p>The reply is deterministic: the same game state always gives the same bytes. Every object's
- * members come in a fixed order, the items come in the game's item order, the buildings come
+ * <p>The reply is deterministic: the same game state always gives the same bytes, except for the
+ * {@code episode}, which counts map loads on the server. Every object's members come in a fixed
+ * order, the items come in the game's item order, the buildings come
  * sorted by tile, row by row, the units come sorted by position and then by every other field, and
  * each coming wave's enemies come sorted by type and team. Nothing here depends on the order
  * Mindustry happens to keep its entities in, or on the order the map's wave rules list them in.
@@ -77,6 +78,7 @@ final class Observation {
         result.put("core", core == null ? Json.NULL : core(core));
         result.put("buildings", buildings());
         result.put("units", units());
+        result.put("episode", Episode.current());
         return result;
     }
 
