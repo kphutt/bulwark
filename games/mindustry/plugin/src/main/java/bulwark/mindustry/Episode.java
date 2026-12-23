@@ -6,8 +6,8 @@ import mindustry.game.EventType.WorldLoadEvent;
 
 /**
  * The episode counter. It rises by one on every map load, whoever asks for the load: a reset, or
- * the server's console. The observation reports it. The {@code step}, {@code place},
- * {@code remove} and {@code rotate} messages carry the episode their sender last saw, and the plugin refuses one
+ * the server's console. The observation reports it. The {@code place}, {@code remove} and
+ * {@code rotate} messages carry the episode their sender last saw, and the plugin refuses one
  * that names another. games/mindustry/protocol.md has the rule.
  *
  * <p>Every message runs on the game thread, and so does a map load. So the check in a message
