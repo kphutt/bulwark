@@ -222,8 +222,8 @@ class BridgeClient:
         self._sock = sock
         self._next_id = 0
         self.episode: int | None = None
-        """The episode of the last observation this client read, from `reset` or `observe`. A place,
-        remove or rotate that is not given an episode sends this one."""
+        """The episode of the last observation this client read, from `reset` or `observe`. A step,
+        place, remove or rotate that is not given an episode sends this one."""
 
     @classmethod
     def connect(

@@ -237,7 +237,8 @@ def play(
         tick = step.tick
         # A step stops at the tick the game ended in, which can be before its last tick.
         if not step.game_over and tick != start + length:
-            # Another map loaded between two steps, such as from the server's console.
+            # Something else stepped the same map, such as another connection. The plugin refuses
+            # a step sent for another map, which is an error above.
             return Run(seed, tuple(steps), f"step at tick {start} ended at tick {tick}")
         observation = without_episode(replies[-1].result)
         if not isinstance(observation, dict) or observation.get("tick") != tick:
