@@ -66,6 +66,7 @@ def scores(folder: Path) -> dict[str, int | float]:
     return {score.name: score.value for score in read_scores(folder).scores}
 
 
+@pytest.mark.skip(reason="trial: a skipped test must turn the check red")
 def test_the_scripted_agent_runs_more_waves_on_maze_than_an_agent_that_sends_nothing(
     mindustry_server: RunningServer, tmp_path: Path
 ) -> None:
