@@ -20,7 +20,7 @@ The game waits while the agent decides. Then it runs a set number of ticks, each
 - A run folder: the settings, a log of every observation and action, and the code state the run came from.
 - Scores and an outcome. The Mindustry scores are `waves_run` and `core_health`.
 - A replay. The core sends the logged actions to a fresh game, and every observation must match the log.
-- A comparison of two runs, on the outcome first and then on each score.
+- A comparison of two runs, on the outcome first and then on each score. [The architecture doc](docs/design/architecture.md#comparing-two-runs) has the command.
 - Repeatable runs. On Fork, two runs with the same seed and actions gave the same observations at every step through five waves.
 
 The 9 waves are one map and one seed. An agent that sends no actions runs 2 on Maze. The [pack README](games/mindustry/README.md#the-scripted-agent) has the settings.
