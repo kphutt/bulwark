@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "The Mindustry pack for bulwark: the adapter, and a launcher for the headless server."
 license = "GPL-3.0-or-later"
 requires-python = ">=3.13"
-dependencies = ["bulwark-core"]
+dependencies = ["bulwark-core", "filelock==4.6.1"]
 
 [project.entry-points."bulwark.adapters"]
 mindustry = "bulwark_mindustry.adapter:MindustryAdapter"

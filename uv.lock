@@ -18,7 +18,6 @@ members = [
 
 [manifest.dependency-groups]
 dev = [
-    { name = "filelock", specifier = "==4.6.1" },
     { name = "mypy", specifier = "==2.4.1" },
     { name = "pip-audit", specifier = "==2.10.1" },
     { name = "pytest", specifier = "==9.2.0" },
@@ -111,10 +110,14 @@ version = "0.1.0"
 source = { editable = "games/mindustry/adapter" }
 dependencies = [
     { name = "bulwark-core" },
+    { name = "filelock" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "bulwark-core", editable = "core" }]
+requires-dist = [
+    { name = "bulwark-core", editable = "core" },
+    { name = "filelock", specifier = "==4.6.1" },
+]
 
 [[package]]
 name = "cachecontrol"
