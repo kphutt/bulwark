@@ -1,0 +1,9 @@
+# The uv that integration.yml and mutation.yml install. uv.txt pins it by hash.
+# Dependabot's weekly updates do not reach these two files. To update them by hand:
+#
+# 1. Change the version below. Keep it the same as in .pre-commit-config.yaml.
+# 2. From the repo root, run the command at the top of uv.txt, with --exclude-newer set to 7 days
+#    ago.
+#
+# Run unchanged, the command writes the same file again.
+uv==0.13.14

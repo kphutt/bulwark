@@ -313,7 +313,7 @@ def test_the_step_fails_and_does_not_skip_when_git_cannot_read_the_base(repo: Re
 
 KNOWN_STEP_KEYS = {"name", "id", "if", "uses", "with", "env", "run", "working-directory"}
 PYTEST_COMMAND = (
-    "mise exec -- uv run --frozen python -m pytest -m integration "
+    "mise exec -- uv run --frozen python -I -m pytest -m integration "
     "-p debugging --pdbcls=builtins:no_debugger -ra "
     '--durations=20 --junitxml="${RUNNER_TEMP}/integration-junit.xml"'
 )

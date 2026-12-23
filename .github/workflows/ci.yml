@@ -36,9 +36,10 @@ jobs:
         with:
           python-version-file: .python-version
 
-      # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old.
+      # Pinned by hash. pre-commit.in, beside the file named here, says how to update it. -I keeps a
+      # pip.py at the root of the checkout from running in place of pip.
       - name: Install pre-commit (wheels only)
-        run: python -m pip install --only-binary ":all:" pre-commit==4.7.0
+        run: python -I -m pip install --only-binary ":all:" --require-hashes -r .github/requirements/pre-commit.txt
 
       - name: Run the push-stage hooks on every file
         run: pre-commit run --all-files --hook-stage pre-push --show-diff-on-failure
@@ -65,9 +66,10 @@ jobs:
         with:
           python-version-file: .python-version
 
-      # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old.
+      # Pinned by hash. pre-commit.in, beside the file named here, says how to update it. -I keeps a
+      # pip.py at the root of the checkout from running in place of pip.
       - name: Install pre-commit (wheels only)
-        run: python -m pip install --only-binary ":all:" pre-commit==4.7.0
+        run: python -I -m pip install --only-binary ":all:" --require-hashes -r .github/requirements/pre-commit.txt
 
       - name: Run the unit tests
         run: pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure

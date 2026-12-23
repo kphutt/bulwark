@@ -173,7 +173,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 
    If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
 
-   The mutation numbers come from one committed command, `scripts/mutation/mutate.py`. It is a verbatim copy of the shared mutation command, [`scripts/mutation` in kphutt/skills at commit 7dfab68](https://github.com/kphutt/skills/tree/7dfab681cddcd4ff70128ea2d8801d852e1611bb/scripts/mutation); to update it, copy the newer files over it and name their commit. Run it from the repo root on the pull request's branch, with every change committed, once for each changed Python file under `src/`, with `--tests` set to the tests folder of that file's workspace member, `core` or `games/mindustry/adapter`:
+   The mutation numbers come from one committed command, `scripts/mutation/mutate.py`. It is a copy of the shared mutation command, [`scripts/mutation` in kphutt/skills at commit 7dfab68](https://github.com/kphutt/skills/tree/7dfab681cddcd4ff70128ea2d8801d852e1611bb/scripts/mutation), with one change: the two Python commands in `mutate.py` have `-I`. To update it, copy the newer files over it, name their commit, and keep the `-I`, which a unit test checks. Run it from the repo root on the pull request's branch, with every change committed, once for each changed Python file under `src/`, with `--tests` set to the tests folder of that file's workspace member, `core` or `games/mindustry/adapter`:
 
    ```sh
    uv sync --locked --all-packages && python scripts/mutation/mutate.py <file> --tests <member>/tests --python .venv/Scripts/python.exe

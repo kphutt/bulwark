@@ -21,9 +21,8 @@ name: integration
 #
 #     gh workflow run integration.yml --ref <branch>
 #
-# mise, the JDK, Gradle, the Mindustry jars and the packages in uv.lock are pinned and checked
-# against a SHA-256 in the repo. uv and its build backend are pinned by version only, as in the
-# other workflows.
+# mise, the JDK, Gradle, the Mindustry jars, uv and the packages in uv.lock are pinned and checked
+# against a SHA-256 in the repo. uv's build backend is pinned by version only.
 on:
   workflow_dispatch:
   push:
@@ -85,10 +84,11 @@ jobs:
         with:
           python-version-file: .python-version
 
-      # Dependabot does not track this pin. Keep it the same as in .pre-commit-config.yaml.
+      # Pinned by hash. uv.in, beside the file named here, says how to update it. -I keeps a
+      # pip.py at the root of the checkout from running in place of pip.
       - name: Install uv (wheels only)
         if: steps.docs.outputs.needed != 'false'
-        run: python -m pip install --only-binary ":all:" uv==0.13.14
+        run: python -I -m pip install --only-binary ":all:" --require-hashes -r .github/requirements/uv.txt
 
       # mise installs the JDK, so mise.toml stays the only place that names the Java version.
       # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old, and
@@ -130,8 +130,9 @@ jobs:
         # input to read, reports it as passed. pytest uses the last --pdbcls it reads, this one, but
         # only while its debugging plugin is on. So `-p debugging` asks for that plugin: if the
         # settings turn it off, pytest stops with an error and writes no report.
+        # -I keeps a pytest.py at the root of the checkout from running in place of pytest.
         run: >-
-          mise exec -- uv run --frozen python -m pytest -m integration
+          mise exec -- uv run --frozen python -I -m pytest -m integration
           -p debugging --pdbcls=builtins:no_debugger -ra --durations=20
           --junitxml="${RUNNER_TEMP}/integration-junit.xml"
 
