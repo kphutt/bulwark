@@ -37,4 +37,4 @@ The agent merges a pull request on recorded evidence. Gate paths also need a sec
 
 - AGENTS.md "Who merges a pull request" states the rule. `.github/CODEOWNERS` records ownership and names the gate paths.
 - Branch protection requires a pull request and the strict `verify` check. A required path guard for the gate paths is backlog item BW-2.
-- To change this rule, write a new record that supersedes this one. Under this record a person merged it; decision 0013 replaces that.
+- To change this rule, write a new record that supersedes this one. A person merges it.

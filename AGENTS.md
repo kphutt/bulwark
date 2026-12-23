@@ -147,7 +147,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
    - The names of the checks that are green on that SHA.
    - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
-   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python.
+   - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python; for a change under point 4, what gets weaker, the Decision or Dial line, and when the body last changed, which must be before the clean review started.
 
    If any line can't be filled in from a source, the agent doesn't merge. It gathers the data, or asks a person.
 
@@ -164,8 +164,8 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    - The body gives the reason with its evidence, as a dated Decision line, or as a Dial line that names the signal that would move it. A choice put off for later does not merge.
    - The automated review is clean on the final head, and the body already said both of these when that review ran.
 
-   This covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. Points 1 to 3 still apply.
-5. **Some actions need the maintainer's yes first, whoever merges.** They are changing who can see the repo, deleting data or a resource, spending money or adding a cost, handling a secret value, sending a message, publishing a release, taking a live site down, and opening new access or a new public surface. A change to a repo security setting, branch protection included, is one too. So is a pull request that removes or narrows this list, or drops proof that points 1 to 4 ask for. The agent asks in chat, records the yes on the pull request, then merges.
+   This covers a dropped hook, a loosened rule, an excluded path, a job made optional and a removed required check. Points 1 to 3 still apply, and so does point 5: removing a required check in branch protection needs the maintainer's yes. When unsure whether a change weakens a check, follow this point.
+5. **Some actions need the maintainer's yes first, whoever merges.** They are changing who can see the repo, deleting data or a resource, spending money or adding a cost, handling a secret value, sending a message, publishing a release, taking a live site down, and opening new access or a new public surface. A change to a repo security setting, branch protection included, is one too. So is a pull request that removes or narrows anything in this point, or that drops or loosens a proof that points 1 to 4 ask for, or shortens the list of gate paths. The agent asks in chat, records the yes on the pull request, then merges. When unsure whether an action is on this list, it asks.
 
 ## License for contributors
 
