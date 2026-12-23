@@ -202,6 +202,14 @@ def test_an_observation_keeps_a_name_outside_ascii_as_utf8(
     assert '"team":"défense"'.encode() in started.observe()
 
 
+def test_an_observation_with_a_number_json_cannot_hold_is_refused() -> None:
+    # Python would write NaN, which is not JSON, and the agent could not read it.
+    reply = observation(0)
+    reply["wave"] = {"countdown": float("nan")}
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        adapter.encode_observation(reply)
+
+
 def test_observe_returns_the_state_after_a_step(started: MindustryAdapter, game: FakeGame) -> None:
     started.step(30)
     assert json.loads(started.observe())["tick"] == 30
@@ -306,6 +314,10 @@ def test_a_tick_one_short_of_the_expected_tick_reports_ended(
     started.step(100)
     game.step_overrun = -1
     assert started.step(100) == StepResult(ended=True)
+    # The episode is over for good, so the next step asks the bridge nothing.
+    game.calls.clear()
+    assert started.step(100) == StepResult(ended=True)
+    assert game.calls == []
 
 
 def test_a_tick_past_the_expected_tick_does_not_end_the_episode(
@@ -625,8 +637,11 @@ def test_observe_raises_when_another_connection_reset_the_map_at_the_same_tick(
 ) -> None:
     # The tick alone cannot tell this: the new map is at tick 0, as the episode's map was.
     game.episode += 1
-    with pytest.raises(EpisodeEndedError, match="episode 2"):
+    with pytest.raises(EpisodeEndedError) as raised:
         started.observe()
+    assert str(raised.value) == (
+        "the game is in episode 2, not the reset's episode 1, so another map has loaded"
+    )
     assert started.step(1) == StepResult(ended=True)
 
 

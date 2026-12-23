@@ -272,11 +272,12 @@ class MindustryAdapter:
         result = self._call_or_end("observe")
         parsed = client.parse_observation(result)
         if parsed.episode != self._episode:
-            self._end()
-            raise EpisodeEndedError(
+            message = (
                 f"the game is in episode {parsed.episode}, not the reset's episode "
                 f"{self._episode}, so another map has loaded"
             )
+            self._end()
+            raise EpisodeEndedError(message)
         self._check_tick(parsed.tick, expected)
         return encode_observation(result)
 

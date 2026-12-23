@@ -175,7 +175,7 @@ class Observation:
     core: Core | None
     buildings: tuple[Building, ...]
     units: tuple[Unit, ...]
-    episode: int | None = None
+    episode: int | None
 
 
 @dataclass(frozen=True)

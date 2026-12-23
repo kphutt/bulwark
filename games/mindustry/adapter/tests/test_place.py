@@ -135,8 +135,9 @@ def test_place_with_no_episode_known_and_none_given_raises_before_sending(
     pair: tuple[BridgeClient, socket.socket],
 ) -> None:
     bridge, plugin = pair
-    with pytest.raises(ValueError, match="give an episode"):
+    with pytest.raises(ValueError, match="give an episode") as raised:
         bridge.place("duo", 1, 2, 0)
+    assert str(raised.value) == "this client has read no observation, so give an episode"
     plugin.setblocking(False)
     with pytest.raises(BlockingIOError):
         plugin.recv(4)
