@@ -177,3 +177,22 @@ def test_the_same_builds_give_every_building_its_neighbours_in_the_same_order(
         sorted(name for name, places in base.items() if places != first[name]) for base in bases
     ]
     assert reordered == [[]] * len(bases)
+
+
+ITERATORS = """
+var field = function(c, n) {
+  var f = java.lang.Class.forName(c).getDeclaredField(n); f.setAccessible(true); return f };
+var kinds = function(c, n) {
+  var set = field(c, n).get(null);
+  var one = field("arc.struct.ObjectSet", "iterator1").get(set).getClass().getName();
+  var two = field("arc.struct.ObjectSet", "iterator2").get(set).getClass().getName();
+  return one + " " + two };
+kinds("mindustry.gen.Building", "tmpTiles") + " " + kinds("mindustry.world.Tile", "tileSet")
+"""
+"""Names the class of both iterators of both sets."""
+
+
+def test_both_sets_hold_the_plugins_iterators(mindustry_server: RunningServer) -> None:
+    # Checked apart from the runs above, which pass without the second set's iterators.
+    kinds = run_script(mindustry_server, " ".join(ITERATORS.split())).split()
+    assert kinds == ["bulwark.mindustry.Proximity$ByPosition"] * 4

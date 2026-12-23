@@ -235,7 +235,7 @@ So both fixed orders made these runs repeat, and the hash order made them differ
 
 All four fields are private to the game and its library, so the class reaches them by reflection. It writes only the iterator fields, which are not `final`. If a field is missing or has another type, or a set does not use the new iterators, the plugin logs why and refuses every reset. `test_proximity_refusal_integration.py` checks each case on a copy of the plugin's source with one line changed. [Decision 0014](../decisions/0014-the-plugin-fixes-the-order-of-a-buildings-neighbours.md) compares this fix with four others, on the same tests.
 
-**After the fix.** The test in `test_belts_integration.py` records a run on Fork at seed 0, to tick 24,000: four drills that each touch two belt tiles, two belts that merge, and two routers that each feed two duos, with waves 1 to 3. It replays the log on the same server at once, again after a scripted run on Maze to the loss, and again on a second, fresh server. All three replays must match.
+**After the fix.** The test in `test_belts_integration.py` records a run on Fork at seed 0, to tick 24,000: four drills that each touch two belt tiles, two belts that merge, and two routers that each feed two duos, with waves 1 and 2. It replays the log on the same server at once, again after a scripted run on Maze to the loss, and again on a second, fresh server. All three replays must match.
 
 | Plugin | Test runs that passed | Replays that matched |
 |---|---|---|
@@ -271,7 +271,7 @@ The three tests are in `test_reset_integration.py`: one block placed with no tic
 - Since the pathfinder fix, every step of every pair of the repeat check's runs repeated exactly, through five waves, with the duos firing, buildings destroyed and, for some seeds, the core lost at the same tick.
 - Since a reset also turns off the place sound and empties the entity pools, a full game played before a run no longer changed it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them.
 - In those runs, the only blocks built were two drills that each fed a duo directly, or the scripted agent's copper walls and single conveyor tiles. No conveyor or router carried an item, and a run where they did was found not to repeat.
-- Since a building's neighbours have a fixed order, runs with drills, merging belts, routers and duos on Fork repeat too, through wave 3 in the longest: 30 of 30 replays matched, at once, after another game and on a fresh server.
+- Since a building's neighbours have a fixed order, runs with drills, merging belts, routers and duos on Fork repeat too, through wave 2 in the longest: 30 of 30 replays matched, at once, after another game and on a fresh server.
 - A longer run of 8 waves, with belts, drills, routers and duos, repeats too: 6 of 6 replays matched, from three fresh servers. The 3 of them on a used server came straight after a full game played to the core's loss.
 - Since a reset also clears the waiting physics bodies, a game that is reset just after a unit was added no longer changes the next one, in the cases measured: a block placed with no tick after it, in survival and in sandbox mode, and a game stopped on the tick that spawns a wave.
 - All of this ran on one machine, on the pinned JDK. It shows that these runs repeat, not that every seeded run does. Runs with large factories, power, liquids, logic processors or units a player builds have not been shown to repeat through waves.
@@ -393,7 +393,7 @@ The proof has three results. Each rests on a test or a measurement in this repo,
 |---|---|---|
 | One wave's full state comes out of the server | Done | `test_the_first_wave_brings_the_enemies_the_coming_list_named` in `test_bridge_integration.py` |
 | One turret is placed and the game builds it | Done | `test_a_turret_by_the_core_is_built_over_game_time_and_paid_for` in `test_place_integration.py` |
-| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps; waves on cannot be benchmarked). Seeding: the repeat check's runs repeat through five waves, and a run with drills, belts and routers through wave 3 | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py`, and `test_belts_integration.py` |
+| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps; waves on cannot be benchmarked). Seeding: the repeat check's runs repeat through five waves, and a run with drills, belts and routers through wave 2 | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py`, and `test_belts_integration.py` |
 
 ### One wave's full state
 
@@ -414,7 +414,7 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 ### Speed and seeding
 
 - **Speed.** About 72,000 game ticks per second of wall-clock time with the wave timer off, the median of 27 timed steps from three benchmark runs (range 40,211 to 86,804). There is no waves-on figure, because the benchmark cannot run to the end of its steps with waves on. [Measured speed](#measured-speed) has the machine and the method.
-- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured repeats. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Three more causes turned up later, the last in runs with drills and belts. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
+- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured with the plugin's fixes repeats, except after a game that was reset before its next tick. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Three more causes turned up later, the last in runs with drills and belts. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
 
 ### What the proof leaves open
 
