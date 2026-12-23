@@ -70,7 +70,9 @@ class BeltAgent:
     """Asks for the first blocks of PLAN that do not stand and that the core can pay for."""
 
     def decide(self, observation: bytes) -> Sequence[bytes]:
-        seen = client.parse_observation(envelope.decode_json(observation, "the observation"))
+        seen = client.parse_observation(
+            envelope.decode_json(observation, "the observation"), with_episode=False
+        )
         if seen.core is None:
             return []
         copper = seen.core.items.get("copper", 0)
@@ -104,7 +106,9 @@ def test_a_run_with_drills_belts_and_routers_replays_on_a_used_server_and_on_a_f
     # The run is worth replaying: the whole plan stood, and an enemy came.
     entries = read_events(folder).entries
     seen = [
-        client.parse_observation(envelope.decode_json(entry.data, "the observation"))
+        client.parse_observation(
+            envelope.decode_json(entry.data, "the observation"), with_episode=False
+        )
         for entry in entries
         if entry.kind == "observation" and entry.data is not None
     ]
