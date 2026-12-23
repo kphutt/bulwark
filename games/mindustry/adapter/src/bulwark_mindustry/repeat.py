@@ -221,7 +221,7 @@ def play(
             for a in actions
             if a.tick == start
         ]
-        sent.append(bridge.send_request("step", {"ticks": length}))
+        sent.append(bridge.send_request("step", {"ticks": length, "episode": episode}))
         sent.append(bridge.send_request("observe"))
         replies = [bridge.read_reply() for _ in sent]
         for request_id, reply in zip(sent, replies, strict=True):

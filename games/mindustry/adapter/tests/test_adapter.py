@@ -63,8 +63,8 @@ class FakeGame:
 
     `errors` queues an error for the next call of a method. `outcomes` queues the result of the
     next place, remove or rotate. `change_map` acts like the server's console loading a map: the
-    game starts again at tick 0, in the next episode. A place, remove or rotate sent for another
-    episode than the loaded one gets the map-ended error, as the plugin's do.
+    game starts again at tick 0, in the next episode. A step, place, remove or rotate sent for
+    another episode than the loaded one gets the map-ended error, as the plugin's do.
     `game_over_at` is the tick the game ends in, if it does: a step stops there and reports the
     game over, and a step after it runs no ticks, as the plugin's do.
     """
@@ -99,6 +99,8 @@ class FakeGame:
             }
         if method == "step":
             assert params is not None
+            if params["episode"] != self.episode:
+                raise remote_error(client.MAP_ENDED, "The map changed.")
             target = self.tick + params["ticks"] + self.step_overrun
             over = self.game_over_at is not None and target >= self.game_over_at
             if self.game_over_at is not None and over:
@@ -254,16 +256,16 @@ def test_before_the_first_reset_there_is_no_episode(game: FakeGame) -> None:
 
 def test_a_step_sends_its_count_as_ticks(started: MindustryAdapter, game: FakeGame) -> None:
     assert started.step(120) == StepResult(ended=False)
-    assert game.calls == [("step", {"ticks": 120})]
+    assert game.calls == [("step", {"ticks": 120, "episode": 1})]
 
 
 def test_a_count_over_the_bridge_limit_is_split(started: MindustryAdapter, game: FakeGame) -> None:
     count = 2 * client.MAX_STEP_TICKS + 5
     assert started.step(count) == StepResult(ended=False)
     assert game.calls == [
-        ("step", {"ticks": client.MAX_STEP_TICKS}),
-        ("step", {"ticks": client.MAX_STEP_TICKS}),
-        ("step", {"ticks": 5}),
+        ("step", {"ticks": client.MAX_STEP_TICKS, "episode": 1}),
+        ("step", {"ticks": client.MAX_STEP_TICKS, "episode": 1}),
+        ("step", {"ticks": 5, "episode": 1}),
     ]
     assert game.tick == count
 
@@ -272,7 +274,7 @@ def test_a_count_of_exactly_the_limit_is_one_request(
     started: MindustryAdapter, game: FakeGame
 ) -> None:
     started.step(client.MAX_STEP_TICKS)
-    assert game.calls == [("step", {"ticks": client.MAX_STEP_TICKS})]
+    assert game.calls == [("step", {"ticks": client.MAX_STEP_TICKS, "episode": 1})]
 
 
 @pytest.mark.parametrize("count", [0, -1, True, 1.0, "1"])
@@ -305,7 +307,12 @@ def test_a_step_that_starts_on_a_new_map_reports_ended(
 ) -> None:
     started.step(100)
     game.change_map()
+    game.tick = 500  # The new map is already past the episode's tick.
+    game.calls.clear()
     assert started.step(100) == StepResult(ended=True)
+    # The plugin refused the step for the old episode, and ran no tick on the new map.
+    assert game.calls == [("step", {"ticks": 100, "episode": 1})]
+    assert game.tick == 500
 
 
 def test_a_tick_one_short_of_the_expected_tick_reports_ended(

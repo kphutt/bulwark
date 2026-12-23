@@ -36,8 +36,8 @@ NO_GAME = -32000
 """The error code for a step or observe sent with no map loaded. Clock.NO_GAME must match."""
 
 MAP_ENDED = -32001
-"""The error code for a step whose map ended before its ticks ran, and for a place, remove or
-rotate sent for another episode than the loaded map's. Clock.MAP_ENDED must match."""
+"""The error code for a step whose map ended before its ticks ran, and for a step, place, remove
+or rotate sent for another episode than the loaded map's. Clock.MAP_ENDED must match."""
 
 COMING_WAVES = 10
 """How many waves an observation's coming list holds. Observation.COMING_WAVES must match."""
@@ -312,7 +312,7 @@ class BridgeClient:
             )
         return Hello(protocol_version=protocol_version, mindustry_version=mindustry_version)
 
-    def step(self, ticks: int) -> StepReply:
+    def step(self, ticks: int, episode: int | None = None) -> StepReply:
         """Run `ticks` game ticks, each 1/60 s of game time, and return the game's tick.
 
         The game is paused before and after. The tick is the map's game time, in whole ticks. The
@@ -320,8 +320,13 @@ class BridgeClient:
         over: the reply's game_over says so. The plugin refuses a count below 1 or above
         MAX_STEP_TICKS, which raises RemoteError. A long step can take longer than the read
         timeout passed to connect.
+
+        The plugin refuses a step for another episode than the loaded map's, and runs no tick,
+        which raises RemoteError with MAP_ENDED. `episode` defaults to the last one this client
+        read.
         """
-        return parse_step_result(self.call("step", {"ticks": ticks}))
+        params = {"ticks": ticks, "episode": self._episode_param(episode)}
+        return parse_step_result(self.call("step", params))
 
     def observe(self) -> Observation:
         """Read the game's state: the wave timer and the coming waves, the core and its items,

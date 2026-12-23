@@ -191,6 +191,7 @@ def measure_on(
     `after_warmup` runs once, after the warm-up step and before the timed ones. A step that runs
     short of its ticks, such as at a game over, raises StepCutShortError.
     """
+    bridge.observe()  # The step needs the episode of the map the server started with.
     warmup = bridge.step(WARMUP_TICKS)
     if warmup.game_over:
         raise StepCutShortError(f"the game ended at tick {warmup.tick:,}, during the warm-up")
