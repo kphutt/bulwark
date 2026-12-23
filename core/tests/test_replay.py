@@ -168,6 +168,15 @@ def replay(folder: Path, game: Game, **extra: Any) -> Replay:
 # ---- a replay that matches ----
 
 
+def test_a_replay_of_a_version_1_record_matches(tmp_path: Path) -> None:
+    folder = record(tmp_path, Game())
+    path = folder / RECORD_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["capabilities"]
+    path.write_text(json.dumps({**data, "format": "bulwark-run/1"}), encoding="utf-8")
+    assert replay(folder, Game()) == Replay(RUN, 13, None)
+
+
 def test_a_replay_of_an_ended_run_matches_every_entry(tmp_path: Path) -> None:
     folder = record(tmp_path, Game())
     result = replay(folder, Game())
@@ -375,6 +384,7 @@ def write_folder(
         map="map-a",
         seed=7,
         settings=settings,
+        capabilities=Game().capabilities(),
         commit=COMMIT,
         diff=b"",
     )

@@ -27,6 +27,7 @@ from bulwark_core.scoring import (
 )
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
+CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
 HIGHER, LOWER = Direction.HIGHER, Direction.LOWER
 SPECS = (ScoreSpec("kills", HIGHER), ScoreSpec("time", LOWER))
 
@@ -60,6 +61,7 @@ def make_run(
         map=map,
         seed=1,
         settings={},
+        capabilities=CAPABILITIES,
         commit=COMMIT,
         diff=b"",
     )
@@ -313,6 +315,7 @@ def test_runs_with_different_seeds_and_settings_still_compare(tmp_path: Path) ->
         map="map-a",
         seed=99,
         settings={"speed": 3},
+        capabilities=CAPABILITIES,
         commit=COMMIT,
         diff=b"",
     )
