@@ -52,7 +52,7 @@ The bridge serves the step's reply at the end of the frame whose update ran the 
 
 A run starts with the `reset` message, which loads a map by name, seeds the game's random sources, and replies with the first observation at tick 0. This part is built, in the plugin's `Reset` class, and the [protocol reference](../../games/mindustry/protocol.md#reset) has the message, the settings it takes, and the steps it runs.
 
-Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. In the runs measured with the plugin as it is now, it does. It took five fixes, and [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes. [What a run can rely on](#what-a-run-can-rely-on) has the limits. This section lists what the measurements started from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
+Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. In the runs measured with the plugin as it is now, it does. It took six fixes, and [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes. [What a run can rely on](#what-a-run-can-rely-on) has the limits. This section lists what the measurements started from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
 
 ### Seeded or set by reset
 
@@ -66,6 +66,7 @@ Seeding is meant to make a run repeat: the same map, seed, settings and actions 
 | `Time.time` | `arc.util.Time`, set through `Time.setInternalTime` | Not random, but it keeps counting across maps, and timers and drift read it: `BuildingComp`'s heal and damage times, and an air unit's drift. It runs only while the game is unpaused, so after a reset it moves in step with the tick |
 | The entity pools | `arc.util.pooling.Pools.typePools`, and `mindustry.gen.Groups.freeQueue`, both private and static | Not random, but they outlive a map. A pooled entity, such as a bullet, takes a new entity id each time it goes back to its pool, so the pools' contents moved every later id. A reset empties them. See [A third finding](#a-third-finding-what-the-server-ran-before) |
 | New units' physics bodies | `mindustry.async.PhysicsProcess.pendingAdds`, a private list | Not random, but it outlives a map. A unit's body waits there for the next tick, and `PhysicsProcess.reset` does not clear it, so a unit added just before a reset pushed the next map's units. A reset clears it. See the end of [A fourth finding](#a-fourth-finding-the-order-of-a-buildings-neighbours) |
+| Waiting heals | `mindustry.world.blocks.defense.RegenProjector.mendMap`, a private static map | Not random, but it outlives a map. With two or more regen projectors, the last tick's heals wait there, by tile, for the next one. A reset clears it. See [A fifth finding](#a-fifth-finding-heals-that-waited-for-the-next-game) |
 | The place sound's time | `mindustry.world.blocks.ConstructBlock.lastPlayed`, a private static wall-clock time | Not random, but a finished build draws from `Mathf.rand` for the sound's pitch depending on the wall-clock time since the last one. A reset sets it so the sound never plays. Same section |
 
 ### Not random state: each use draws from a fixed seed
@@ -93,15 +94,15 @@ Seeding the random sources is not the whole of a repeatable run. These parts of 
 - A finished build plays its place sound, even on a headless server, and the sound's pitch draws from `Mathf.rand` or not depending on how much wall-clock time has passed since the last finished build, on any map. A reset now turns the sound off. See [A third finding](#a-third-finding-what-the-server-ran-before).
 - The pools of reused entities, such as bullets, outlive a map, and a pooled entity takes a new id each time it goes back to its pool. So the ids of a new map's entities depended on the fights of the old one. A reset now empties the pools. See the same section.
 - New units' physics bodies wait in a list that the game's own reset does not clear, so a unit added just before a reset pushed the next game's units. A reset now clears the list. See the end of [A fourth finding](#a-fourth-finding-the-order-of-a-buildings-neighbours).
-- A regen projector writes down what to heal in `RegenProjector.mendMap`, which every projector shares and no reset clears. With two or more, what is left from the old map's last tick could heal the buildings that stand on the same tiles in the new one, once a projector runs there. This is from reading the bytecode. It was not measured, and a reset does not clear it.
+- Two or more regen projectors leave heals for the next tick in `RegenProjector.mendMap`, which the game's own reset does not clear, so the next game's buildings on the same tiles got them. A reset now clears it. See [A fifth finding](#a-fifth-finding-heals-that-waited-for-the-next-game).
 - The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
 - Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs. The game listed each building's neighbours in that order, and the plugin now fixes it. See [A fourth finding](#a-fourth-finding-the-order-of-a-buildings-neighbours).
 
-The first measurement below found the first of these at work, a scripted run on Maze later found the second and third, and a run with drills and belts found the last. No measurement has seen a sign of the physics threads.
+The first measurement below found the first of these at work, a scripted run on Maze later found the second and third, a run with drills and belts found the hash order, and reading the bytecode led to the waiting heals. No measurement has seen a sign of the physics threads.
 
 ### Does a seeded run repeat
 
-Yes, in the runs measured with the five fixes below. Two runs with the same map, seed and actions gave the same observations, byte for byte, at every step, on one server or on two. The runs measured are few: [What a run can rely on](#what-a-run-can-rely-on) lists them. The third and fourth findings each came from a kind of run that no one had measured before, so a kind of run not listed there may still differ.
+Yes, in the runs measured with the six fixes below. Two runs with the same map, seed and actions gave the same observations, byte for byte, at every step, on one server or on two. The runs measured are few: [What a run can rely on](#what-a-run-can-rely-on) lists them. The third and fourth findings each came from a kind of run that no one had measured before, so a kind of run not listed there may still differ.
 
 Before the first fix, no run repeated past its first wave. Two runs gave the same observations until shortly after the first wave spawned. Then the wave's ground units could walk differently in each run, and from there on the runs differed. The rest of this part, up to the fix, is that first measurement and its cause.
 
@@ -265,6 +266,23 @@ The three tests are in `test_reset_integration.py`: one block placed with no tic
 
 **What was searched.** The fix acts where the list is filled, so it covers every block that reads it. The bytecode of v160.8 was also searched for other loops over an `ObjectSet`, `ObjectMap` or a number-keyed map in the code a map runs. It found one, `Damage.damages`, a table that `Damage.tileDamage` loops over and that keeps its size from one game to the next. Eight runs of containers of explosive cargo under heavy damage gave the same results after a much larger explosion as five did before it. But the table was at its starting size of 64 slots every time, so the probe settles nothing: a run after the table has grown past that is untested. Not examined: logic processors, whose scripts have a wall-clock timeout, the fog of war, `ControlPathfinder`, the AI of rules that no built-in survival map turns on, blocks of the other campaign planet, and mods.
 
+#### A fifth finding: heals that waited for the next game
+
+Every regen projector shares one map, `RegenProjector.mendMap`, from a tile to the health to give the building there. The first projector to update in a tick gives out what is in the map and empties it. The others then write down theirs, which wait for the next tick. So with two or more projectors healing, the map is never empty at the end of a tick, and nothing in the game clears it on a reset. The first projector to update in the next game gave those heals to the buildings on the same tiles.
+
+**What was measured.** Domain in sandbox mode at seed 0, the same game each time: a wall with 50 health, and one regen projector with no power, which can heal nothing.
+
+| The game before it, on the same server | The wall's health without the fix | With the fix |
+|---|---|---|
+| None, on a fresh server | 50, 5 of 5 | 50, 4 of 4 |
+| Two projectors healing a wall on the same tile, stopped part way | 50.35, 7 of 7 | 50, 4 of 4 |
+
+The extra 0.35 is one tick's heal. On Fork, with the blocks put down by a script and no fix, one tick's heal carried over too: 4 of 4 games after two projectors differed from the fresh server's, and 4 of 4 after one projector did not. One projector leaves the map empty.
+
+**The fix.** At every reset, before the map loads, the plugin now also clears `RegenProjector.mendMap`. If the field is missing or has another type, every reset is refused. `test_reset_integration.py` plays the Domain games on a fresh server and requires the wall's health to be the same in both. It failed 3 of 3 times on the plugin before the fix, and once more with only the clearing line taken out. With the fix it passed 4 of 4.
+
+**How far normal play can reach this.** Domain is the only one of the 18 built-in maps where the game lets a team build a regen projector. In the test, the plugin's `place` builds every block, but a script damages the wall and sets the liquid source to hydrogen, which no message can do. A survival game would need silicon, tungsten, oxide, power and hydrogen first. No such game was played.
+
 #### What a run can rely on
 
 - A reset gave the same first observation in every pair, on one server or on two.
@@ -274,6 +292,7 @@ The three tests are in `test_reset_integration.py`: one block placed with no tic
 - Since a building's neighbours have a fixed order, runs with drills, merging belts, routers and duos on Fork repeat too, through wave 2 in the longest: 30 of 30 replays matched, at once, after another game and on a fresh server.
 - A longer run of 8 waves, with belts, drills, routers and duos, repeats too: 6 of 6 replays matched, from three fresh servers. The 3 of them on a used server came straight after a full game played to the core's loss.
 - Since a reset also clears the waiting physics bodies, a game that is reset just after a unit was added no longer changes the next one, in the cases measured: a block placed with no tick after it, in survival and in sandbox mode, and a game stopped on the tick that spawns a wave.
+- Since a reset also clears the waiting heals, a game stopped while two regen projectors healed a wall no longer heals a wall on the same tile in the next one, in the one case measured.
 - All of this ran on one machine, on the pinned JDK. It shows that these runs repeat, not that every seeded run does. Runs with large factories, power, liquids, logic processors or units a player builds have not been shown to repeat through waves.
 - The measurements cover Fork and Maze in survival mode, with their own waves. A map whose waves need `ControlPathfinder`, or a rule such as `randomWaveAI` with waves off, is outside them. [Seeding](#seeding) lists what a reset cannot reach.
 
@@ -414,7 +433,7 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 ### Speed and seeding
 
 - **Speed.** About 72,000 game ticks per second of wall-clock time with the wave timer off, the median of 27 timed steps from three benchmark runs (range 40,211 to 86,804). There is no waves-on figure, because the benchmark cannot run to the end of its steps with waves on. [Measured speed](#measured-speed) has the machine and the method.
-- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured with the plugin's fixes repeats. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Four more causes turned up later, the last after a game that was reset before its next tick. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
+- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured with the plugin's fixes repeats. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Five more causes turned up later, the last two after a game that left work for a tick that never came. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
 
 ### What the proof leaves open
 
