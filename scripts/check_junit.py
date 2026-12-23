@@ -7,12 +7,20 @@ skipped. It also exits 0 when a `-k`, a `--deselect` or a conftest.py hook drops
 and a dropped test is not in the report. With `--setup-plan` or `--setup-only` it runs no test body,
 yet the report lists every test, and none as failed. This reads the report and exits 1 unless at
 least <minimum> tests passed, every file in EXPECTED_FILES has a passed test outside a class, pytest
-counted at least as many results as tests, and none failed, errored or was skipped. No test is
-skipped today, so a skip means a test that did not run: fix it or make this check allow it. The
-workflow sets the minimum, a little under the real count, so the loss of a few tests can still pass
-while each file keeps one. On success it prints one line with the counts and the minimum, for the
-job summary. It prints no test name and no test file's name, because the runner reads commands from
-a step's output. It gives a missing file's place in EXPECTED_FILES instead.
+counted at least as many results as tests, no two passed tests share both their class name and test
+name, and none failed, errored or was skipped. pytest makes the ids differ within one `parametrize`,
+and a passed subtest adds no entry. But ids joined across stacked decorators, or dotted file paths
+such as `t/a/test_x.py` and `t/a.test_x.py`, can still match, and then this fails an honest run
+until the tests get different ids or names. A file named twice with `--keep-duplicates`, or a hook,
+also lists a pair twice. Without this check, the minimum would not mean that many different tests
+ran. No test is skipped today, so a skip means a test that did not run: fix it or make this check
+allow it. The workflow sets the minimum, a little under the real count, so the loss of a few
+tests can still pass while each file keeps one. On success it prints one line with the counts and
+the minimum, for the job summary. It gives a missing file's place in EXPECTED_FILES, not its name,
+because the runner reads commands from a step's output. It does name a repeated test, class name
+first, and that holds its file's path. The name is `repr` of the text, so it stays on one line,
+with the runner's older `##[` command start escaped, cut to NAME_LIMIT characters, and put after
+fixed text. So a name cannot start a command or flood the log.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -21,6 +29,7 @@ step has examples.
 
 from __future__ import annotations
 
+import collections
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -49,9 +58,16 @@ EXPECTED_FILES = (
     "games/mindustry/adapter/tests/test_scoring_integration.py",
 )
 
+# How many repeated tests the failure message names.
+SHOWN = 3
+# The most characters of one repeated test's name that the message prints, after repr.
+NAME_LIMIT = 200
 
-def read(report: str) -> tuple[list[str], int, int, int]:
-    """Return each passed test's classname, and three counts: skipped, failed or errored, results.
+
+def read(report: str) -> tuple[list[tuple[str, str]], int, int, int]:
+    """Return each passed test's classname and name, and three counts.
+
+    The counts are the skipped tests, the failed or errored ones, and the results.
 
     The count of results is the suite's `tests` attribute. pytest adds one to it for each
     test it called that did not fail, and one for a failure, an error or a skip. A test that was
@@ -70,12 +86,17 @@ def read(report: str) -> tuple[list[str], int, int, int]:
         elif case.find("skipped") is not None:
             skipped += 1
         else:
-            passed.append(str(case.get("classname")))
+            passed.append((str(case.get("classname")), str(case.get("name"))))
     counted = sum(int(str(suite.get("tests"))) for suite in root.iter("testsuite"))
     return passed, skipped, failed, counted
 
 
-def places_without_a_pass(passed: list[str]) -> list[int]:
+def repeated(passed: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Return each classname and name pair that more than one passed test has, in sorted order."""
+    return sorted(pair for pair, times in collections.Counter(passed).items() if times > 1)
+
+
+def places_without_a_pass(passed: list[tuple[str, str]]) -> list[int]:
     """Return the places in EXPECTED_FILES, counted from 1, of the files with no passed test.
 
     By default, pytest's report has no file attribute. A test's classname is its file's path from
@@ -83,11 +104,23 @@ def places_without_a_pass(passed: list[str]) -> list[int]:
     follow. Such a test does not count here, because a file in a folder named like the listed file
     can have the same classname. So each listed file needs a passed test outside a class.
     """
+    classes = {classname for classname, _ in passed}
     places = []
     for place, path in enumerate(EXPECTED_FILES, start=1):
-        if path.removesuffix(".py").replace("/", ".") not in passed:
+        if path.removesuffix(".py").replace("/", ".") not in classes:
             places.append(place)
     return places
+
+
+def printable(classname: str, name: str) -> str:
+    """Return a test's name for the message: on one line, safe in a log, and cut short.
+
+    repr keeps it on one line, so it cannot start a workflow command with `::`. The runner also
+    reads the older `##[` anywhere in a line, so that is escaped. The cut comes last, so it cannot
+    bring either back, and what it cuts is the escaped text.
+    """
+    text = repr(f"{classname}::{name}").replace("##[", "##\\x5b")
+    return text if len(text) <= NAME_LIMIT else text[:NAME_LIMIT] + "..."
 
 
 def main(args: list[str]) -> int:
@@ -116,6 +149,7 @@ def main(args: list[str]) -> int:
         )
         return 1
     places = places_without_a_pass(names)
+    again = repeated(names)
     if passed < minimum:
         sys.stderr.write(
             f"Too few tests ran: {passed} passed, and the minimum is {minimum}. If tests were "
@@ -128,7 +162,15 @@ def main(args: list[str]) -> int:
             f"counted from 1: {', '.join(map(str, places))}. If a file was removed on purpose, "
             "take it off that list.\n"
         )
-    if passed < minimum or places:
+    if again:
+        shown = ", ".join(printable(classname, name) for classname, name in again[:SHOWN])
+        more = f", and {len(again) - SHOWN} more" if len(again) > SHOWN else ""
+        sys.stderr.write(
+            f"{len(again)} tests passed more than once under the same class name and test name, "
+            f"so the count does not mean that many different tests ran: {shown}{more}. "
+            "If the run is honest, give those tests different ids or file names.\n"
+        )
+    if passed < minimum or places or again:
         return 1
     sys.stdout.write(
         f"Integration tests ran: {passed} passed, 0 skipped. The minimum is {minimum} passed. "
