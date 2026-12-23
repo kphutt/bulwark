@@ -65,7 +65,13 @@ The integration tests start a real server through the launcher, on ports the OS 
 mise exec -- uv run python -m pytest -m integration
 ```
 
-The first run downloads the server jar, so it needs the network. Later runs take about 25 seconds.
+The first run downloads the server jar and Gradle, so it needs the network. A full run on a Windows PC took 272 seconds.
+
+To run them on GitHub instead, push your branch, then start the workflow on it:
+
+```sh
+gh workflow run integration.yml --ref <branch>
+```
 
 The design of the plugin is in [the bridge doc](../../docs/design/mindustry-bridge.md), and its wire contract is in [the protocol reference](protocol.md).
 

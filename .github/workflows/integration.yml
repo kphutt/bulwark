@@ -1,0 +1,75 @@
+name: integration
+
+# Runs the integration tests, which start a real Mindustry server, on GitHub's runner instead of a
+# contributor's machine. Started by hand, on the branch to test:
+#
+#     gh workflow run integration.yml --ref <branch>
+#
+# It also runs on a pull request that changes this file, so a change here is tested before it
+# merges. It is not a required check.
+#
+# mise, the JDK, Gradle, the Mindustry jars and the packages in uv.lock are pinned and checked
+# against a SHA-256 in the repo. uv and its build backend are pinned by version only, as in the
+# other workflows.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/integration.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request cancels its older run. Runs started by hand never cancel each
+  # other, so the same commit can run several times at once.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Dependabot does not track this pin. Keep it the same as in .pre-commit-config.yaml.
+      - name: Install uv (wheels only)
+        run: python -m pip install --only-binary ":all:" uv==0.13.14
+
+      # mise installs the JDK, so mise.toml stays the only place that names the Java version.
+      # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old, and
+      # take the hash from that release's SHASUMS256.txt.
+      - name: Install mise
+        env:
+          MISE_VERSION: v2026.12.8
+          MISE_SHA256: c2857f0ac537563ddd883127d8f7f8278d9cce7bf3705559eb4bf19ff7116b1d
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            --output "${RUNNER_TEMP}/mise" \
+            "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  ${RUNNER_TEMP}/mise" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/bin"
+          install -m 755 "${RUNNER_TEMP}/mise" "${RUNNER_TEMP}/bin/mise"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      # --locked fails if mise.lock has no pinned download for this system.
+      - name: Install the pinned JDK
+        run: mise install --locked
+
+      - name: Install the workspace from the lock file
+        run: uv sync --locked --all-packages
+
+      # On its own, so the time to download Gradle does not count against a test.
+      - name: Download the pinned Gradle
+        working-directory: games/mindustry/plugin
+        run: mise exec -- java -jar gradle/wrapper/gradle-wrapper.jar --no-daemon --version
+
+      - name: Run the integration tests
+        # -ra prints why a test was skipped, because a run with skipped tests still passes.
+        run: mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20
