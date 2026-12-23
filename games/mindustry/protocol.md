@@ -270,6 +270,10 @@ Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so 
 
 If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, the plugin cannot reach every random source, and it refuses every reset with a `-32603` error reply before it changes anything.
 
+#### Neighbours have a fixed order
+
+Each building in Mindustry lists the buildings that touch it, and drills, routers and other blocks take turns through that list. On its own, the game orders the list by the JVM's identity hashes, so two runs of one seed could differ once a drill touched two belt tiles. When the plugin starts, it makes the game list a new building's neighbours by position, west to east and then south to north. A neighbour built later goes at the end. The same actions then give the same order. If this Mindustry build lacks a part of the game the plugin needs for this, the plugin refuses every reset with a `-32603` error reply before it changes anything.
+
 #### The pathfinder runs on game time
 
 Mindustry's ground pathfinder builds the flow fields that wave units walk along. On its own, it does that on a thread of its own, on wall-clock time, so two runs of one seed could differ once the first wave walked. The plugin runs that work on the game thread instead, at the end of every tick:

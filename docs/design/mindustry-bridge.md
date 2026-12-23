@@ -52,7 +52,7 @@ The bridge serves the step's reply at the end of the frame whose update ran the 
 
 A run starts with the `reset` message, which loads a map by name, seeds the game's random sources, and replies with the first observation at tick 0. This part is built, in the plugin's `Reset` class, and the [protocol reference](../../games/mindustry/protocol.md#reset) has the message, the settings it takes, and the steps it runs.
 
-Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. As measured, it does. Until the plugin ran the ground pathfinder on game time, a run repeated only until the first wave's ground units started to walk. [Does a seeded run repeat](#does-a-seeded-run-repeat) has both measurements, the cause and the fix. This section lists what the measurements started from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
+Seeding is meant to make a run repeat: the same map, seed, settings and actions giving the same observations. In the runs measured with the plugin as it is now, it does, except [after a game that was reset before its next tick](#a-fourth-finding-the-order-of-a-buildings-neighbours). It took four fixes, and [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes. [What a run can rely on](#what-a-run-can-rely-on) has the limits. This section lists what the measurements started from: every source of random numbers in Mindustry v160.8 and the Arc build it pins that can change the game, and what `reset` does with each. It was found by searching both codebases for every `Rand`, `java.util.Random`, `Math.random` and `ThreadLocalRandom`, and reading each use. Arc's `VoronoiNoise` also holds one, and Mindustry never calls it.
 
 ### Seeded or set by reset
 
@@ -92,15 +92,15 @@ Seeding the random sources is not the whole of a repeatable run. These parts of 
 - A finished build plays its place sound, even on a headless server, and the sound's pitch draws from `Mathf.rand` or not depending on how much wall-clock time has passed since the last finished build, on any map. A reset now turns the sound off. See [A third finding](#a-third-finding-what-the-server-ran-before).
 - The pools of reused entities, such as bullets, outlive a map, and a pooled entity takes a new id each time it goes back to its pool. So the ids of a new map's entities depended on the fights of the old one. A reset now empties the pools. See the same section.
 - The physics step runs each layer on its own thread, through `AsyncCore`. Each layer runs alone and the main thread waits for all of them, so the order of work within a frame is fixed, but this is threading the plugin does not control.
-- Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs.
+- Arc's `ObjectSet` and `ObjectMap` iterate in an order set by each key's hash. For a key with no `hashCode` of its own, that is the identity hash, which differs between runs. The game listed each building's neighbours in that order, and the plugin now fixes it. See [A fourth finding](#a-fourth-finding-the-order-of-a-buildings-neighbours).
 
-The first measurement below found the first of these at work, and a scripted run on Maze later found the second and third. No measurement has seen a sign of the last two.
+The first measurement below found the first of these at work, a scripted run on Maze later found the second and third, and a run with drills and belts found the last. No measurement has seen a sign of the physics threads.
 
 ### Does a seeded run repeat
 
-Yes, as measured, since the plugin runs the ground pathfinder on game time. Two runs with the same map, seed and actions give the same observations, byte for byte, at every step through five waves, on one server or on two. [After the fix](#after-the-fix) has that measurement.
+Yes, in the runs measured with the four fixes below, except after a game that was reset before its next tick, described under the fourth finding. Two runs with the same map, seed and actions gave the same observations, byte for byte, at every step, on one server or on two. The runs measured are few: [What a run can rely on](#what-a-run-can-rely-on) lists them. The third and fourth findings each came from a kind of run that no one had measured before, so a kind of run not listed there may still differ.
 
-Before the fix, they did not. Two runs gave the same observations until shortly after the first wave spawned. Then the wave's ground units could walk differently in each run, and from there on the runs differed. The rest of this part, up to the fix, is that first measurement and its cause.
+Before the first fix, no run repeated past its first wave. Two runs gave the same observations until shortly after the first wave spawned. Then the wave's ground units could walk differently in each run, and from there on the runs differed. The rest of this part, up to the fix, is that first measurement and its cause.
 
 The measurement is `python -m bulwark_mindustry.repeat`, run with the pinned JDK on PATH. Each run is a `reset` on Fork in survival mode, then four `place` messages at fixed ticks, then steps of 30 ticks to tick 45,000, with an `observe` after every step. The places build two mechanical drills on the copper ore beside the core, each feeding copper to a duo next to it, so the duos have ammunition. Fork's first wave spawns at tick 14,400 and another every 7,200 ticks, so five waves spawn within a run. Their daggers walk from Fork's two spawn points to the core, and the duos and the builder shoot them. The script compares each step by a SHA-256 of the observation, written out again with its members in order and no spaces, after the `episode` member is dropped, since it counts the maps one server has loaded and so differs between runs, and by the replies to the places sent before it. For each pair of runs it prints the first step that differs, and each differing field with its value in both runs.
 
@@ -125,7 +125,7 @@ The thread follows wall-clock time, not game time:
 
 So the tick at which the field is ready depends on when the thread's wake-ups happen to land inside a step. The daggers start along the path at a different tick in each run, and their positions differ from there. This is the first of the three sources under [Beyond random numbers](#beyond-random-numbers).
 
-A control run confirms it. The same 12 pairs as one measurement, the same seeds, actions and servers, were run with one change: right after each reset, before the first step, a console command asked for the field, so the thread had finished it long before wave 1 arrived. Every pair then had the same observation at every step both runs had. That held through up to 45,000 ticks and five waves, with the duos firing, buildings destroyed, and, for seeds 2 and 3, the core lost. So in these runs nothing else made two runs differ: not the physics threads, not the hash order, and not anything a server keeps between runs. That does not show that they never will.
+A control run confirms it. The same 12 pairs as one measurement, the same seeds, actions and servers, were run with one change: right after each reset, before the first step, a console command asked for the field, so the thread had finished it long before wave 1 arrived. Every pair then had the same observation at every step both runs had. That held through up to 45,000 ticks and five waves, with the duos firing, buildings destroyed, and, for seeds 2 and 3, the core lost. So in these runs nothing else made two runs differ: not the physics threads, not the hash order, and not anything a server keeps between runs. That does not show that they never will, and the hash order later did, in runs with drills and belts: see [A fourth finding](#a-fourth-finding-the-order-of-a-buildings-neighbours).
 
 The field made early is only a test, not a fix. `Pathfinder` rebuilds its fields on the same thread whenever a tile changes, such as when a block is built or destroyed, and it starts that rebuild at most once every 100 ms of wall-clock time, `refreshIntervalMs`, checked against `Time.millis`. Until a rebuild ends, units follow the last finished field. A building that falls while ground units are walking can still make two runs differ. The control runs did not show that, but nothing rules it out. A real fix builds every field on the game thread, in full, at a set point in each tick, and replaces the two wall-clock checks with tick counts. The next section is that fix.
 
@@ -205,12 +205,62 @@ Before the fix, the second run on each server differed from the other ten, which
 
 The integration tests in `test_history_integration.py` each start a server of their own. One runs the scripted agent on Maze to its loss three times: first on the fresh server, then at once, then after a pause of a second. The other runs Debris Field with no actions on the fresh server, then the scripted agent on Maze, then Debris Field again. Every run must match the first at every step.
 
+#### A fourth finding: the order of a building's neighbours
+
+A run with drills, belts and routers did not repeat. Two runs of one seed and one list of actions gave different logs, on one server or on two. Every measurement above had missed it, because no belt or router in those runs carried an item.
+
+The smallest case found is one mechanical drill beside a belt on Fork at seed 0, at (152, 38), touching two of the belt's tiles, (154, 38) and (154, 39). In 10 runs to tick 3,600, observed every 30 ticks, two logs came out. They first differ at tick 870, in one field, the core's `copper`: 166 in one and 167 in the other.
+
+**The cause.** `Building.proximity` lists the buildings that touch a building, and the game takes turns through it. A drill hands each item to the next neighbour that accepts it, in `dump` and `offload`, and a router does the same. `Building.updateProximity` fills the list. It walks the building's edge tiles in a fixed order, but it collects the neighbours in a shared `ObjectSet`, `Building.tmpTiles`, and then copies the set into the list. On the way it adds the building to the end of each neighbour's own list, if it is not there yet. `Building` has no `hashCode` of its own, so the set iterates by the JVM's identity hash, which differs from run to run. `Building.removeFromProximity` goes through the same set to take a building out of its neighbours' lists. `Tile.changeBuild` and `Tile.setTeams` share a second set of the same kind, `Tile.tileSet`, which sets the order in which they update the buildings around a changed tile or a change of team.
+
+The 10 runs of the one drill split exactly by that list: the 4 runs whose drill listed (154, 38) first gave one log, and the 6 whose drill listed (154, 39) first gave the other.
+
+To test the cause, a debug plugin, never committed, could swap both sets for ones with a chosen order, on one server. "Order added" goes through each set in the order its entries were added, which was the first fix tried, "reversed" goes through it backwards, and "hash put back" is the game's own set again. The numbers are the runs that differed from the first run of their group:
+
+| Layout on Fork | The game as it is | Order added | Reversed | Hash put back |
+|---|---|---|---|---|
+| One drill touching two belt tiles | 6 of 9 | 0 of 18 | 0 of 9 | 6 of 9 |
+| Four drills on belts that merge | 9 of 9 | 0 of 18 | 0 of 9 | 8 of 9 |
+| One drill touching one belt tile | 0 of 9 | 0 of 18 | 0 of 9 | 0 of 9 |
+| A router that feeds two duos | 0 of 9 | 0 of 18 | 0 of 9 | 0 of 9 |
+| One belt with no drill | 0 of 9 | 0 of 18 | 0 of 9 | 0 of 9 |
+| Three larger bases of drills, belts and duos | 12 of 15 | 0 of 30 | 0 of 15 | 6 of 6 |
+
+So both fixed orders made these runs repeat, and the hash order made them differ. The order added was measured before and after the hash order, in the same process. The last three small layouts repeated in every run, whatever the order.
+
+**The fix.** The game keeps its two sets. An `ObjectSet` makes two iterators, keeps them in private fields, `iterator1` and `iterator2`, and hands them out in turn. When the plugin starts, its `Proximity` class puts two of its own there, in both sets. They go through the same buildings by position: west to east, then south to north. So `updateProximity` lists a building's neighbours by position when the building is built, and a neighbour built later adds itself at the end, as it always did. The order comes from where things were built and in what order, and the same actions give the same order. The fix also sets the order in which neighbours are told of a change, lose a building that is removed, and update after a change of team. The sets hold the same buildings as before, and no other code in v160.8 uses them, which comes from reading the bytecode, so no rule changes. For the one drill with two belt tiles, 12 runs without the fix gave two different logs, 10 of one and 2 of the other. All 4 runs with the fix gave the second of those two.
+
+Three of the four fields are private to the game and its library, all but `Building.tmpTiles`, so the class reaches them by reflection. It writes only the iterator fields, which are not `final`. If a field is missing or has another type, or a set does not use the new iterators, the plugin logs why and refuses every reset. `test_proximity_refusal_integration.py` checks each case on a copy of the plugin's source with one line changed. [Decision 0014](../decisions/0014-the-plugin-fixes-the-order-of-a-buildings-neighbours.md) compares this fix with four others, on the same tests.
+
+**After the fix.** The test in `test_belts_integration.py` records a run on Fork at seed 0, to tick 24,000: four drills that each touch two belt tiles, two belts that merge, and two routers that each feed two duos, with waves 1 and 2. It replays the log on the same server at once, again after a scripted run on Maze to the loss, and again on a second, fresh server. All three replays must match.
+
+| Plugin | Test runs that passed | Replays that matched |
+|---|---|---|
+| Before the fix | 0 of 10 | 1 of 30 |
+| With the fix | 10 of 10 | 30 of 30 |
+
+A second test builds the same drills and belts three times on one server and twice on a fresh one, and requires every building to list the same neighbours in the same order each time. It compares positions, not ids. It passed 10 of 10 times with the fix, and failed 3 of 3 times without it.
+
+A sandbox layout has one small group each of a sorter, an inverted sorter, an overflow gate, an underflow gate, a junction with a router, a bridge conveyor, unloaders, a graphite press, a distributor, power, a pack of batteries, solar panels and menders, liquids, a plastanium conveyor and a mass driver. It was built, partly removed, rebuilt, given to another team and given back, 5 times on one server and 3 on another. With the fix, all 8 plays had the same neighbours in the same order, the same power graphs in the same order, the same stored power and the same contents in every building, after each of the five stages. Without it, all 7 later plays differed from the first. Which buildings were neighbours was the same with the fix as in the first play without it. No enemy came in these plays.
+
+**A longer run repeats on a fresh server.** One longer run was planned before any result was seen: 261 blocks on Fork at seed 0, with drills, merging belts, routers, duos, a press, generators, batteries, arcs and menders. An agent builds it in order, 300 ticks per decision, as copper and lead allow. It was recorded three times, each on its own fresh server, and each recording was replayed at once and on another fresh server. All 6 replays matched, and the three recordings were the same. The core was lost at tick 70,200, after 8 waves. The agent never got far enough to build a press or any power block, so this covers belts, drills, routers, duos and walls, not power or a big factory.
+
+**A game that is reset before its next tick can change the next one.** The first recording of that run was made on a server that had just built the same plan in a sandbox game, and was then reset before any tick had run. It did not match its replays. Three more made the same way did not either: 0 of 6 replays matched, and each first differed at tick 300, in the position of the player's own unit. When a unit is added, the game puts its physics body in a private list, `PhysicsProcess.pendingAdds`, and the start of the next tick empties it. Neither the game's reset nor the plugin's clears that list. So the old builder's body joined the new game's first tick on top of the new builder, and the physics pushed the new one away. Sandbox mode is not what matters: after one block placed in survival and a reset with no tick, the state of the game showed the same leftover body. When 300 ticks ran after the builds, the next game was not changed. The fix for the neighbours neither causes this nor cures it.
+
+**Results that had already repeated do not change.** The scripted agent on Maze at seed 0, 600 ticks per decision, ends at tick 73,160 in wave 10 with the plugin before this fix and with it, and all 122 decisions match. `python -m bulwark_mindustry.repeat`'s runs of seeds 1, 2 and 3 also match step for step across the two plugins. A run with drills and belts can differ from one recorded before the fix, since the unmodified game gave more than one log for the same actions.
+
+**What was searched.** The fix acts where the list is filled, so it covers every block that reads it. The bytecode of v160.8 was also searched for other loops over an `ObjectSet`, `ObjectMap` or a number-keyed map in the code a map runs. It found one, `Damage.damages`, a table that `Damage.tileDamage` loops over and that keeps its size from one game to the next. Eight runs of containers of explosive cargo under heavy damage gave the same results after a much larger explosion as five did before it. But the table was at its starting size of 64 slots every time, so the probe settles nothing: a run after the table has grown past that is untested. Not examined: logic processors, whose scripts have a wall-clock timeout, the fog of war, `ControlPathfinder`, the AI of rules that no built-in survival map turns on, blocks of the other campaign planet, and mods.
+
 #### What a run can rely on
 
 - A reset gave the same first observation in every pair, on one server or on two.
-- Since the fix, every step of every pair repeated exactly, through five waves, with the duos firing, buildings destroyed and, for some seeds, the core lost at the same tick.
-- Since a reset also turns off the place sound and empties the entity pools, a run does not depend on what the server ran before it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them.
-- So a seeded run repeats, as measured, on the pinned JDK. Comparing two runs, or replaying one, is exact.
+- Since the pathfinder fix, every step of every pair of the repeat check's runs repeated exactly, through five waves, with the duos firing, buildings destroyed and, for some seeds, the core lost at the same tick.
+- Since a reset also turns off the place sound and empties the entity pools, a full game played before a run no longer changed it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them. A game that is reset too early still can, as below.
+- In those runs, the only blocks built were two drills that each fed a duo directly, or the scripted agent's copper walls and single conveyor tiles. No conveyor or router carried an item, and a run where they did was found not to repeat.
+- Since a building's neighbours have a fixed order, runs with drills, merging belts, routers and duos on Fork repeat too, through wave 2 in the longest: 30 of 30 replays matched, at once, after another game and on a fresh server.
+- A longer run of 8 waves, with belts, drills, routers and duos, repeats too: 6 of 6 replays matched, from three fresh servers. The 3 of them on a used server came straight after a full game played to the core's loss.
+- A game that is reset before the tick after a new unit was added can change the next game on that server. That happens after a `place` with no `step`: 0 of 6 replays matched. It also happens when the last tick that ran is the one that spawns a wave: on Fork at seed 0, an idle game stopped at tick 14,400 shifted the next game, and one stopped at 14,399, 14,401 or 14,402 did not, in one comparison each. Until that is fixed, start a new server for a run that must repeat.
+- All of this ran on one machine, on the pinned JDK. It shows that these runs repeat, not that every seeded run does. Runs with large factories, power, liquids, logic processors or units a player builds have not been shown to repeat through waves.
 - The measurements cover Fork and Maze in survival mode, with their own waves. A map whose waves need `ControlPathfinder`, or a rule such as `randomWaveAI` with waves off, is outside them. [Seeding](#seeding) lists what a reset cannot reach.
 
 ## Messages
@@ -297,7 +347,7 @@ These are the capabilities the core's [adapter interface](architecture.md#capabi
 |---|---|
 | Can pause | Yes |
 | Fixed step | Yes, one tick |
-| Seeded | Yes, as measured. Two runs of one seed repeat at every step through five waves, on one server or on two, whatever the server ran before. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
+| Seeded | Yes for most runs measured: two runs of one seed and one list of actions repeat at every step, on one server or on two. A run that follows a game reset before its next tick may not. The runs are few, and [What a run can rely on](#what-a-run-can-rely-on) lists them. See [Does a seeded run repeat](#does-a-seeded-run-repeat) |
 
 The bridge is also unthrottled, and sends full state. The interface has no capability for either yet.
 
@@ -329,7 +379,7 @@ The proof has three results. Each rests on a test or a measurement in this repo,
 |---|---|---|
 | One wave's full state comes out of the server | Done | `test_the_first_wave_brings_the_enemies_the_coming_list_named` in `test_bridge_integration.py` |
 | One turret is placed and the game builds it | Done | `test_a_turret_by_the_core_is_built_over_game_time_and_paid_for` in `test_place_integration.py` |
-| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps; waves on cannot be benchmarked). Seeding: a run repeats through five waves | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), and `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py` |
+| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps; waves on cannot be benchmarked). Seeding: the repeat check's runs repeat through five waves, and a run with drills, belts and routers through wave 2 | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py`, and `test_belts_integration.py` |
 
 ### One wave's full state
 
@@ -350,7 +400,7 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 ### Speed and seeding
 
 - **Speed.** About 72,000 game ticks per second of wall-clock time with the wave timer off, the median of 27 timed steps from three benchmark runs (range 40,211 to 86,804). There is no waves-on figure, because the benchmark cannot run to the end of its steps with waves on. [Measured speed](#measured-speed) has the machine and the method.
-- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and a seeded run repeats. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. [Does a seeded run repeat](#does-a-seeded-run-repeat) has both measurements, the cause and the fix.
+- **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured with the plugin's fixes repeats, except after a game that was reset before its next tick. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Three more causes turned up later, the last in runs with drills and belts. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
 
 ### What the proof leaves open
 
