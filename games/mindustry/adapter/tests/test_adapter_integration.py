@@ -8,6 +8,7 @@ console stops the map, during a step or between two calls, and hosts the launche
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Iterator, Mapping
@@ -21,7 +22,7 @@ from bulwark_mindustry.adapter import MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
-from .test_bridge_integration import console, run_script, wait_for_ticks_to_run
+from .test_bridge_integration import console, run_script, wait_for_a_step, wait_for_ticks_to_run
 
 pytestmark = pytest.mark.integration
 
@@ -131,9 +132,61 @@ def test_act_after_the_map_changed_raises_and_sends_no_action(
     mindustry, bridge = episode
     change_maps_between_calls(mindustry_server, mindustry)
     bridge.record.clear()
-    with pytest.raises(EpisodeEndedError):
+    with pytest.raises(EpisodeEndedError, match="map changed"):
         mindustry.act([b'{"type": "remove", "x": 1, "y": 1}'])
-    assert bridge.record == [("observe", None)]
+    # One call, and the plugin refused it for the old episode, so nothing ran on the new map.
+    assert bridge.record == [("remove", client.MAP_ENDED)]
+    assert mindustry.step(1) == StepResult(ended=True)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        b'{"type": "place", "block": "duo", "x": 1, "y": 1, "rotation": 0}',
+        b'{"type": "remove", "x": 1, "y": 1}',
+        b'{"type": "rotate", "x": 1, "y": 1, "rotation": 1}',
+    ],
+    ids=["place", "remove", "rotate"],
+)
+def test_each_action_sent_after_another_connection_reset_the_map_is_refused(
+    mindustry_server: RunningServer,
+    episode: tuple[MindustryAdapter, RecordingBridge],
+    action: bytes,
+) -> None:
+    mindustry, bridge = episode
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+        other.reset(MAP, 1)
+    bridge.record.clear()
+    with pytest.raises(EpisodeEndedError, match="map changed"):
+        mindustry.act([action])
+    assert bridge.record == [(json.loads(action)["type"], client.MAP_ENDED)]
+
+
+def test_a_step_keeps_the_episode_and_a_reset_adds_one(
+    mindustry_server: RunningServer, episode: tuple[MindustryAdapter, RecordingBridge]
+) -> None:
+    mindustry, bridge = episode
+    first = bridge.observe().episode
+    assert first is not None
+    assert mindustry.step(5) == StepResult(ended=False)
+    assert bridge.observe().episode == first
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+        assert other.reset(MAP, 2).observation.episode == first + 1
+
+
+def test_a_refused_action_changes_nothing_on_the_new_map(
+    mindustry_server: RunningServer, episode: tuple[MindustryAdapter, RecordingBridge]
+) -> None:
+    _, bridge = episode
+    stale = bridge.observe().episode
+    assert stale is not None
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+        other.reset(MAP, 1)
+        before = other.observe()
+        with pytest.raises(client.RemoteError) as caught:
+            other.place("duo", 1, 1, 0, stale)
+        assert caught.value.code == client.MAP_ENDED
+        assert other.observe() == before
 
 
 def test_an_episode_observes_acts_and_steps_on_the_real_game(
@@ -154,3 +207,10 @@ def test_an_episode_observes_acts_and_steps_on_the_real_game(
     assert all(isinstance(result, ActionResult) and result.reason for result in results)
     assert mindustry.step(120) == StepResult(ended=False)
     assert b'"tick":120,' in mindustry.observe()
+
+
+def test_a_server_numbers_its_first_map_episode_one(fresh_server: RunningServer) -> None:
+    with BridgeClient.connect(fresh_server.port, timeout=120) as bridge:
+        wait_for_a_step(bridge)
+        assert bridge.observe().episode == 1
+        assert bridge.reset(MAP, 0).observation.episode == 2

@@ -71,6 +71,7 @@ def sample() -> dict[str, Any]:
             {"type": "flare", "x": 3.0, "y": 20.0, "health": 70.0, "team": "crux"},
             {"type": "mono", "x": 3.0, "y": 20.0, "health": 100, "team": "sharded"},
         ],
+        "episode": 3,
     }
 
 
@@ -113,6 +114,7 @@ def test_a_full_result_reads_into_an_observation() -> None:
             Unit(type="flare", x=3.0, y=20.0, health=70.0, team="crux"),
             Unit(type="mono", x=3.0, y=20.0, health=100.0, team="sharded"),
         ),
+        episode=3,
     )
 
 
@@ -216,6 +218,11 @@ BAD_RESULTS: list[tuple[str, Any, str]] = [
     ("no tick", remove(("tick",)), "result must be an object with the members"),
     ("extra member", add((), "paths"), "result must be an object with the members"),
     ("no units", remove(("units",)), "result must be an object with the members"),
+    ("no episode", remove(("episode",)), "result must be an object with the members"),
+    ("negative episode", change(("episode",), -1), "episode must be a whole number"),
+    ("fractional episode", change(("episode",), 1.5), "episode must be a whole number"),
+    ("bool episode", change(("episode",), True), "episode must be a whole number"),
+    ("string episode", change(("episode",), "3"), "episode must be a whole number"),
     ("members out of order", reorder(()), "result must be an object with the members"),
     ("negative tick", change(("tick",), -1), "tick must be a whole number"),
     ("fractional tick", change(("tick",), 1.0), "tick must be a whole number"),
@@ -423,3 +430,28 @@ def test_observe_raises_remote_error_with_no_game(
     with pytest.raises(client.RemoteError) as caught:
         bridge.observe()
     assert caught.value.code == client.NO_GAME
+
+
+def test_an_observation_the_adapter_handed_out_has_no_episode() -> None:
+    result = sample()
+    del result["episode"]
+    handed_out = client.parse_observation(result, with_episode=False)
+    assert handed_out.episode is None
+    assert handed_out.tick == 240
+    with pytest.raises(envelope.ProtocolError, match="members"):
+        client.parse_observation(result)
+    with pytest.raises(envelope.ProtocolError, match="members"):
+        client.parse_observation(sample(), with_episode=False)
+
+
+def test_observe_and_reset_set_the_episode_the_client_sends(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    assert bridge.episode is None
+    changed = sample()
+    changed["episode"] = 11
+    reply = {"jsonrpc": "2.0", "id": 0, "result": changed}
+    plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
+    bridge.observe()
+    assert bridge.episode == 11

@@ -4,10 +4,12 @@
 #
 # The checks are secret scanning, licensing, file hygiene and the Python checks: ruff, mypy, the
 # tests and pip-audit. Most checks run at both commit and push, so a commit made with --no-verify
-# is still checked before it leaves the machine. Four run at push only: the history scan, the
-# every-time pip-audit, the backlog check and the backlog check's tests. GitHub Actions
-# runs the push-stage hooks on every pull request and every push to main (see
-# .github/workflows/ci.yml), so the local and cloud checks cannot drift apart.
+# is still checked before it leaves the machine. Three run at push only: the history scan, the
+# every-time pip-audit and the backlog check. The three test hooks are at the manual stage, so git
+# never runs them. GitHub Actions runs the push-stage hooks and those three test hooks on every
+# pull request and every push to main (see .github/workflows/ci.yml), and all of them are required.
+# That workflow names each test hook, so add a new one to both of its jobs. A unit test
+# fails if you forget.
 
 default_install_hook_types: [pre-commit, pre-push]
 
@@ -69,8 +71,9 @@ repos:
 
   # Python checks. Each runs through uv, pinned here as the hook's one dependency, so the hook
   # installs it and nothing depends on a uv found on PATH. `--frozen` runs against uv.lock exactly
-  # as committed and never rewrites it. Keep these fast: a test that starts a real Mindustry
-  # server is an integration test and stays out of these hooks.
+  # as committed and never rewrites it. Keep the commit and push stages to seconds: a hook that
+  # runs tests goes at the manual stage. A test that starts a real Mindustry server is an
+  # integration test and stays out of all of these hooks.
   - repo: local
     hooks:
       - id: uv-lock-check
@@ -114,7 +117,7 @@ repos:
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
         pass_filenames: false
-        stages: [pre-commit, pre-push]
+        stages: [manual]
       # The core's tests with no pack installed, so a core import of a pack fails (decision 0003).
       - id: pytest-core-alone
         name: pytest (core alone)
@@ -123,7 +126,7 @@ repos:
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
         pass_filenames: false
-        stages: [pre-commit, pre-push]
+        stages: [manual]
       # Looks up every locked dependency in the vulnerability database, so it needs the network.
       # On commit it runs only when uv.lock changes. On push it always runs, because a new
       # advisory can land for a version that has not changed.
@@ -159,7 +162,7 @@ repos:
         always_run: true
         stages: [pre-push]
       # The kit's tests for the script above, copied with it from the same kit commit. They take
-      # about 68 s on Windows, so they run at push only, never in the commit-stage pytest hook.
+      # about 68 s on Windows, so they are at the manual stage like the other tests.
       # The default pytest testpaths hold `scripts/tests` but not this file, so only this hook collects it.
       - id: backlog-check-tests
         name: backlog check tests
@@ -169,7 +172,7 @@ repos:
         types_or: [python, toml]
         pass_filenames: false
         always_run: true
-        stages: [pre-push]
+        stages: [manual]
 
   # Agent config stays at user level. .gitignore keeps it out, but `git add -f` gets past
   # .gitignore, so this blocks the commit too.

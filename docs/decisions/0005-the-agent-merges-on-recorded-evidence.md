@@ -1,6 +1,6 @@
 ---
 type: record
-status: active
+status: superseded
 created: 2026-11-28
 ---
 
@@ -8,7 +8,7 @@ created: 2026-11-28
 
 ## Status
 
-Accepted
+Superseded by [decision 0013](0013-the-agent-merges-a-weakening-change-on-evidence.md) on 2026-12-22. A person no longer has to merge a change that weakens a check or changes the merge rule. The text below is the rule as it stood before then.
 
 ## Context
 

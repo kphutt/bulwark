@@ -200,7 +200,8 @@ def run_episode(
             f"{record.found.adapter_class.__name__} found for the game {record.found.game!r}, so "
             "the run record would name the wrong code"
         )
-    if not adapter.capabilities().can_pause:
+    capabilities = adapter.capabilities()
+    if not capabilities.can_pause:
         raise CannotPauseError(
             "the game cannot pause, so a step's count may not be the steps that ran; the loop "
             "runs only a game that waits between calls"
@@ -224,6 +225,7 @@ def run_episode(
                 "agent": dict(record.agent),
                 "loop": loop.as_settings(),
             },
+            capabilities=capabilities,
             commit=record.commit,
             diff=record.diff,
         )

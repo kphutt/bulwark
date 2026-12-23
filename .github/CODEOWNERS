@@ -1,13 +1,14 @@
-# Who owns each surface. This file records ownership and names the gate paths. It is not a merge
+# Who owns each surface. This file records ownership. It is not a merge
 # gate by itself, since a sole owner cannot approve their own pull request. Branch protection
 # requires a pull request and the strict `verify` check; code-owner review is off. A required path
 # guard for the paths below is backlog item BW-2.
 #
 # Every path below runs code without a person starting it, or changes what checks run. The gate
-# paths are .github/, .pre-commit-config.yaml and .gitleaks.toml. A pull request may be merged by
+# paths are listed in AGENTS.md, "Who merges a pull request", point 3. A pull request may be merged by
 # the agent once the review is clean, the threads are resolved and the checks pass (see AGENTS.md,
-# "Who merges a pull request"). A change that weakens, removes or skips a check is merged by a
-# person, never the agent.
+# "Who merges a pull request"). For a change that weakens, removes, skips or narrows a
+# check, or changes a merge or review rule, the pull request must also say what gets weaker and
+# why, with evidence, before that review runs. Some actions need the maintainer's yes first.
 
 *                           @kphutt
 
