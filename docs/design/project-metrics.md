@@ -41,7 +41,7 @@ Both come from one sweep: `ScriptedAgent` on Maze at seeds 0 to 7, the seeds #61
 |---|---|---|
 | Question | Can a score from this code be believed? | Is 9 the agent, or the seed? |
 | How it is counted | Runs of the sweep whose replay matches, out of 8 | The lowest `waves_run` among the 8 runs. A run counts only if it ended in a game over and its replay matched |
-| Pass mark | 8 of 8, from the first sweep on | Set by the first sweep, to the floor it reads. After that, the floor must not drop below the mark |
+| Pass mark | 8 of 8, from the first sweep on | Set by the first sweep, to the floor it reads. A pull request that lifts the floor raises the mark to match. The floor must not drop below the mark |
 | Decision it changes | Whether any score is quoted, and what is built next | What the project claims, the bar a new agent must beat, and whether an agent change merges |
 | Result that changes it | One miss. No score from that commit is quoted, and the fix goes to the top of Ready to build, as BW-89 did when 20 of 66 pairs differed | A first floor below 9, the value the README and two targets quote: the README's claim and the bar for a new agent use the floor. A target that names seed 0 keeps seed 0's value, and the model agent's 3 stays. A first floor of 9 or more: the baseline is settled, and Maze gets no more wall plans, as decision 0009's stop rule already leans. Either way, a later agent change merges only if the floor does not drop |
 | Data source | `replay_run` on each run folder | `read_scores` on each run folder |
@@ -53,7 +53,7 @@ Both come from one sweep: `ScriptedAgent` on Maze at seeds 0 to 7, the seeds #61
 mise exec -- uv run python -m pytest -m sweep games/mindustry/adapter/tests/test_baseline_sweep.py
 ```
 
-This file and the `sweep` mark do not exist yet. The sweep is 8 games and 8 replays, and its time is not measured, so it has its own pytest mark. A plain pytest run and the full `-m integration` run both leave it out. It prints one line per seed, with `waves_run`, the outcome, the last tick and the replay result. It fails on a replay miss, or on a floor below the mark.
+This file and the `sweep` mark do not exist yet. The sweep is 8 games and 8 replays, and its time is not measured, so it has its own pytest mark. The full `-m integration` run leaves it out. For a plain pytest run to leave it out too, `addopts` in the root `pyproject.toml` must change to `not integration and not sweep`. It prints one line per seed, with `waves_run`, the outcome, the last tick and the replay result. It fails on a replay miss, or on a floor below the mark.
 
 **The first reading.** The pull request that adds the first values also sets the mark to the floor the sweep read, whatever that is. If the first floor is 8, the mark is 8, the sweep passes, and the README's claim changes as the table says. Nothing waits on a second pull request.
 
@@ -73,7 +73,7 @@ This file and the `sweep` mark do not exist yet. The sweep is 8 games and 8 repl
 - **Seeds might change nothing on Maze.** If all eight runs end at the same tick, the sweep is one run counted eight times. The plan then needs maps, not seeds.
 - **`waves_run` is coarse.** It counts the wave that destroys the core, and waves are far apart. The last tick is printed so a near miss shows, but it is not a pass mark.
 - **A match is not a good run.** A do-nothing agent always replays. Number 1 only says number 2 can be trusted.
-- **The mark could be edited.** The first sweep sets it once. After that, lowering it weakens a check, and takes its own pull request that says so.
+- **The mark could be edited.** The first sweep sets it, and a pull request that lifts the floor raises it to the new floor, so a later drop fails. Lowering it weakens a check, and takes its own pull request that says so.
 
 ## Considered and dropped
 
