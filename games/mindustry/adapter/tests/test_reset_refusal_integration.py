@@ -1,4 +1,5 @@
-"""Integration tests that a run refuses to start when a reset cannot clear the waiting bodies.
+"""Integration tests that a run refuses to start when a reset cannot clear a list that
+outlives a map: the waiting bodies or the waiting heals.
 
 They are marked `integration`, so a plain pytest run and the hooks leave them out. See conftest.py
 for the command that runs them. As in test_proximity_refusal_integration.py, each test builds a copy
@@ -19,6 +20,8 @@ RESET = Path("src/main/java/bulwark/mindustry/Reset.java")
 
 FIELD = 'open(PhysicsProcess.class, "pendingAdds")'
 
+MEND_FIELD = 'open(RegenProjector.class, "mendMap")'
+
 BROKEN = {
     "the list's field is missing": (
         FIELD,
@@ -29,6 +32,16 @@ BROKEN = {
         FIELD,
         'open(PhysicsProcess.class, "physics")',
         "PhysicsProcess.pendingAdds is not a Seq",
+    ),
+    "the waiting heals' field is missing": (
+        MEND_FIELD,
+        'open(RegenProjector.class, "noSuchField")',
+        "noSuchField",
+    ),
+    "the waiting heals' field has another type": (
+        MEND_FIELD,
+        'open(RegenProjector.class, "taken")',
+        "RegenProjector.mendMap is not an IntFloatMap",
     ),
 }
 """For each fault: the source it replaces, what replaces it, and what the server's log then says."""

@@ -87,8 +87,8 @@ CAPABILITIES = Capabilities(can_pause=True, fixed_step=True, seeded=Seeded.YES)
 """Seeded is YES as measured: the runs measured repeat at every step, on a fresh server or after a
 full game. The plugin runs the ground pathfinder on game time, turns off the place sound's
 wall-clock draw, empties the entity pools, gives each building's neighbours a fixed order and clears
-the physics bodies that still wait to be added. The bridge doc's "What a run can rely on" lists the
-runs measured and what has not been measured."""
+the physics bodies and the heals that still wait for the next tick. The bridge doc's "What a run can
+rely on" lists the runs measured and what has not been measured."""
 
 ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "place": ("block", "x", "y", "rotation"),

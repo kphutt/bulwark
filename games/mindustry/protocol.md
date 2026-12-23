@@ -264,12 +264,13 @@ The plugin runs these steps on the game thread, in this order, in Mindustry v160
 | `Time.time`, the game time that timers and air units' drift read | 0 |
 | `Groups.freeQueue`, the entities the old map removed that have not gone back to their pools yet, and every pool that `Pools` keeps. A pooled entity, such as a bullet, takes a new id each time it goes back to its pool | Empty, as on a fresh server, so the old map's entities take no ids in the new one |
 | `PhysicsProcess.pendingAdds`, the bodies of new units that wait for the next tick to join the physics | Empty, so a unit added just before the reset cannot push the new map's units |
+| `RegenProjector.mendMap`, the heals that wait for the next tick, by tile, when two or more regen projectors run | Empty, so the old map's last heals do not go to the new map's buildings |
 | `ConstructBlock.lastPlayed`, the wall-clock time of the last place sound. A finished build plays the sound, and draws from `Mathf.rand` for its pitch, depending on how much wall-clock time has passed since then | The largest long, so the sound never plays and a finished build never draws. A headless server plays no sound |
 | `GameState.tick` | 0, since `Logic.reset` makes a new `GameState` |
 
 Each generator is an Arc `Rand`, and `Rand.setSeed` hashes the seed it gets, so seeds that differ only in their high bits still start unrelated sequences. A seed above 2^53 − 1 is refused, so the seeds of two generators never meet.
 
-If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, or `pendingAdds` has another type, the plugin refuses every reset with a `-32603` error reply before it changes anything.
+If the map fails to load after the old one is gone, the reply is an error and no map is loaded. A `-32602` error reply says why, if the game gave a reason, and a `-32603` error reply says the map failed to load if it did not. If this Mindustry build lacks one of the fields the table names, or `pendingAdds` or `mendMap` has another type, the plugin refuses every reset with a `-32603` error reply before it changes anything.
 
 #### Neighbours have a fixed order
 
