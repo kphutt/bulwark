@@ -230,6 +230,14 @@ The loop scores once, when the run ends or stops, on the last observation it log
 
 The result names the better run, and what decided it: the outcome, a score by name, or a tie. It refuses two runs with a different game, map or list of scores, and a run whose log holds no scores: one that has no `end`, ended in an error, or wrote version 1 of the log.
 
+To compare two run folders from a terminal:
+
+```sh
+uv run python -m bulwark_core.scoring runs/<a> runs/<b>
+```
+
+It prints one line for each run and one that names the better run, or a tie, and what decided it. When the runs cannot be compared, it prints the reason and exits 1.
+
 ## Grey areas, and where they sit for now
 
 - A grid view of the map. Mindustry is a tile grid, and other games may be too. It stays in the Mindustry pack until a second grid game needs it.
