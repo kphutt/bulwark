@@ -44,6 +44,15 @@ def body(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
+def assert_only_the_episode_moved_on(first: Any, second: Any) -> None:
+    """Check that two reset results are the same text once `episode`, which counts map loads and so
+    goes up by one, is set back."""
+    episode = first["observation"]["episode"]
+    assert second["observation"]["episode"] == episode + 1
+    same_episode = {**second, "observation": {**second["observation"], "episode": episode}}
+    assert body(first) == body(same_episode)
+
+
 def test_the_same_map_and_seed_twice_give_tick_zero_and_the_same_first_observation(
     slow_bridge: BridgeClient,
 ) -> None:
@@ -51,7 +60,7 @@ def test_the_same_map_and_seed_twice_give_tick_zero_and_the_same_first_observati
     slow_bridge.step(500)
     second = raw_reset(slow_bridge, {"map": MAP, "seed": 42})
     assert first["observation"]["tick"] == 0
-    assert body(first) == body(second)
+    assert_only_the_episode_moved_on(first, second)
     parsed = client.parse_reset_result(second)
     assert parsed.map == MAP
     assert parsed.seed == 42
@@ -289,4 +298,4 @@ def test_each_test_map_resets_twice_to_the_same_first_observation(
     assert first["map"] == test_map.name
     assert first["observation"]["tick"] == 0
     assert first["observation"]["core"] is not None
-    assert body(first["observation"]) == body(second["observation"])
+    assert_only_the_episode_moved_on(first, second)

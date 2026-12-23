@@ -22,7 +22,7 @@ from bulwark_mindustry import adapter, client, envelope
 from bulwark_mindustry.adapter import MindustryAdapter
 
 
-def observation(tick: int) -> dict[str, Any]:
+def observation(tick: int, episode: int = 1) -> dict[str, Any]:
     """An observe result at `tick`, in the shape the protocol reference gives."""
     return {
         "tick": tick,
@@ -36,7 +36,15 @@ def observation(tick: int) -> dict[str, Any]:
         "core": {"block": "core-shard", "x": 5, "y": 5, "health": 1100.0, "items": {"copper": 9}},
         "buildings": [],
         "units": [],
+        "episode": episode,
     }
+
+
+def handed_out(tick: int) -> dict[str, Any]:
+    """The same observation as the adapter hands it out, which has no `episode`."""
+    result = observation(tick)
+    del result["episode"]
+    return result
 
 
 def lost_at(tick: int) -> StepResult:
@@ -54,7 +62,9 @@ class FakeGame:
     """A stand-in bridge that keeps a tick, like a paused game the bridge steps.
 
     `errors` queues an error for the next call of a method. `outcomes` queues the result of the
-    next place, remove or rotate. `change_map` acts like the server's console loading a map.
+    next place, remove or rotate. `change_map` acts like the server's console loading a map: the
+    game starts again at tick 0, in the next episode. A place, remove or rotate sent for another
+    episode than the loaded one gets the map-ended error, as the plugin's do.
     `game_over_at` is the tick the game ends in, if it does: a step stops there and reports the
     game over, and a step after it runs no ticks, as the plugin's do.
     """
@@ -68,6 +78,7 @@ class FakeGame:
         self.game_over_at: int | None = None
         self.winner = "crux"
         self.closed = False
+        self.episode = 0
 
     def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
         self.calls.append((method, None if params is None else dict(params)))
@@ -77,13 +88,14 @@ class FakeGame:
         if method == "reset":
             assert params is not None
             self.tick = 0
+            self.episode += 1
             self.game_over_at = None
             mode = params.get("settings", {}).get("mode", "survival")
             return {
                 "map": params["map"],
                 "seed": params["seed"],
                 "settings": {"mode": mode},
-                "observation": observation(0),
+                "observation": observation(0, self.episode),
             }
         if method == "step":
             assert params is not None
@@ -94,8 +106,11 @@ class FakeGame:
             self.tick = target
             return {"tick": self.tick, "game_over": over, "winner": self.winner if over else None}
         if method == "observe":
-            return observation(self.tick)
+            return observation(self.tick, self.episode)
         assert method in ("place", "remove", "rotate"), method
+        assert params is not None
+        if params["episode"] != self.episode:
+            raise remote_error(client.MAP_ENDED, "The map changed.")
         return self.outcomes.pop(0) if self.outcomes else {"accepted": True}
 
     def close(self) -> None:
@@ -103,6 +118,7 @@ class FakeGame:
 
     def change_map(self) -> None:
         self.tick = 0
+        self.episode += 1
 
     def methods(self) -> list[str]:
         return [method for method, _ in self.calls]
@@ -162,7 +178,7 @@ def test_reset_sends_the_map_seed_and_settings_and_returns_the_resolved_settings
     first = MindustryAdapter(game).reset("Fork", 42, {"mode": "attack"})
     assert game.calls == [("reset", {"map": "Fork", "seed": 42, "settings": {"mode": "attack"}})]
     assert first.settings == {"mode": "attack"}
-    assert json.loads(first.observation) == observation(0)
+    assert json.loads(first.observation) == handed_out(0)
 
 
 def test_reset_fills_in_the_default_mode(game: FakeGame) -> None:
@@ -172,7 +188,7 @@ def test_reset_fills_in_the_default_mode(game: FakeGame) -> None:
 def test_an_observation_is_compact_utf8_json_with_its_members_in_order(
     started: MindustryAdapter,
 ) -> None:
-    expected = json.dumps(observation(0), separators=(",", ":"), ensure_ascii=False)
+    expected = json.dumps(handed_out(0), separators=(",", ":"), ensure_ascii=False)
     assert started.observe() == expected.encode("utf-8")
 
 
@@ -184,6 +200,14 @@ def test_an_observation_keeps_a_name_outside_ascii_as_utf8(
     reply["team"] = "défense"
     game.call = lambda method, params=None: reply  # type: ignore[method-assign]
     assert '"team":"défense"'.encode() in started.observe()
+
+
+def test_an_observation_with_a_number_json_cannot_hold_is_refused() -> None:
+    # Python would write NaN, which is not JSON, and the agent could not read it.
+    reply = observation(0)
+    reply["wave"] = {"countdown": float("nan")}
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        adapter.encode_observation(reply)
 
 
 def test_observe_returns_the_state_after_a_step(started: MindustryAdapter, game: FakeGame) -> None:
@@ -290,6 +314,10 @@ def test_a_tick_one_short_of_the_expected_tick_reports_ended(
     started.step(100)
     game.step_overrun = -1
     assert started.step(100) == StepResult(ended=True)
+    # The episode is over for good, so the next step asks the bridge nothing.
+    game.calls.clear()
+    assert started.step(100) == StepResult(ended=True)
+    assert game.calls == []
 
 
 def test_a_tick_past_the_expected_tick_does_not_end_the_episode(
@@ -545,15 +573,76 @@ def test_observe_raises_when_no_map_is_loaded(started: MindustryAdapter, game: F
         started.observe()
 
 
-def test_act_raises_once_the_map_changed_by_itself_and_sends_no_action(
-    started: MindustryAdapter, game: FakeGame
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"type": "place", "block": "duo", "x": 1, "y": 2, "rotation": 0},
+        {"type": "remove", "x": 1, "y": 2},
+        {"type": "rotate", "x": 1, "y": 2, "rotation": 1},
+    ],
+    ids=["place", "remove", "rotate"],
+)
+def test_act_after_the_map_changed_is_refused_by_the_plugin_and_ends_the_episode(
+    started: MindustryAdapter, game: FakeGame, action: dict[str, Any]
 ) -> None:
     started.step(100)
     game.change_map()
     game.calls.clear()
     with pytest.raises(EpisodeEndedError):
+        started.act([act_json(action)])
+    # One call, the action itself, with the episode the reset returned. No observe before it.
+    assert game.calls == [
+        (action["type"], {**{k: v for k, v in action.items() if k != "type"}, "episode": 1})
+    ]
+    assert started.step(1) == StepResult(ended=True)
+
+
+def test_act_after_the_map_changed_sends_no_later_action(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.change_map()
+    game.calls.clear()
+    with pytest.raises(EpisodeEndedError):
+        started.act(
+            [
+                act_json({"type": "remove", "x": 1, "y": 2}),
+                act_json({"type": "remove", "x": 3, "y": 4}),
+            ]
+        )
+    assert game.methods() == ["remove"]
+
+
+def test_act_for_the_second_episode_carries_the_second_episode(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    started.reset("Fork", 7, {})
+    game.calls.clear()
+    assert started.act([act_json({"type": "remove", "x": 1, "y": 2})]) == [ActionResult("accepted")]
+    assert game.calls == [("remove", {"x": 1, "y": 2, "episode": 2})]
+
+
+def test_act_once_the_episode_ended_raises_without_a_bridge_call(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    game.errors["step"] = [remote_error(client.MAP_ENDED)]
+    assert started.step(10).ended
+    game.calls.clear()
+    with pytest.raises(EpisodeEndedError):
         started.act([act_json({"type": "remove", "x": 1, "y": 2})])
-    assert game.methods() == ["observe"]
+    assert game.calls == []
+
+
+def test_observe_raises_when_another_connection_reset_the_map_at_the_same_tick(
+    started: MindustryAdapter, game: FakeGame
+) -> None:
+    # The tick alone cannot tell this: the new map is at tick 0, as the episode's map was.
+    game.episode += 1
+    with pytest.raises(EpisodeEndedError) as raised:
+        started.observe()
+    assert str(raised.value) == (
+        "the game is in episode 2, not the reset's episode 1, so another map has loaded"
+    )
+    assert started.step(1) == StepResult(ended=True)
 
 
 def test_act_raises_when_no_map_is_loaded_while_it_acts(
@@ -588,18 +677,17 @@ def test_act_sends_each_action_in_order_and_returns_each_result(
         ActionResult("accepted"),
     ]
     assert game.calls == [
-        ("observe", None),
-        ("place", {"block": "duo", "x": 1, "y": 2, "rotation": 0}),
-        ("remove", {"x": 3, "y": 4}),
-        ("rotate", {"x": 5, "y": 6, "rotation": 3}),
+        ("place", {"block": "duo", "x": 1, "y": 2, "rotation": 0, "episode": 1}),
+        ("remove", {"x": 3, "y": 4, "episode": 1}),
+        ("rotate", {"x": 5, "y": 6, "rotation": 3, "episode": 1}),
     ]
 
 
-def test_act_with_no_actions_still_checks_the_episode(
+def test_act_with_no_actions_makes_no_bridge_call(
     started: MindustryAdapter, game: FakeGame
 ) -> None:
     assert started.act([]) == []
-    assert game.methods() == ["observe"]
+    assert game.calls == []
 
 
 def test_an_action_the_pack_cannot_read_is_refused_and_the_rest_still_run(
@@ -609,7 +697,7 @@ def test_an_action_the_pack_cannot_read_is_refused_and_the_rest_still_run(
     assert results[0].status == "refused"
     assert results[0].reason
     assert results[1] == ActionResult("accepted")
-    assert game.methods() == ["observe", "remove"]
+    assert game.methods() == ["remove"]
 
 
 def test_a_deeply_nested_action_is_refused_and_the_rest_still_run(

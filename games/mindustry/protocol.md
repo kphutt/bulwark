@@ -146,7 +146,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 | Code | Name | When | Added by |
 |---|---|---|---|
 | `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe), [place](#place), [remove](#remove) and [rotate](#rotate) use it too | [step](#step) |
-| `-32001` | Map ended | The map ended, or another one loaded, while the request ran | [step](#step) |
+| `-32001` | Map ended | The map ended, or another one loaded, while the request ran. Also for a [place](#place), [remove](#remove) or [rotate](#rotate) whose `episode` is not the loaded map's | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
 
@@ -191,7 +191,7 @@ Asks the plugin which protocol version it speaks and which Mindustry version it 
 
 ### reset
 
-Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes. It works whether or not a map is loaded, and it replaces the map that is.
+Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes, except for the observation's `episode`, which goes up with each load. See [Repeatable bytes](#repeatable-bytes). A reset works whether or not a map is loaded, and it replaces the map that is.
 
 `method`: `"reset"`
 
@@ -229,7 +229,7 @@ The `map`, `seed` and `settings` are the run record's fields of the same names i
 ```
 
 ```json
-{"jsonrpc": "2.0", "id": 1, "result": {"map": "Fork", "seed": 42, "settings": {"mode": "survival"}, "observation": {"tick": 0, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14400, "counting": true, "coming": []}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [], "units": []}}}
+{"jsonrpc": "2.0", "id": 1, "result": {"map": "Fork", "seed": 42, "settings": {"mode": "survival"}, "observation": {"tick": 0, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14400, "counting": true, "coming": []}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [], "units": [], "episode": 1}}}
 ```
 
 The observation in that reply is cut short for reading: its `coming` list holds 10 waves and its `buildings` list holds the core, as under [observe](#observe).
@@ -364,13 +364,14 @@ Reads the game's state: the tick, the wave timer and the waves to come, the core
 | `core` | object or null | The team's core and its items. See [Core](#core). It is `null` when the team has no core left |
 | `buildings` | array | Every building on the map, of every team, the core included. See [Buildings](#buildings) |
 | `units` | array | Every unit on the map, of every team. See [Units on the map](#units-on-the-map) |
+| `episode` | integer | Which map load this is. See [Episode](#episode) |
 
 ```json
 {"jsonrpc": "2.0", "id": 5, "method": "observe"}
 ```
 
 ```json
-{"jsonrpc": "2.0", "id": 5, "result": {"tick": 1, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14399, "counting": true, "coming": [{"number": 1, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 2, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 3, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 4, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 5, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 6, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 7, "enemies": [{"type": "crawler", "team": "crux", "count": 6}, {"type": "dagger", "team": "crux", "count": 8}]}, {"number": 8, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 8}, {"type": "mace", "team": "crux", "count": 2}]}, {"number": 9, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 10}]}, {"number": 10, "enemies": [{"type": "crawler", "team": "crux", "count": 10}, {"type": "dagger", "team": "crux", "count": 10}]}]}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [{"block": "core-foundation", "x": 145, "y": 51, "rotation": 0, "health": 3500.0, "team": "sharded"}], "units": []}}
+{"jsonrpc": "2.0", "id": 5, "result": {"tick": 1, "team": "sharded", "wave": {"number": 1, "countdown_ticks": 14399, "counting": true, "coming": [{"number": 1, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 2, "enemies": [{"type": "dagger", "team": "crux", "count": 2}]}, {"number": 3, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 4, "enemies": [{"type": "dagger", "team": "crux", "count": 4}]}, {"number": 5, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 6, "enemies": [{"type": "crawler", "team": "crux", "count": 4}, {"type": "dagger", "team": "crux", "count": 6}]}, {"number": 7, "enemies": [{"type": "crawler", "team": "crux", "count": 6}, {"type": "dagger", "team": "crux", "count": 8}]}, {"number": 8, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 8}, {"type": "mace", "team": "crux", "count": 2}]}, {"number": 9, "enemies": [{"type": "crawler", "team": "crux", "count": 8}, {"type": "dagger", "team": "crux", "count": 10}]}, {"number": 10, "enemies": [{"type": "crawler", "team": "crux", "count": 10}, {"type": "dagger", "team": "crux", "count": 10}]}]}, "core": {"block": "core-foundation", "x": 145, "y": 51, "health": 3500.0, "items": {"copper": 200}}, "buildings": [{"block": "core-foundation", "x": 145, "y": 51, "rotation": 0, "health": 3500.0, "team": "sharded"}], "units": [], "episode": 1}}
 ```
 
 That is the reply on the launcher's map, Fork in survival mode, after one tick. No unit is on the map until the first wave runs. The plugin sends no spaces. The spaces here are only for reading.
@@ -502,9 +503,17 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 | enemy `count` | That number for each group, times the places the group spawns at, added up by type and team. The plugin counts the places by calling `WaveSpawner`'s own private `eachFlyerSpawn`, for a group whose `UnitType.flying` is true, and `eachGroundSpawn` otherwise, with the group's `SpawnGroup.spawn` filter. `spawnEnemies` spawns the group once at each place they give, so the count follows their rules: the spawn points in `WaveSpawner.getSpawns()`, and, when `Rules.wavesSpawnAtCores` and `Rules.attackMode` are set, the wave team's cores. For ground units, it also follows `GameState.hasSpawns()` and skips a core with no clear ground around it |
 | enemy `team` | `SpawnGroup.team`, or `Rules.waveTeam` when the group sets none, as `WaveSpawner.spawnUnit` picks it |
 
+#### Episode
+
+The plugin counts map loads from the start of the server: 1 for the first map, and one more for each load after it, whoever asked for it. A [reset](#reset) loads a map, and so does the server's console. The count is the `episode`, and the loaded map's observation reports it, so two observations of one map carry the same `episode`.
+
+A sender that holds an observation can tell from `episode` whether its map is still the one loaded. The [place](#place), [remove](#remove) and [rotate](#rotate) messages take the `episode` as a required param, and refuse a request for any other. The check and the action run together on the game thread, so no map load comes between them. This is what stops an action meant for one map from landing on the next, such as after a `reset` on another connection to the same bridge or a map loaded from the server's console. Nothing else of the request needs the sender to observe first.
+
+The `episode` is not part of the game. It counts loads on this server, so a second run on one server gets a higher `episode` than the first. A run record or a comparison of two runs must leave it out of the bytes it compares, as [Repeatable bytes](#repeatable-bytes) says.
+
 #### Repeatable bytes
 
-The same game state always gives the same reply body, so a seeded run can be checked against another by a hash of each observation. Three rules make that hold:
+The same game state always gives the same reply body, except for the `episode`, which counts map loads on the server and so differs between runs. A seeded run can be checked against another by a hash of each observation without its `episode`. Three rules make that hold:
 
 - Every object's members come in the order this section lists them.
 - The items come in the game's item order, the buildings in tile order, the `core` of a team with several is the first in tile order, the units by position and then by every other field, and each wave's enemies by type and team. None of them depends on the order the game happens to store things in, the order units spawned in, or the order the map's rules list its spawn groups in.
@@ -533,8 +542,9 @@ Asks the game to build a block on a tile, under its normal rules. The build is r
 | `block` | string | The block's internal name, such as `"duo"` or `"conveyor"`, as [observe](#units) names blocks |
 | `x`, `y` | integer | The block's tile, from 0 to 32,767. For a block bigger than one tile, this is the tile [observe](#buildings) reports for it: the center, or for an even size the tile just below and to the left of the center |
 | `rotation` | integer | Which way the block faces, from 0 to 3: `0` right, `1` up, `2` left, `3` down. Every block keeps it, and only blocks that turn, such as a conveyor, use it |
+| `episode` | integer | The `episode` of the observation the plan was made from, from 0 to 2,147,483,647. See [Episode](#episode) |
 
-All four are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `block` that names no block in the game. The reply's message says which rule the value broke. With no map loaded, `place` gets the `-32000` no game error.
+All five are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `block` that names no block in the game. The reply's message says which rule the value broke. With no map loaded, `place` gets the `-32000` no game error. With a map loaded whose `episode` is not the param's, it gets the `-32001` map ended error, and the plan is not queued. The plugin checks the params first, then that a map is loaded, then the `episode`.
 
 `result`: an accepted plan has the one member `accepted`, set to `true`. A plan the game would not build has `accepted` set to `false`, then a `reason`, in that order. A refused plan changes nothing.
 
@@ -544,7 +554,7 @@ All four are required, and each integer must be written with no fraction or expo
 | `reason` | string | Only when `accepted` is `false`: one sentence saying why |
 
 ```json
-{"jsonrpc": "2.0", "id": 6, "method": "place", "params": {"block": "duo", "x": 149, "y": 51, "rotation": 0}}
+{"jsonrpc": "2.0", "id": 6, "method": "place", "params": {"block": "duo", "x": 149, "y": 51, "rotation": 0, "episode": 1}}
 ```
 
 ```json
@@ -593,7 +603,7 @@ The plugin makes the checks that Mindustry v160.8's `BuilderComp.updateBuildLogi
 | The cost | The block's `requirements`, each times `Rules.buildCostMultiplier`, rounded, against the core's `ItemModule`. On a part-built site of the same block, `ConstructBuild.progress` times that cost, rounded down, counts as paid. This one is the plugin's: the game would start a plan with one of each item and wait for the rest, and the plugin refuses it up front instead, so an agent learns at once that it cannot pay. Maps with infinite resources skip it |
 | The builder | The core block's `CoreBlock.unitType`, made with `UnitType.create` and controlled by `BuilderAI` with `onlyAssist` set, so it never rebuilds the team's broken blocks on its own. `UnitComp.add` kills a unit that takes its team over the unit cap |
 
-`place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+`place` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added, and with the wrong `episode`, the `-32001` map ended error.
 
 ### remove
 
@@ -606,13 +616,14 @@ Asks the game to deconstruct the building on a tile, under its normal rules. The
 | Field | Type | Rule |
 |---|---|---|
 | `x`, `y` | integer | A tile the building covers, from 0 to 32,767. For a block bigger than one tile, any tile it covers works, not only the one [observe](#buildings) reports |
+| `episode` | integer | As for [place](#place) |
 
-Both are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and the reply's message says which rule the value broke. With no map loaded, `remove` gets the `-32000` no game error.
+All three are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and the reply's message says which rule the value broke. With no map loaded, `remove` gets the `-32000` no game error. With a map loaded whose `episode` is not the param's, it gets the `-32001` map ended error, and nothing is queued.
 
 `result`: the same two shapes as [place](#place). A queued removal has the one member `accepted`, set to `true`. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
 
 ```json
-{"jsonrpc": "2.0", "id": 8, "method": "remove", "params": {"x": 149, "y": 51}}
+{"jsonrpc": "2.0", "id": 8, "method": "remove", "params": {"x": 149, "y": 51, "episode": 1}}
 ```
 
 ```json
@@ -654,7 +665,7 @@ The checks run in that order, and the reason names the first one that fails. A b
 | The plan | `new BuildPlan(x, y)`, the breaking plan a player's removal queues. `BuilderComp` calls `Build.beginBreak` for it, then `ConstructBlock.ConstructBuild.deconstruct` each update, which pays the core |
 | The builder | The same unit as for `place`: the core block's `CoreBlock.unitType`, controlled by `BuilderAI` with `onlyAssist` set |
 
-`remove` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+`remove` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added, and with the wrong `episode`, the `-32001` map ended error.
 
 ### rotate
 
@@ -668,13 +679,14 @@ Turns a placed block to face a direction, the way a player's rotate key does. It
 |---|---|---|
 | `x`, `y` | integer | A tile the building covers, from 0 to 32,767 |
 | `rotation` | integer | Which way the block should face, from 0 to 3, as for [place](#place): `0` right, `1` up, `2` left, `3` down |
+| `episode` | integer | As for [place](#place) |
 
-All three are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `rotation` outside 0 to 3. With no map loaded, `rotate` gets the `-32000` no game error.
+All four are required, and each integer must be written with no fraction or exponent. A missing, unknown, wrongly typed or out-of-range param gets a `-32602` error reply, and so does a `rotation` outside 0 to 3. With no map loaded, `rotate` gets the `-32000` no game error. With a map loaded whose `episode` is not the param's, it gets the `-32001` map ended error, and nothing is turned.
 
 `result`: the same two shapes as [place](#place). A rotated block has the one member `accepted`, set to `true`. So does a block that already faces `rotation`, which stays as it is. A request the game would not carry out has `accepted` set to `false`, then a `reason`, in that order, and changes nothing.
 
 ```json
-{"jsonrpc": "2.0", "id": 10, "method": "rotate", "params": {"x": 149, "y": 51, "rotation": 2}}
+{"jsonrpc": "2.0", "id": 10, "method": "rotate", "params": {"x": 149, "y": 51, "rotation": 2, "episode": 1}}
 ```
 
 ```json
@@ -707,4 +719,4 @@ The game turns a block one quarter at a time, so the plugin calls it once for a 
 | The building may be rotated | The test `DesktopInput` makes before the player's rotate key calls `Call.rotateBlock`: the building is on the player's team, and its block has both `Block.rotate` and `Block.quickRotate` set. The plugin names the cause from `Building.interactable` and those two flags |
 | The turn | `Call.rotateBlock` with no player, which runs `InputHandler.rotateBlock`: it sets `Building.rotation` one quarter on, then calls `updateProximity` and `noSleep` |
 
-`rotate` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added.
+`rotate` adds no bridge-specific error codes. With no map loaded, it gets the `-32000` no game error that [step](#step) added, and with the wrong `episode`, the `-32001` map ended error.

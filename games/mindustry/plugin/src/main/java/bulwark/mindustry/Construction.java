@@ -61,16 +61,16 @@ final class Construction {
     static final int MAX_COORDINATE = Short.MAX_VALUE;
 
     /** The params place takes, all of them required. */
-    private static final String[] PARAMS = {"block", "x", "y", "rotation"};
+    private static final String[] PARAMS = {"block", "x", "y", "rotation", "episode"};
 
     /** The params remove takes, all of them required. */
-    private static final String[] TILE_PARAMS = {"x", "y"};
+    private static final String[] TILE_PARAMS = {"x", "y", "episode"};
 
     /** The params rotate takes, all of them required. */
-    private static final String[] ROTATE_PARAMS = {"x", "y", "rotation"};
+    private static final String[] ROTATE_PARAMS = {"x", "y", "rotation", "episode"};
 
     /** A place request whose params are valid. The block exists, but may not be placeable. */
-    record Request(Block block, int x, int y, int rotation) {}
+    record Request(Block block, int x, int y, int rotation, int episode) {}
 
     /**
      * The unit that builds the agent's plans, or null until the first accepted place. A new map
@@ -88,6 +88,7 @@ final class Construction {
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nowhere to place a block.");
         }
+        Episode.require(request.episode(), Episode.current(), "place");
         Team team = Vars.state.rules.defaultTeam;
         CoreBuild core = firstCore(team);
         String reason = refusal(request, team, core);
@@ -114,9 +115,11 @@ final class Construction {
         checkParams("remove", params, TILE_PARAMS);
         int x = intParam(params, "x", 0, MAX_COORDINATE);
         int y = intParam(params, "y", 0, MAX_COORDINATE);
+        int episode = Episode.param(params);
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nothing to remove.");
         }
+        Episode.require(episode, Episode.current(), "remove");
         Team team = Vars.state.rules.defaultTeam;
         CoreBuild core = firstCore(team);
         String reason = removalRefusal(x, y, team, core);
@@ -181,9 +184,11 @@ final class Construction {
         int x = intParam(params, "x", 0, MAX_COORDINATE);
         int y = intParam(params, "y", 0, MAX_COORDINATE);
         int rotation = intParam(params, "rotation", 0, 3);
+        int episode = Episode.param(params);
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nothing to rotate.");
         }
+        Episode.require(episode, Episode.current(), "rotate");
         Team team = Vars.state.rules.defaultTeam;
         String reason = rotationRefusal(x, y, team);
         if (reason != null) {
@@ -244,7 +249,7 @@ final class Construction {
         int x = intParam(params, "x", 0, MAX_COORDINATE);
         int y = intParam(params, "y", 0, MAX_COORDINATE);
         int rotation = intParam(params, "rotation", 0, 3);
-        return new Request(block, x, y, rotation);
+        return new Request(block, x, y, rotation, Episode.param(params));
     }
 
     /** Check that params holds exactly the named params, no more and no fewer. Types come after. */
@@ -260,9 +265,14 @@ final class Construction {
         }
         for (String name : names) {
             if (!params.containsKey(name)) {
-                throw new Methods.CallError(Protocol.INVALID_PARAMS, method + " needs a " + name + " param.");
+                throw new Methods.CallError(Protocol.INVALID_PARAMS, method + " needs " + article(name) + " " + name + " param.");
             }
         }
+    }
+
+    /** "a" or "an", for the name's first letter. */
+    private static String article(String name) {
+        return "aeiou".indexOf(name.charAt(0)) >= 0 ? "an" : "a";
     }
 
     /** The names as a sentence list: "x and y", or "block, x, y and rotation". */

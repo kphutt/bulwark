@@ -59,6 +59,8 @@ def restart(mindustry_server: RunningServer, bridge: BridgeClient) -> None:
     wait_for_no_game(bridge)
     console(mindustry_server, f"host {server.DEFAULT_MAP} {server.DEFAULT_MODE}")
     wait_for_a_step(bridge)
+    # The load made a new episode. Reading it lets the bridge's place, remove and rotate send it.
+    bridge.observe()
 
 
 _js_runs = 0
@@ -507,32 +509,47 @@ def test_a_team_at_its_unit_cap_gets_no_builder(
 @pytest.mark.parametrize(
     ("params", "message"),
     [
-        (None, "place needs block, x, y and rotation params."),
-        ({}, "place needs block, x, y and rotation params."),
-        ({"block": "duo", "x": 1, "y": 1}, "place needs a rotation param."),
-        ({"x": 1, "y": 1, "rotation": 0}, "place needs a block param."),
-        ({"block": "duo", "x": 1, "y": 1, "rotation": 0, "team": "crux"}, 'unknown param "team"'),
-        ({"block": 7, "x": 1, "y": 1, "rotation": 0}, "block must be a string."),
-        ({"block": "dou", "x": 1, "y": 1, "rotation": 0}, 'There is no block named "dou".'),
-        ({"block": "duo", "x": 1.5, "y": 1, "rotation": 0}, "x must be an integer."),
-        ({"block": "duo", "x": 1, "y": "1", "rotation": 0}, "y must be an integer."),
-        ({"block": "duo", "x": -1, "y": 1, "rotation": 0}, "x must be at least 0, got -1."),
+        (None, "place needs block, x, y, rotation and episode params."),
+        ({}, "place needs block, x, y, rotation and episode params."),
+        ({"block": "duo", "x": 1, "y": 1, "episode": 0}, "place needs a rotation param."),
+        ({"x": 1, "y": 1, "rotation": 0, "episode": 0}, "place needs a block param."),
         (
-            {"block": "duo", "x": 1, "y": 32768, "rotation": 0},
+            {"block": "duo", "x": 1, "y": 1, "rotation": 0, "team": "crux", "episode": 0},
+            'unknown param "team"',
+        ),
+        ({"block": 7, "x": 1, "y": 1, "rotation": 0, "episode": 0}, "block must be a string."),
+        (
+            {"block": "dou", "x": 1, "y": 1, "rotation": 0, "episode": 0},
+            'There is no block named "dou".',
+        ),
+        ({"block": "duo", "x": 1.5, "y": 1, "rotation": 0, "episode": 0}, "x must be an integer."),
+        ({"block": "duo", "x": 1, "y": "1", "rotation": 0, "episode": 0}, "y must be an integer."),
+        (
+            {"block": "duo", "x": -1, "y": 1, "rotation": 0, "episode": 0},
+            "x must be at least 0, got -1.",
+        ),
+        (
+            {"block": "duo", "x": 1, "y": 32768, "rotation": 0, "episode": 0},
             "y must be at most 32767, got 32768.",
         ),
-        ({"block": "duo", "x": 1, "y": 1, "rotation": 4}, "rotation must be at most 3, got 4."),
-        ({"block": "duo", "x": 1, "y": 1, "rotation": -1}, "rotation must be at least 0, got -1."),
         (
-            {"block": "duo", "x": 9_999_999_999_999_999_999, "y": 1, "rotation": 0},
+            {"block": "duo", "x": 1, "y": 1, "rotation": 4, "episode": 0},
+            "rotation must be at most 3, got 4.",
+        ),
+        (
+            {"block": "duo", "x": 1, "y": 1, "rotation": -1, "episode": 0},
+            "rotation must be at least 0, got -1.",
+        ),
+        (
+            {"block": "duo", "x": 9_999_999_999_999_999_999, "y": 1, "rotation": 0, "episode": 0},
             "x must be at most 32767, got 9999999999999999999.",
         ),
         (
-            {"block": "duo", "x": 1, "y": -9_999_999_999_999_999_999, "rotation": 0},
+            {"block": "duo", "x": 1, "y": -9_999_999_999_999_999_999, "rotation": 0, "episode": 0},
             "y must be at least 0, got -9999999999999999999.",
         ),
         (
-            {"block": "duo", "x": 10**30, "y": 1, "rotation": 0},
+            {"block": "duo", "x": 10**30, "y": 1, "rotation": 0, "episode": 0},
             f"x must be at most 32767, got {10**30}.",
         ),
     ],
@@ -553,7 +570,7 @@ def test_place_with_no_map_is_refused(
     wait_for_no_game(bridge)
     try:
         with pytest.raises(client.RemoteError) as caught:
-            bridge.place("duo", 1, 1, 0)
+            bridge.place("duo", 1, 1, 0, 0)
         assert caught.value.code == client.NO_GAME
         assert "nowhere to place a block" in str(caught.value)
     finally:

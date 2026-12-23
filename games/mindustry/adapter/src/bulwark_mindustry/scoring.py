@@ -46,6 +46,8 @@ class MindustryScorer:
         Raises ProtocolError if the observation is not strict UTF-8 JSON, or not the object the
         protocol gives.
         """
-        parsed = client.parse_observation(envelope.decode_json(observation, "the observation"))
+        parsed = client.parse_observation(
+            envelope.decode_json(observation, "the observation"), with_episode=False
+        )
         health = parsed.core.health if parsed.core is not None else 0.0
         return (parsed.wave.number - 1, health)
