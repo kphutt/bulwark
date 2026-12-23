@@ -72,33 +72,37 @@ def is_gate_path(path: str) -> bool:
     return any(path == gate or path.startswith(f"{gate}/") for gate in GATE_PATHS)
 
 
-def visible_lines(body: str) -> list[str]:
-    """The lines of `body` that start like one of the two and that a reader is sure to see."""
-    found: list[str] = []
+def marked_lines(body: str) -> list[tuple[str, bool]]:
+    """Each line of `body` that starts like one of the two, and if a blank line is above it."""
+    found: list[tuple[str, bool]] = []
     previous = ""
     # Only the line ends Markdown knows. str.splitlines() would also split on others.
     for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if CAN_HIDE.search(line):
             break
-        # With no blank line above, a line can be part of a link's title or of a quote.
-        if not previous.strip(" \t") and line.startswith((REVIEW, VERDICT)):
-            found.append(line)
+        if line.startswith((REVIEW, VERDICT)):
+            found.append((line, not previous.strip(" \t")))
         previous = line
     return found
 
 
 def problems(body: str) -> list[str]:
     """What is wrong with the two lines in `body`. Empty when both are right."""
-    lines = visible_lines(body)
+    lines = marked_lines(body)
     wrong = []
     for prefix, pattern, want in (
         (REVIEW, REVIEW_LINE, "a link that starts with https://"),
         (VERDICT, VERDICT_LINE, "strengthens, neutral or weakens, then what changes"),
     ):
-        matches = [line for line in lines if line.startswith(prefix)]
+        matches = [match for match in lines if match[0].startswith(prefix)]
         if len(matches) != 1:
             wrong.append(f"needs one line that starts `{prefix}`, found {len(matches)}")
-        elif not pattern.fullmatch(matches[0]):
+            continue
+        line, blank_above = matches[0]
+        # With no blank line above, a line can be part of a link's title or of a quote.
+        if not blank_above:
+            wrong.append(f"needs a blank line above `{prefix}`")
+        elif not pattern.fullmatch(line):
             wrong.append(f"after `{prefix}` the line needs {want}")
     return wrong
 

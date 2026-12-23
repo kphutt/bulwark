@@ -83,8 +83,6 @@ def test_a_body_with_both_lines_passes(body: str) -> None:
         f"- ```\n\n{REVIEW}\n\n{VERDICT}",
         f"    {REVIEW}\n\n    {VERDICT}",
         f"> {REVIEW}\n\n> {VERDICT}",
-        f'[x]: https://a.b/c "\n{REVIEW}\n{VERDICT}\n"',
-        f'[x]: https://a.b/c "\n\u00a0\n{REVIEW}\n{VERDICT}\n"',
         f"text\u2028{REVIEW}\u2028{VERDICT}",
     ],
 )
@@ -92,6 +90,20 @@ def test_lines_that_a_reader_may_not_see_do_not_count(body: str) -> None:
     assert guard.problems(body) == [
         "needs one line that starts `Security review: `, found 0",
         "needs one line that starts `Gate paths: `, found 0",
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'[x]: https://a.b/c "\n{REVIEW}\n{VERDICT}\n"',
+        f'[x]: https://a.b/c "\n\u00a0\n{REVIEW}\n{VERDICT}\n"',
+    ],
+)
+def test_lines_inside_a_link_definition_do_not_count(body: str) -> None:
+    assert guard.problems(body) == [
+        "needs a blank line above `Security review: `",
+        "needs a blank line above `Gate paths: `",
     ]
 
 
@@ -105,21 +117,19 @@ def test_a_line_inside_a_link_or_image_on_the_line_above_does_not_count(
 ) -> None:
     # GitHub shows the second line only as the title of the link or image.
     assert guard.problems(f'{first} {mark}[x](https://a.b "\n{second}\n")') == [
-        f"needs one line that starts `{hidden}`, found 0"
+        f"needs a blank line above `{hidden}`"
     ]
 
 
 @pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
 def test_a_line_right_under_the_other_does_not_count(end: str) -> None:
     # A body edited on GitHub's web page has \r\n line ends. One must not read as a blank line.
-    assert guard.problems(f"{REVIEW}{end}{VERDICT}") == [
-        "needs one line that starts `Gate paths: `, found 0"
-    ]
+    assert guard.problems(f"{REVIEW}{end}{VERDICT}") == ["needs a blank line above `Gate paths: `"]
 
 
 def test_a_line_right_under_a_one_letter_line_does_not_count() -> None:
     assert guard.problems(f"X\n{REVIEW}\n\n{VERDICT}") == [
-        "needs one line that starts `Security review: `, found 0"
+        "needs a blank line above `Security review: `"
     ]
 
 
@@ -165,6 +175,15 @@ def test_the_verdict_line_needs_one_of_three_words_and_what_changes(line: str) -
             "needs one line that starts `Gate paths: `, found 2",
         ),
         (f"{GOOD}\n\n{REVIEW}", "needs one line that starts `Security review: `, found 2"),
+        # A second copy counts with no blank line above it, before or after the good one.
+        (
+            f"{REVIEW}\n\n{VERDICT}\nGate paths: weakens, drops a hook.",
+            "needs one line that starts `Gate paths: `, found 2",
+        ),
+        (
+            f"text\nGate paths: weakens, drops a hook.\n\n{GOOD}",
+            "needs one line that starts `Gate paths: `, found 2",
+        ),
         (
             f"{REVIEW}\n\n{VERDICT.replace('paths', 'path')}",
             "needs one line that starts `Gate paths: `, found 0",
