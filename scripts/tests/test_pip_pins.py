@@ -25,7 +25,7 @@ LOCKS = sorted(FOLDER.glob("*.txt"))
 INSTALL = re.compile(
     r"\bpip[\d.]*\b.*\binstall\b|\bpipx\b|\buvx\b"
     # uv's own options, each with or without a value, can come before the command.
-    r"|\buv\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*(?:tool\s|run\b[^\n]*\s--with(?:-\w+)?[\s=])",
+    r"|\buv\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*(?:tool\s|run\b[^\n]*\s(?:--with(?:-\w+)?|-w)[\s=])",
     re.DOTALL,
 )
 # The whole step, so it can't name one more package or turn the hash check off again. Without -I, a
@@ -91,6 +91,8 @@ def test_every_pip_install_in_a_workflow_uses_a_hashed_file() -> None:
         "uv --quiet tool run pre-commit",
         "uv --directory a tool install pre-commit",
         "uv run --with uv python -I a.py",
+        "uv run -w uv python -I a.py",
+        "uv --directory a run --frozen -w uv a",
         "uv --quiet run --frozen \\\n  --with=uv a",
         # The pinned command, but with a pip.py in the checkout able to run in place of pip.
         'python -m pip install --only-binary ":all:" --require-hashes'

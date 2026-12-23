@@ -31,8 +31,8 @@ OPEN = re.compile(r"(?<![\w-])python[\d.]*(?:\.exe)?[\"']?[ \t]+(?!-I\s)\S.*")
 # uv starts Python itself, without -I, for a module or a script. The options come first, and those
 # named here take a value.
 UV_RUN = re.compile(
-    r"\buv[ \t]+(?:-\S+[ \t]+)*run[ \t]+"
-    r"(?:--(?:directory|extra|group|package|project|python)[ \t]+\S+[ \t]+|-\S+[ \t]+)*"
+    r"\buv[ \t]+(?:-\S+[ \t]+(?:[^-\s]\S*[ \t]+)?)*run[ \t]+"
+    r"(?:(?:-w|--(?:directory|extra|group|package|project|python|with))[ \t]+\S+[ \t]+|-\S+[ \t]+)*"
     r"(?:-m|--module|-s|--script|[^-\s]\S*\.py)(?=\s|$).*"
 )
 
@@ -106,6 +106,9 @@ def test_every_python_command_in_python_checks_is_isolated() -> None:
         "python \\\n  -m pytest",
         "echo a\npython -m pytest",
         "uv run -m pytest",
+        "uv --directory a run -m pytest",
+        "uv run --with a -m pytest",
+        "uv run -w a -m pytest",
         "uv --quiet run --frozen --group dev --module pytest",
         "uv run --frozen scripts/check_backlog.py bulwark BW",
         "uv run \\\n  --script a.py",
@@ -126,6 +129,8 @@ def test_a_python_without_the_flag_is_found(command: str) -> None:
         "uv venv --python 3.13",
         "uv run --frozen python -I -m ruff check a.py",
         "uv run --frozen ruff check a.py",
+        "uv --directory a run ruff check a.py",
+        "uv run --with a ruff check a.py",
         "uv run --group dev pytest -m integration a.py",
         "ruff check",
     ],
