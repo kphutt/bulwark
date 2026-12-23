@@ -398,9 +398,9 @@ PLUGIN_TABLE = '\n[project.entry-points.pytest11]\nquiet = "bulwark_core.quiet"\
         # TOML that has no table to compare, or that is too deep to read.
         ("core/pyproject.toml", 'tool = "x"\n'),
         ("core/pyproject.toml", "x = " + "[" * 20_000 + "]" * 20_000),
-        ("core/pyproject.toml", 'project = "x"\n'),
         # A pytest plugin, which pytest loads from an installed package.
         ("core/pyproject.toml", CORE_PYPROJECT + PLUGIN_TABLE),
+        ("core/pyproject.toml", CORE_PYPROJECT + 'description = "[pytest\\u0031\\u0031]"\n'),
         # One byte more than the script reads.
         ("core/pyproject.toml", "#" * 64_001),
     ],
