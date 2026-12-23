@@ -378,7 +378,7 @@ def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false(
     # The whole command, so nothing after it, such as `; true`, can hide a failure.
     assert rest[-2]["run"] == PYTEST_COMMAND
     assert rest[-1]["run"] == (
-        'python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 222 '
+        'python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 223 '
         '>> "${GITHUB_STEP_SUMMARY}"'
     )
     for step in job["steps"]:
