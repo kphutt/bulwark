@@ -8,7 +8,7 @@ created: 2026-12-22
 
 ## Status
 
-Proposed.
+Accepted
 
 ## Context
 
