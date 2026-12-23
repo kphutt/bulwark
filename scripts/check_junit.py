@@ -7,12 +7,13 @@ skipped. It also exits 0 when a `-k`, a `--deselect` or a conftest.py hook drops
 and a dropped test is not in the report. This reads the report and exits 1 unless at least <minimum>
 tests passed and none failed, errored or was skipped. No test is skipped today, so a skip means a
 test that did not run: fix it or make this check allow it. The workflow sets the minimum, a little
-under the real count, so a small loss can still pass. On success it prints one line with the counts
-and the minimum, for the job summary. It prints no test name or file name, because the runner reads
-commands from a step's output.
+under the real count, so a small loss, even of whole small test files, can still pass. On success it
+prints one line with the counts and the minimum, for the job summary. It prints no test name or file
+name, because the runner reads commands from a step's output.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
-job. Read every change to pyproject.toml, mise.toml, conftest.py and this file.
+job. Read every change to any code or configuration the job runs. The comment on the workflow's last
+step has examples.
 """
 
 from __future__ import annotations
