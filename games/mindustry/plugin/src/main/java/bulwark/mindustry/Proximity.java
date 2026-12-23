@@ -28,7 +28,7 @@ import mindustry.world.Tile;
  * itself at the end of the list, as it does in the game. So the list depends only on what was built
  * where, and in what order.
  *
- * <p>All four fields are private to the game, so this uses reflection. It reads the two that hold
+ * <p>All but {@code tmpTiles} are private, so this uses reflection. It reads the two fields that hold
  * the sets, which are {@code final}, and writes only the two iterator fields, which are not.
  */
 final class Proximity {

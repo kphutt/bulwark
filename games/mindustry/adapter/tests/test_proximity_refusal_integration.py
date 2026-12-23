@@ -3,10 +3,10 @@
 They are marked `integration`, so a plain pytest run and the hooks leave them out. See conftest.py
 for the command that runs them.
 
-The plugin's `Proximity` class reaches four private fields, two of Mindustry's and two of Arc's,
-and a new version of either may drop or change one. The shipped plugin has no switch that turns the
-fix off, so each test here builds a copy of the plugin's source with one line of `Proximity.java`
-changed, to stand in for such a version. The copy lives in the test's own folder.
+The plugin's `Proximity` class reaches four fields by reflection, two of Mindustry's and two of
+Arc's, and a new version of either may drop or change one. The shipped plugin has no switch that
+turns the fix off, so each test here builds a copy of the plugin's source with one line of
+`Proximity.java` changed, to stand in for such a version. The copy lives in the test's own folder.
 """
 
 from __future__ import annotations
