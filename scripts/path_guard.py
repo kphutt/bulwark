@@ -75,7 +75,11 @@ GATE_PATTERNS = {
     # Scripts that a check runs. Their own tests are ordinary tests.
     "scripts/": r"scripts/(?!tests/|test_[^/]*\.py$).*",
     # Python looks in these folders for every module, so a new one here can stand in for another.
-    "src/": r"(core|games/[^/]+/adapter)/src/(?!bulwark_[^/]*/).*",
+    # Each holds one package: bulwark_core, and bulwark_<game> for the pack in games/<game>/.
+    "src/": r"core/src/(?!bulwark_core/).*"
+    r"|games/(?P<game>[^/]+)/adapter/src/(?!bulwark_(?P=game)/).*",
+    # mypy looks here before it looks in the standard library.
+    ".py": r"[^/]*\.py|(?!(core|games|scripts|docs)/)[^/]+/.*\.py",
     # Python runs these when it starts.
     "sitecustomize": r"(.*/)?sitecustomize(\.[^/]*)?(/.*)?",
     "usercustomize": r"(.*/)?usercustomize(\.[^/]*)?(/.*)?",
@@ -84,6 +88,8 @@ GATE_PATTERNS = {
     ".pyc": r".*\.pyc",
     ".pyd": r".*\.pyd",
     ".so": r".*\.so",
+    ".dll": r".*\.dll",
+    ".exe": r".*\.exe",
     ".jar": r".*\.jar",
     # mypy reads this file and not the .py file beside it.
     ".pyi": r".*\.pyi",
@@ -112,8 +118,12 @@ PINNED = re.compile(r"([\w.-]+)==[\w.]+")
 # A file on PyPI's own host. The group is its name.
 PYPI_FILE = re.compile(
     r"https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/"
-    r"([\w.-]+)"
+    r"([A-Za-z0-9_.!+-]+)"
 )
+SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+# Other spellings of the words in a version, as Python's version rules read them.
+VERSION_WORDS = {"alpha": "a", "beta": "b", "c": "rc", "pre": "rc", "preview": "rc"}
+VERSION_WORDS |= {"rev": "post", "r": "post"}
 
 REVIEW = "Security review: "
 VERDICT = "Gate paths: "
@@ -195,25 +205,58 @@ def project_settings(data: dict[str, Any]) -> list[str]:
     return [repr(data)]
 
 
-def plain(name: str) -> str:
+def same_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def same_version(version: str) -> list[str]:
+    """The numbers, words and marks in a version, so that 1.0rc1 and 1.0.RC01 give the same."""
+    parts = re.findall(r"[0-9]+|[a-z]+|[!+]", version.lower())
+    return [
+        part.lstrip("0") or "0" if part.isdigit() else VERSION_WORDS.get(part, part)
+        for part in parts
+    ]
+
+
+def is_own_file(package: dict[str, Any], url: str, *, wheel: bool) -> bool:
+    """If `url` is a file that PyPI holds for this package and version."""
+    match = PYPI_FILE.fullmatch(url.replace("%21", "!").replace("%2B", "+"))
+    if not match:
+        return False
+    if wheel:
+        # <name>-<version>-<build, often left out>-<python>-<abi>-<platform>.whl
+        parts = match[1].removesuffix(".whl").split("-")
+        if not match[1].endswith(".whl") or len(parts) not in (5, 6):
+            return False
+        name, version = parts[:2]
+    else:
+        # <name>-<version>.tar.gz, where an old name can hold a dash.
+        stem = re.sub(r"\.(tar\.gz|zip)$", "", match[1])
+        name, dash, version = stem.rpartition("-")
+        if stem == match[1] or not dash:
+            return False
+    # Each on its own, because `a_1-1.0` and `a-1_1.0` would read the same as one text.
+    return same_name(name) == same_name(package["name"]) and same_version(version) == same_version(
+        package["version"]
+    )
+
+
 def lock_sources(data: dict[str, Any]) -> list[str]:
-    """Each package in a uv.lock file with its source, and each file that is not that package's
-    own file on PyPI.
+    """Each package in a uv.lock file with its source, and each file that has no SHA-256 or is not
+    that package's own file on PyPI.
     """
     found = []
     for package in data.get("package", []):
         found.append(f"{package['name']} {package['source']!r}")
-        for file in [*package.get("wheels", []), package.get("sdist")]:
-            if file is None:
-                continue
-            match = PYPI_FILE.fullmatch(file["url"])
-            # One spelling for `a_b-1.0.tar.gz` and `a-b-1.0.tar.gz`.
-            start = plain(f"{package['name']}-{package['version']}-")
-            if not match or not plain(match[1]).startswith(start):
-                found.append(file["url"])
+        files = [(file, True) for file in package.get("wheels", [])]
+        if "sdist" in package:
+            files.append((package["sdist"], False))
+        found += [
+            repr(file)
+            for file, wheel in files
+            if not SHA256.fullmatch(file.get("hash", ""))
+            or not is_own_file(package, file["url"], wheel=wheel)
+        ]
     return found
 
 

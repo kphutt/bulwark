@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,6 +66,15 @@ GATE_EXAMPLES = (
     "core/src/readline.py",
     "core/src/extra/__init__.py",
     "games/mindustry/adapter/src/readline.py",
+    # One pack's name in another package's folder, and a file with a package's name.
+    "core/src/bulwark_mindustry/__init__.py",
+    "core/src/bulwark_core.py",
+    "games/mindustry/adapter/src/bulwark_core/__init__.py",
+    "games/other/adapter/src/bulwark_mindustry/a.py",
+    # A module at the root, or in a new folder there, which mypy reads before the standard library.
+    "json.py",
+    "email/__init__.py",
+    "tools/deep/a.py",
     # Python start-up files.
     "sitecustomize.py",
     "core/src/bulwark_core/sitecustomize.py",
@@ -75,6 +85,8 @@ GATE_EXAMPLES = (
     # Compiled code.
     "core/src/bulwark_core/__pycache__/runs.cpython-313.pyc",
     "core/src/bulwark_core/runs.pyd",
+    "core/tests/a.dll",
+    "docs/a.exe",
     "core/src/bulwark_core/runs.abi3.so",
     # mypy reads this one and not the .py file beside it.
     "core/src/bulwark_core/runs.pyi",
@@ -112,7 +124,11 @@ GATE_EXAMPLES = (
 OTHER_PATHS = (
     "core/pytest.py",
     "core/src/bulwark_core/readline.py",
-    "core/src/bulwark_new/__init__.py",
+    "core/a.py",
+    "docs/json.py",
+    "games/a.py",
+    "games/other/adapter/src/bulwark_other/__init__.py",
+    "notes/json.md",
     "core/tests/a.pyx",
     "docs/.python-version.md",
     "docs/.venv.md",
@@ -645,7 +661,7 @@ def lock(name: str, version: str = "1.0", source: str = PYPI, url: str = "") -> 
     url = url or f"{FILES}/{name.replace('-', '_')}-{version}-py3-none-any.whl"
     return (
         f'\n[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {source}\n'
-        f'wheels = [\n    {{ url = "{url}", hash = "sha256:{version}" }},\n]\n'
+        f'wheels = [\n    {{ url = "{url}", hash = "sha256:{"0" * 64}" }},\n]\n'
     )
 
 
@@ -663,6 +679,19 @@ OLD_LOCK = "version = 1\n" + lock("a-b") + lock("c")
         "version = 1\n" + lock("a-b") + lock("c", url="https://a.b/c-1.0-py3-none-any.whl"),
         "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/d-1.0-py3-none-any.whl"),
         "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/../c-1.0-py3-none-any.whl"),
+        # Other projects on PyPI, whose names run into this one's version.
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c_1_0-1.0-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0-1.0.tar.gz"),
+        # Another version, a wheel with too few parts, and a file of no known kind.
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.1-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0-py3-none-any.egg"),
+        # No hash, on a wheel and on a source archive, and one that is not SHA-256.
+        re.sub(r', hash = "[^"]*"', "", OLD_LOCK),
+        OLD_LOCK + f'sdist = {{ url = "{FILES}/c-1.0.tar.gz" }}\n',
+        OLD_LOCK.replace("sha256:", "md5:"),
+        # A source archive of another project.
+        OLD_LOCK + f'sdist = {{ url = "{FILES}/d-1.0.tar.gz", hash = "sha256:{"0" * 64}" }}\n',
         # Text the script can't compare, or won't read.
         "not toml",
         'package = "x"\n',
@@ -688,11 +717,36 @@ def test_a_lock_file_with_only_new_versions_needs_no_lines(base: Path, run_guard
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
 
 
+@pytest.mark.parametrize(
+    ("name", "version", "file"),
+    [
+        ("a-b", "1.0", "A.b-1.0-py3-none-any.whl"),
+        ("a-b", "1.0", "a_b-1.0-2-cp313-cp313-win_amd64.whl"),
+        ("a-b", "1.0", "a-b-1.0.tar.gz"),
+        ("a-b", "1.0", "a_b-1.0.zip"),
+        ("a", "2024.7.4", "a-2024.07.04-py3-none-any.whl"),
+        ("a", "1.0rc1", "a-1.0.RC1.tar.gz"),
+        ("a", "1.0a1", "a-1.0_alpha1-py3-none-any.whl"),
+        ("a", "1.0.post1", "a-1.0post1.tar.gz"),
+        ("a", "1!1.0", "a-1%211.0-py3-none-any.whl"),
+        ("a", "1!1.0", "a-1!1.0-py3-none-any.whl"),
+        ("a", "1.0+cpu", "a-1.0%2Bcpu-py3-none-any.whl"),
+    ],
+)
+def test_a_real_spelling_of_a_package_and_version_is_its_own_file(
+    name: str, version: str, file: str
+) -> None:
+    kind = "wheels" if file.endswith(".whl") else "sdist"
+    entry = {"url": f"{FILES}/{file}", "hash": "sha256:" + "0" * 64}
+    package: dict[str, Any] = {"name": name, "version": version, "source": "x"}
+    package[kind] = [entry] if kind == "wheels" else entry
+    assert guard.lock_sources({"package": [package]}) == [f"{name} 'x'"]
+
+
 def test_the_lock_file_in_the_repo_has_only_known_sources() -> None:
     # If this fails, a bump of an odd package can need the lines each time, or the lock is too big.
     text = (REPO / "uv.lock").read_bytes()
     found = guard.lock_sources(guard.read_toml(text, *guard.LOCK_LIMITS))
-    assert [entry for entry in found if entry.startswith("http")] == []
     assert len(found) == text.count(b"[[package]]")
 
 
@@ -959,7 +1013,7 @@ def test_the_step_does_not_load_files_from_the_pull_request(base: Path, run_guar
     run_guard(change)
     done = run_the_workflow_step(base, "")
     assert done.returncode == 1
-    assert listed(done) == ["a.pth", "sitecustomize.py", "usercustomize.py"]
+    assert listed(done) == sorted(names)
 
 
 def test_the_step_fails_when_main_has_no_script(base: Path, run_guard: Guard) -> None:
