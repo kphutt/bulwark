@@ -81,4 +81,4 @@ jobs:
             scripts/*) tests=scripts/tests ;;
             *) tests="${FILE%%/src/*}/tests" ;;
           esac
-          python scripts/mutation/mutate.py "${FILE}" --tests "${tests}" --python .venv/bin/python
+          python -I scripts/mutation/mutate.py "${FILE}" --tests "${tests}" --python .venv/bin/python

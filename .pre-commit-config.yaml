@@ -74,6 +74,8 @@ repos:
   # as committed and never rewrites it. Keep the commit and push stages to seconds: a hook that
   # runs tests goes at the manual stage. A test that starts a real Mindustry server is an
   # integration test and stays out of all of these hooks.
+  # Every Python here runs with -I, so a file in the checkout can't stand in for a tool or a
+  # standard module.
   - repo: local
     hooks:
       - id: uv-lock-check
@@ -86,7 +88,7 @@ repos:
         stages: [pre-commit, pre-push]
       - id: ruff-check
         name: ruff check
-        entry: uv run --frozen python -m ruff check
+        entry: uv run --frozen python -I -m ruff check
         language: python
         additional_dependencies: ["uv==0.13.14"]
         # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
@@ -95,7 +97,7 @@ repos:
         stages: [pre-commit, pre-push]
       - id: ruff-format
         name: ruff format
-        entry: uv run --frozen python -m ruff format --check
+        entry: uv run --frozen python -I -m ruff format --check
         language: python
         additional_dependencies: ["uv==0.13.14"]
         # Checks the whole tree, so a change to the ruff settings in pyproject.toml runs it too.
@@ -104,7 +106,7 @@ repos:
         stages: [pre-commit, pre-push]
       - id: mypy
         name: mypy (strict)
-        entry: uv run --frozen python -m mypy
+        entry: uv run --frozen python -I -m mypy
         language: python
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
@@ -112,7 +114,7 @@ repos:
         stages: [pre-commit, pre-push]
       - id: pytest
         name: pytest (unit tests, whole workspace)
-        entry: uv run --frozen python -m pytest -q
+        entry: uv run --frozen python -I -m pytest -q
         language: python
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
@@ -121,7 +123,7 @@ repos:
       # The core's tests with no pack installed, so a core import of a pack fails (decision 0003).
       - id: pytest-core-alone
         name: pytest (core alone)
-        entry: python scripts/python_checks.py core-alone
+        entry: python -I scripts/python_checks.py core-alone
         language: python
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
@@ -132,7 +134,7 @@ repos:
       # advisory can land for a version that has not changed.
       - id: pip-audit
         name: pip-audit (commit, when uv.lock changes)
-        entry: python scripts/python_checks.py audit
+        entry: python -I scripts/python_checks.py audit
         language: python
         additional_dependencies: ["uv==0.13.14"]
         files: ^uv\.lock$
@@ -141,7 +143,7 @@ repos:
       - id: pip-audit
         alias: pip-audit-push
         name: pip-audit
-        entry: python scripts/python_checks.py audit
+        entry: python -I scripts/python_checks.py audit
         language: python
         additional_dependencies: ["uv==0.13.14"]
         pass_filenames: false
@@ -156,7 +158,7 @@ repos:
     hooks:
       - id: backlog-check
         name: backlog check
-        entry: python scripts/check_backlog.py bulwark BW
+        entry: python -I scripts/check_backlog.py bulwark BW
         language: system
         pass_filenames: false
         always_run: true
@@ -166,7 +168,7 @@ repos:
       # The default pytest testpaths hold `scripts/tests` but not this file, so only this hook collects it.
       - id: backlog-check-tests
         name: backlog check tests
-        entry: uv run --frozen python -m pytest -q scripts/test_check_backlog.py
+        entry: uv run --frozen python -I -m pytest -q scripts/test_check_backlog.py
         language: python
         additional_dependencies: ["uv==0.13.14"]
         types_or: [python, toml]
