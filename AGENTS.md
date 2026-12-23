@@ -78,7 +78,7 @@ A test that starts a real server carries the pytest mark `integration`. The root
 mise exec -- uv run python -m pytest -m integration
 ```
 
-The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the core or the Mindustry adapter at a time. Push the branch first, then name the file:
+The mutation command under [Who merges a pull request](#who-merges-a-pull-request) can also run on GitHub, for one changed file of the core or the Mindustry adapter, or `scripts/path_guard.py`, at a time. Push the branch first, then name the file:
 
 ```sh
 gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
@@ -88,14 +88,17 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
 
 ### Pull requests that touch a gate path
 
-`.github/workflows/path-guard.yml` runs on every pull request into `main`. When one adds, changes, moves or deletes a file under a gate path (`.github/`, `.pre-commit-config.yaml` or `.gitleaks.toml`) or `scripts/path_guard.py`, it fails unless the body has these two lines:
+`.github/workflows/path-guard.yml` runs on every pull request into `main`. When one adds, changes, moves or deletes a file under a gate path (`.github/`, `.pre-commit-config.yaml` or `.gitleaks.toml`), or changes `.gitleaksignore` or `scripts/path_guard.py`, it fails unless the body has these two lines:
 
 ```text
 Security review: https://<link to the review>
+
 Gate paths: <strengthens, neutral or weakens>, <what changes>
 ```
 
-Start a paragraph with them, above any HTML tag, HTML comment or code fence, and write each line once. Post the review first, then edit the body to add its link: an edit runs the check again. A Dependabot pull request needs the lines too, so whoever reviews it adds them at the top of its body. If Dependabot rewrites the body, add them again.
+Put a blank line above each line, put both above any HTML tag, HTML comment or code fence, and write each once. Post the review first, then edit the body to add its link: an edit runs the check again. A Dependabot pull request needs the lines too, so whoever reviews it adds them at the top of its body. If Dependabot rewrites the body, add them again.
+
+The check only proves that the lines were there. Before merging, read both in the body as it is now, and open the review link.
 
 ## Conventions
 

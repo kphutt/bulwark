@@ -21,7 +21,15 @@ WORKFLOWS = REPO / ".github" / "workflows"
 
 REVIEW = "Security review: https://github.com/kphutt/bulwark/pull/1#issuecomment-2"
 VERDICT = "Gate paths: neutral. Only a comment changes."
-GOOD = f"Why.\n\n{REVIEW}\n{VERDICT}\n\nCloses: none"
+GOOD = f"Why.\n\n{REVIEW}\n\n{VERDICT}\n\nCloses: none"
+# Written out, so that a path dropped from the script fails a test.
+GATE_FILES = (
+    ".github/workflows/ci.yml",
+    ".pre-commit-config.yaml",
+    ".gitleaks.toml",
+    ".gitleaksignore",
+    "scripts/path_guard.py",
+)
 CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -49,12 +57,12 @@ guard = load()
         GOOD,
         GOOD.replace("\n", "\r\n"),
         GOOD.replace("\n", "\r"),
-        f"{VERDICT}\n{REVIEW}",
-        f"{REVIEW}\n\n{VERDICT}",
-        f"{REVIEW} no findings\n{VERDICT}\n\n<details>\nlater HTML\n</details>",
-        f"{REVIEW}\nGate paths: Weakens: drops a hook.",
-        f"{REVIEW}\nGate paths: strengthens, adds a check.",
-        f"a < b\n \t\n{REVIEW}\n{VERDICT}",
+        f"{VERDICT}\n\n{REVIEW}",
+        f"{REVIEW}\n\n{VERDICT}\nmore text",
+        f"{REVIEW} no findings\n\n{VERDICT}\n\n<details>\nlater HTML\n</details>",
+        f"{REVIEW}\n\nGate paths: Weakens: drops a hook.",
+        f"{REVIEW}\n\nGate paths: strengthens, adds a check.",
+        f"a < b\n \t\n{REVIEW}\n \t\n{VERDICT}",
     ],
 )
 def test_a_body_with_both_lines_passes(body: str) -> None:
@@ -65,16 +73,16 @@ def test_a_body_with_both_lines_passes(body: str) -> None:
     "body",
     [
         "",
-        f"<!--\n\n{REVIEW}\n{VERDICT}\n\n-->",
-        f"<!-- \n-->\n\n{REVIEW}\n{VERDICT}",
-        f'<a title="\n\n{REVIEW}\n{VERDICT}\n">x</a>',
-        f"</p>\n\n{REVIEW}\n{VERDICT}",
-        f"<?\n\n{REVIEW}\n{VERDICT}",
-        f"```\n\n{REVIEW}\n{VERDICT}\n```",
-        f"~~~\n\n{REVIEW}\n{VERDICT}\n~~~",
-        f"- ```\n\n{REVIEW}\n{VERDICT}",
-        f"    {REVIEW}\n    {VERDICT}",
-        f"> {REVIEW}\n> {VERDICT}",
+        f"<!--\n\n{REVIEW}\n\n{VERDICT}\n\n-->",
+        f"<!-- \n-->\n\n{REVIEW}\n\n{VERDICT}",
+        f'<a title="\n\n{REVIEW}\n\n{VERDICT}\n">x</a>',
+        f"</p>\n\n{REVIEW}\n\n{VERDICT}",
+        f"<?\n\n{REVIEW}\n\n{VERDICT}",
+        f"```\n\n{REVIEW}\n\n{VERDICT}\n```",
+        f"~~~\n\n{REVIEW}\n\n{VERDICT}\n~~~",
+        f"- ```\n\n{REVIEW}\n\n{VERDICT}",
+        f"    {REVIEW}\n\n    {VERDICT}",
+        f"> {REVIEW}\n\n> {VERDICT}",
         f'[x]: https://a.b/c "\n{REVIEW}\n{VERDICT}\n"',
         f'[x]: https://a.b/c "\n\u00a0\n{REVIEW}\n{VERDICT}\n"',
         f"text\u2028{REVIEW}\u2028{VERDICT}",
@@ -84,6 +92,26 @@ def test_lines_that_a_reader_may_not_see_do_not_count(body: str) -> None:
     assert guard.problems(body) == [
         "needs one line that starts `Security review: `, found 0",
         "needs one line that starts `Gate paths: `, found 0",
+    ]
+
+
+@pytest.mark.parametrize("mark", ["", "!"])
+@pytest.mark.parametrize(
+    ("first", "second", "hidden"),
+    [(REVIEW, VERDICT, "Gate paths: "), (VERDICT, REVIEW, "Security review: ")],
+)
+def test_a_line_inside_a_link_or_image_on_the_line_above_does_not_count(
+    mark: str, first: str, second: str, hidden: str
+) -> None:
+    # GitHub shows the second line only as the title of the link or image.
+    assert guard.problems(f'{first} {mark}[x](https://a.b "\n{second}\n")') == [
+        f"needs one line that starts `{hidden}`, found 0"
+    ]
+
+
+def test_a_line_right_under_the_other_does_not_count() -> None:
+    assert guard.problems(f"{REVIEW}\n{VERDICT}") == [
+        "needs one line that starts `Gate paths: `, found 0"
     ]
 
 
@@ -98,7 +126,7 @@ def test_lines_that_a_reader_may_not_see_do_not_count(body: str) -> None:
     ],
 )
 def test_the_review_line_needs_a_link(line: str) -> None:
-    assert guard.problems(f"{line}\n{VERDICT}") == [
+    assert guard.problems(f"{line}\n\n{VERDICT}") == [
         "after `Security review: ` the line needs a link that starts with https://"
     ]
 
@@ -114,7 +142,7 @@ def test_the_review_line_needs_a_link(line: str) -> None:
     ],
 )
 def test_the_verdict_line_needs_one_of_three_words_and_what_changes(line: str) -> None:
-    assert guard.problems(f"{REVIEW}\n{line}") == [
+    assert guard.problems(f"{REVIEW}\n\n{line}") == [
         "after `Gate paths: ` the line needs strengthens, neutral or weakens, then what changes"
     ]
 
@@ -130,7 +158,7 @@ def test_the_verdict_line_needs_one_of_three_words_and_what_changes(line: str) -
         ),
         (f"{GOOD}\n\n{REVIEW}", "needs one line that starts `Security review: `, found 2"),
         (
-            f"{REVIEW}\n{VERDICT.replace('paths', 'path')}",
+            f"{REVIEW}\n\n{VERDICT.replace('paths', 'path')}",
             "needs one line that starts `Gate paths: `, found 0",
         ),
     ],
@@ -160,7 +188,7 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A repo whose branch `main` holds each gate path, the real script and one other file."""
     repo = tmp_path_factory.mktemp("repo")
     git(repo, "init", "--quiet", "--initial-branch=main")
-    for name in (*guard.GATE_PATHS[1:], ".github/workflows/ci.yml", "README.md"):
+    for name in (*GATE_FILES, "README.md"):
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"the text of {name}\n" * 5, encoding="utf-8")
@@ -216,7 +244,7 @@ def test_a_change_outside_the_gate_paths_needs_no_lines(base: Path, run_guard: G
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
 
 
-@pytest.mark.parametrize("name", [*guard.GATE_PATHS[1:], ".github/new/file.yml"])
+@pytest.mark.parametrize("name", [*GATE_FILES, ".github/new/file.yml"])
 def test_each_gate_path_needs_the_lines(base: Path, run_guard: Guard, name: str) -> None:
     def change() -> None:
         (base / name).parent.mkdir(exist_ok=True)
@@ -230,7 +258,7 @@ def test_each_gate_path_needs_the_lines(base: Path, run_guard: Guard, name: str)
         "path guard: the pull request body\n"
         "  needs one line that starts `Security review: `, found 0\n"
         "  needs one line that starts `Gate paths: `, found 0\n"
-        "Start a paragraph with each line, above any HTML, HTML comment or code fence.\n"
+        "Put a blank line above each line, and both above any HTML, HTML comment or code fence.\n"
         "AGENTS.md, under Checks, shows both lines. Editing the body runs this check again.\n"
     )
 

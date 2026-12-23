@@ -1,8 +1,8 @@
 name: mutation
 
-# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the core or
-# the Mindustry adapter, on GitHub's runner instead of a contributor's machine. Started by hand,
-# on the branch to test, which must have every change committed and pushed:
+# Runs the repo's mutation command, scripts/mutation/mutate.py, on one file of the core,
+# the Mindustry adapter or scripts/, on GitHub's runner instead of a contributor's machine.
+# Started by hand, on the branch to test, which must have every change committed and pushed:
 #
 #     gh workflow run mutation.yml --ref <branch> -f file=core/src/bulwark_core/runs.py
 #
@@ -35,6 +35,7 @@ on:
           - games/mindustry/adapter/src/bulwark_mindustry/repeat.py
           - games/mindustry/adapter/src/bulwark_mindustry/scoring.py
           - games/mindustry/adapter/src/bulwark_mindustry/server.py
+          - scripts/path_guard.py
 
 permissions:
   contents: read
@@ -71,9 +72,10 @@ jobs:
       - name: Mutate the changed lines
         env:
           FILE: ${{ inputs.file }}
-        # The tests are in the same workspace member as the file: core/src/... has core/tests.
-        run: >-
-          python scripts/mutation/mutate.py
-          "${FILE}"
-          --tests "${FILE%%/src/*}/tests"
-          --python .venv/bin/python
+        # A workspace member keeps its tests beside src/: core/src/... has core/tests.
+        run: |
+          case "${FILE}" in
+            scripts/*) tests=scripts/tests ;;
+            *) tests="${FILE%%/src/*}/tests" ;;
+          esac
+          python scripts/mutation/mutate.py "${FILE}" --tests "${tests}" --python .venv/bin/python

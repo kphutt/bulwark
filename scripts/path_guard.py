@@ -5,11 +5,13 @@ first parent is the base branch. It reads two environment variables: PR_BODY, th
 body, and PR_HEAD_SHA, the commit the check reports on. The two lines are:
 
     Security review: https://github.com/...
+
     Gate paths: neutral. What changes, in a few words.
 
-The second word is strengthens, neutral or weakens. Each line starts at the left edge, begins a
-paragraph or follows the other one, and appears once. Both sit above any HTML tag, HTML comment or
-code fence in the body, because those can hide a line from a person who reads the page.
+The word after `Gate paths:` is strengthens, neutral or weakens. Each line starts at the left edge,
+has a blank line above it unless it is the first line of the body, and appears once. Both sit above
+any HTML tag, HTML comment or code fence in the body. Those, and a link that starts on the line
+above, can hide a line from a person who reads the page.
 
 It exits 0 when no gate path changed or both lines are there, and 1 otherwise, which includes
 anything it cannot read. It does not judge the review or the word chosen. Whoever merges does.
@@ -22,11 +24,13 @@ import re
 import subprocess
 import sys
 
-# The gate paths AGENTS.md names, and this script, because a change to it changes what they need.
+# The gate paths under "Who merges a pull request" in AGENTS.md, and two more files: gitleaks skips
+# the findings .gitleaksignore lists, and a change to this script changes what the others need.
 GATE_PATHS = (
     ".github",
     ".pre-commit-config.yaml",
     ".gitleaks.toml",
+    ".gitleaksignore",
     "scripts/path_guard.py",
 )
 
@@ -76,9 +80,8 @@ def visible_lines(body: str) -> list[str]:
     for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if CAN_HIDE.search(line):
             break
-        # Inside a paragraph, a line can be part of a link's title or of a quote above it.
-        starts = not previous.strip(" \t") or previous in found
-        if starts and line.startswith((REVIEW, VERDICT)):
+        # With no blank line above, a line can be part of a link's title or of a quote.
+        if not previous.strip(" \t") and line.startswith((REVIEW, VERDICT)):
             found.append(line)
         previous = line
     return found
@@ -124,7 +127,7 @@ def main() -> int:
     print("path guard: the pull request body")
     for problem in wrong:
         print(f"  {problem}")
-    print("Start a paragraph with each line, above any HTML, HTML comment or code fence.")
+    print("Put a blank line above each line, and both above any HTML, HTML comment or code fence.")
     print("AGENTS.md, under Checks, shows both lines. Editing the body runs this check again.")
     return 1
 
