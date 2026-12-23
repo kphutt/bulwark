@@ -19,11 +19,25 @@ TEST_JOBS = ("linux", "windows")
 MANUAL_RUN = re.compile(
     r"pre-commit run (\S+) --all-files --hook-stage manual --show-diff-on-failure"
 )
+# PyYAML reads the key `on` as True.
+WORKFLOW_KEYS = {"name", True, "permissions", "concurrency", "jobs"}
+VERIFY_STEP = {
+    "name": "Check that both jobs passed",
+    "env": {"LINUX": "${{ needs.linux.result }}", "WINDOWS": "${{ needs.windows.result }}"},
+    "run": 'echo "linux: ${LINUX}, windows: ${WINDOWS}"\n'
+    'test "${LINUX}" = success && test "${WINDOWS}" = success\n',
+}
 
 
 def problems(config: dict[str, Any], workflow: dict[str, Any]) -> list[str]:
-    """Return every way the workflow could pass without running a manual-stage hook."""
+    """Return what could let the workflow pass without every manual-stage hook passing.
+
+    It reads the workflow's own keys, both test jobs and `verify`, not what a hook runs.
+    """
     found: list[str] = []
+    if not set(workflow) <= WORKFLOW_KEYS:
+        # A workflow-level `env` can set SKIP, and `defaults` can change the shell.
+        found.append("the workflow has a setting that could change how every job runs")
     manual = {
         hook.get("alias", hook["id"])
         for repo in config["repos"]
@@ -49,6 +63,10 @@ def problems(config: dict[str, Any], workflow: dict[str, Any]) -> list[str]:
         found.append("verify does not wait for every other job")
     if verify.get("if") != "always()":
         found.append("verify can be skipped, and GitHub counts a skipped check as passed")
+    if not set(verify) <= {"needs", "if", "runs-on", "timeout-minutes", "steps"}:
+        found.append("verify has a setting that could hide its result")
+    if verify["steps"] != [VERIFY_STEP]:
+        found.append("verify does not run exactly the step that checks both jobs")
     return found
 
 
@@ -123,3 +141,29 @@ def test_a_verify_job_that_can_be_skipped_is_reported() -> None:
     config, workflow = load()
     del workflow["jobs"]["verify"]["if"]
     assert len(problems(config, workflow)) == 1
+
+
+@pytest.mark.parametrize("key", ["env", "defaults"])
+def test_a_workflow_setting_that_can_hide_a_failure_is_reported(key: str) -> None:
+    config, workflow = load()
+    workflow[key] = "anything"
+    assert problems(config, workflow) == [
+        "the workflow has a setting that could change how every job runs"
+    ]
+
+
+@pytest.mark.parametrize(
+    "change", [{"run": "true"}, {"continue-on-error": True}, {"env": {"LINUX": "success"}}]
+)
+def test_a_verify_step_that_cannot_fail_is_reported(change: dict[str, Any]) -> None:
+    config, workflow = load()
+    workflow["jobs"]["verify"]["steps"][0].update(change)
+    assert problems(config, workflow) == [
+        "verify does not run exactly the step that checks both jobs"
+    ]
+
+
+def test_a_verify_job_setting_that_can_hide_a_failure_is_reported() -> None:
+    config, workflow = load()
+    workflow["jobs"]["verify"]["continue-on-error"] = True
+    assert problems(config, workflow) == ["verify has a setting that could hide its result"]
