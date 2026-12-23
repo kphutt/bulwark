@@ -1,7 +1,11 @@
 name: verify
 
-# Runs the same hooks as the local checks in .pre-commit-config.yaml, at the push stage, so the
-# local and cloud checks cannot drift apart. Add or change a check in that file only.
+# Runs the hooks in .pre-commit-config.yaml, so the local and cloud checks cannot drift apart. Add
+# or change a push-stage check in that file only. The push-stage hooks run on a contributor's
+# machine too. The manual-stage hooks are the tests, and only this workflow runs them every time.
+# Each job names them one by one, because pre-commit passes when no hook is at the stage it is
+# asked for, but fails when a hook it is given by name is missing. Add a new test hook to both jobs;
+# scripts/tests/test_ci_workflow.py fails if one is left out.
 on:
   push:
     branches: [main]
@@ -18,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,3 +42,55 @@ jobs:
 
       - name: Run the push-stage hooks on every file
         run: pre-commit run --all-files --hook-stage pre-push --show-diff-on-failure
+
+      - name: Run the unit tests
+        run: pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the core's tests alone
+        run: pre-commit run pytest-core-alone --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the backlog check's tests
+        run: pre-commit run backlog-check-tests --all-files --hook-stage manual --show-diff-on-failure
+
+  # The tests again on Windows, where file locks, paths and line endings behave differently.
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      # Dependabot does not track this pin. Bump it by hand, to a release at least 7 days old.
+      - name: Install pre-commit (wheels only)
+        run: python -m pip install --only-binary ":all:" pre-commit==4.7.0
+
+      - name: Run the unit tests
+        run: pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the core's tests alone
+        run: pre-commit run pytest-core-alone --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the backlog check's tests
+        run: pre-commit run backlog-check-tests --all-files --hook-stage manual --show-diff-on-failure
+
+  # The one required check on main. It always runs and passes only when both jobs above passed.
+  # Without `always()` a failed job would skip this one, and GitHub counts a skipped required check
+  # as passed.
+  verify:
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check that both jobs passed
+        env:
+          LINUX: ${{ needs.linux.result }}
+          WINDOWS: ${{ needs.windows.result }}
+        run: |
+          echo "linux: ${LINUX}, windows: ${WINDOWS}"
+          test "${LINUX}" = success && test "${WINDOWS}" = success

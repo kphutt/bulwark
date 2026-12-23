@@ -166,20 +166,36 @@ def test_a_block_that_cannot_turn_is_not_rotated(fresh: BridgeClient) -> None:  
 @pytest.mark.parametrize(
     ("method", "params", "message"),
     [
-        ("remove", None, "remove needs x and y params."),
-        ("remove", {"x": 1}, "remove needs a y param."),
-        ("remove", {"x": 1, "y": 2, "rotation": 0}, 'remove has an unknown param "rotation".'),
-        ("remove", {"x": -1, "y": 2}, "x must be at least 0, got -1."),
-        ("remove", {"x": 1.5, "y": 2}, "x must be an integer."),
-        ("remove", {"x": 1, "y": 32768}, "y must be at most 32767, got 32768."),
-        ("rotate", {}, "rotate needs x, y and rotation params."),
-        ("rotate", {"x": 1, "y": 2}, "rotate needs a rotation param."),
-        ("rotate", {"x": 1, "y": 2, "rotation": 4}, "rotation must be at most 3, got 4."),
-        ("rotate", {"x": 1, "y": 2, "rotation": -1}, "rotation must be at least 0, got -1."),
-        ("rotate", {"x": 1, "y": 2, "rotation": "1"}, "rotation must be an integer."),
+        ("remove", None, "remove needs x, y and episode params."),
+        ("remove", {"x": 1, "y": 2}, "remove needs an episode param."),
+        ("remove", {"x": 1, "y": 2, "episode": -1}, "episode must be at least 0, got -1."),
+        ("rotate", {"x": 1, "y": 2, "rotation": 0}, "rotate needs an episode param."),
+        ("rotate", {"x": 1, "y": 2, "rotation": 0, "episode": "1"}, "episode must be an integer."),
+        ("remove", {"x": 1, "episode": 0}, "remove needs a y param."),
+        (
+            "remove",
+            {"x": 1, "y": 2, "rotation": 0, "episode": 0},
+            'remove has an unknown param "rotation".',
+        ),
+        ("remove", {"x": -1, "y": 2, "episode": 0}, "x must be at least 0, got -1."),
+        ("remove", {"x": 1.5, "y": 2, "episode": 0}, "x must be an integer."),
+        ("remove", {"x": 1, "y": 32768, "episode": 0}, "y must be at most 32767, got 32768."),
+        ("rotate", {}, "rotate needs x, y, rotation and episode params."),
+        ("rotate", {"x": 1, "y": 2, "episode": 0}, "rotate needs a rotation param."),
         (
             "rotate",
-            {"x": 1, "y": 2, "rotation": 1, "block": "duo"},
+            {"x": 1, "y": 2, "rotation": 4, "episode": 0},
+            "rotation must be at most 3, got 4.",
+        ),
+        (
+            "rotate",
+            {"x": 1, "y": 2, "rotation": -1, "episode": 0},
+            "rotation must be at least 0, got -1.",
+        ),
+        ("rotate", {"x": 1, "y": 2, "rotation": "1", "episode": 0}, "rotation must be an integer."),
+        (
+            "rotate",
+            {"x": 1, "y": 2, "rotation": 1, "block": "duo", "episode": 0},
             'rotate has an unknown param "block".',
         ),
     ],
@@ -204,9 +220,9 @@ def test_remove_and_rotate_with_no_map_are_refused(
     try:
         with pytest.raises(client.RemoteError) as caught:
             if method == "remove":
-                bridge.remove(1, 1)
+                bridge.remove(1, 1, 0)
             else:
-                bridge.rotate(1, 1, 0)
+                bridge.rotate(1, 1, 0, 0)
         assert caught.value.code == client.NO_GAME
         assert text in str(caught.value)
     finally:

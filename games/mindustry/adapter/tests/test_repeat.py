@@ -11,7 +11,9 @@ from bulwark_mindustry import envelope, repeat
 from bulwark_mindustry.repeat import Action, Divergence, Run, Step
 
 
-def observation(tick: int, x: float = 3.5, health: float = 150.0) -> dict[str, Any]:
+def observation(
+    tick: int, x: float = 3.5, health: float = 150.0, episode: int = 1
+) -> dict[str, Any]:
     return {
         "tick": tick,
         "team": "sharded",
@@ -19,11 +21,12 @@ def observation(tick: int, x: float = 3.5, health: float = 150.0) -> dict[str, A
             {"type": "dagger", "x": x, "y": 20.0, "health": health, "team": "crux"},
             {"type": "flare", "x": 9.0, "y": 21.0, "health": 70.0, "team": "crux"},
         ],
+        "episode": episode,
     }
 
 
 def step(tick: int, places: tuple[Any, ...] = (), **changes: Any) -> Step:
-    value = observation(tick, **changes)
+    value = repeat.without_episode(observation(tick, **changes))
     return Step(tick, places, value, repeat.digest(value))
 
 
@@ -268,14 +271,17 @@ class FakeBridge:
         self.id_shift = id_shift
         self.game_over_tick = game_over_tick
         self.sent: list[tuple[int, str]] = []
+        self.params: list[Any] = []
         self.next_id = 0
+        self.episode = 1
 
     def call(self, method: str, params: Any = None) -> Any:
         assert method == "reset"
-        return {"observation": observation(0)}
+        return {"observation": observation(0, episode=self.episode)}
 
     def send_request(self, method: str, params: Any = None) -> int:
         self.sent.append((self.next_id, method))
+        self.params.append(params)
         self.next_id += 1
         return self.next_id - 1
 
@@ -288,7 +294,7 @@ class FakeBridge:
             over = tick == self.game_over_tick
             result = {"tick": tick, "game_over": over, "winner": "crux" if over else None}
         else:
-            result = observation(self.observe_ticks.pop(0))
+            result = observation(self.observe_ticks.pop(0), episode=self.episode)
         return envelope.Reply(id=request_id + self.id_shift, result=result, error=None)
 
 
@@ -391,3 +397,31 @@ def test_runs_that_differ_at_a_shared_step_differ_even_when_one_ends_early() -> 
     right = run(step(0), step(30, x=2.0), step(60))
     assert repeat.differ_in_a_shared_step(left, right)
     assert not repeat.differ_in_a_shared_step(right, right)
+
+
+def test_a_run_sends_the_resets_episode_with_each_place() -> None:
+    bridge = FakeBridge([10], [10])
+    bridge.episode = 7
+    repeat.play(bridge, "Fork", 1, [Action(0, "duo", 1, 1, 0)], 10, 10)  # type: ignore[arg-type]
+    assert bridge.params[0] == {"block": "duo", "x": 1, "y": 1, "rotation": 0, "episode": 7}
+
+
+def test_a_run_leaves_the_episode_out_of_each_observation_it_keeps() -> None:
+    bridge = FakeBridge([10], [10])
+    played = repeat.play(bridge, "Fork", 1, [], 10, 10)  # type: ignore[arg-type]
+    assert all("episode" not in s.observation for s in played.steps)
+    assert [s.digest for s in played.steps] == [repeat.digest(s.observation) for s in played.steps]
+
+
+def test_two_runs_on_different_episodes_of_one_game_do_not_diverge() -> None:
+    first, second = FakeBridge([10], [10]), FakeBridge([10], [10])
+    second.episode = 2
+    left = repeat.play(first, "Fork", 1, [], 10, 10)  # type: ignore[arg-type]
+    right = repeat.play(second, "Fork", 1, [], 10, 10)  # type: ignore[arg-type]
+    assert [s.digest for s in left.steps] == [s.digest for s in right.steps]
+    assert repeat.first_divergence(left, right) is None
+
+
+def test_without_episode_drops_only_that_member_and_keeps_the_order() -> None:
+    assert list(repeat.without_episode({"tick": 1, "episode": 2, "units": []})) == ["tick", "units"]
+    assert repeat.without_episode([1]) == [1]
