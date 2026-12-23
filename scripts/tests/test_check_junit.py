@@ -38,8 +38,10 @@ FAIL = '<testcase classname="a" name="f"><failure message="x"/></testcase>'
 ERROR = '<testcase classname="a" name="e"><error message="x"/></testcase>'
 
 
-def report(*cases: str) -> str:
-    suite = f'<testsuite name="pytest">{"".join(cases)}</testsuite>'
+def report(*cases: str, counted: int | None = None) -> str:
+    """A report of these tests. By default its count of results matches them, as in a real run."""
+    tests = len(cases) if counted is None else counted
+    suite = f'<testsuite name="pytest" tests="{tests}">{"".join(cases)}</testsuite>'
     return f'<?xml version="1.0"?><testsuites>{suite}</testsuites>'
 
 
@@ -111,6 +113,8 @@ def test_a_skipped_or_failed_test_fails_above_the_minimum(tmp_path: Path, other:
         ("not xml", UNREADABLE),
         ("", UNREADABLE),
         (None, UNREADABLE),
+        (report(OK).replace(' tests="1"', ""), UNREADABLE),
+        (report(OK).replace(' tests="1"', ' tests="x"'), UNREADABLE),
     ],
 )
 def test_anything_but_passed_tests_fails(tmp_path: Path, text: str | None, message: str) -> None:
@@ -123,7 +127,34 @@ def test_anything_but_passed_tests_fails(tmp_path: Path, text: str | None, messa
 def test_read_sorts_the_tests_by_result() -> None:
     other = '<testcase classname="b.C" name="p"/>'
     read = script.read(report(OK, SKIP, FAIL, SKIP, ERROR, other, OK))
-    assert read == (["a", "b.C", "a"], 2, 2)
+    assert read == (["a", "b.C", "a"], 2, 2, 7)
+
+
+def test_read_adds_up_the_results_of_every_suite() -> None:
+    text = '<testsuites><testsuite tests="2"/><testsuite tests="3"/></testsuites>'
+    assert script.read(text) == ([], 0, 0, 5)
+    assert script.read("<testsuites/>") == ([], 0, 0, 0)
+
+
+def not_run(listed: int, counted: int) -> str:
+    return (
+        f"pytest did not run every test: the report lists {listed} tests as passed, but "
+        f"pytest counted {counted} results. An option such as --setup-plan does this. Look "
+        "for one in pytest's settings files and in PYTEST_ADDOPTS.\n"
+    )
+
+
+# More results than tests is an honest run: pytest counts each subtest too.
+@pytest.mark.parametrize(("counted", "code"), [(0, 1), (ALL - 1, 1), (ALL, 0), (ALL + 1, 0)])
+def test_fewer_results_than_tests_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], counted: int, code: int
+) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(report(*EVERY, counted=counted), encoding="utf-8")
+    assert script.main([str(path), "1"]) == code
+    out, err = capsys.readouterr()
+    assert (out == "") == (code == 1)
+    assert err == ("" if code == 0 else not_run(ALL, counted))
 
 
 @pytest.mark.parametrize("position", range(1, ALL + 1))
@@ -203,16 +234,31 @@ def write(folder: Path, files: dict[str, str]) -> None:
         (folder / path).write_text(text, encoding="utf-8")
 
 
-def run_pytest(folder: Path, *options: str) -> str:
+def start_pytest(
+    folder: Path, *options: str, addopts: str = ""
+) -> subprocess.CompletedProcess[str]:
     kept = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = kept | {"PYTEST_ADDOPTS": addopts}
     command = [sys.executable, "-m", "pytest", "-m", "integration", *options]
     return subprocess.run(  # noqa: S603
-        command, cwd=folder, env=kept, capture_output=True, text=True, check=True
-    ).stdout
+        command,
+        cwd=folder,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
-def check_a_real_report(folder: Path, *options: str) -> tuple[int, str]:
-    run_pytest(folder, f"--junitxml={folder / 'junit.xml'}", *options)
+def run_pytest(folder: Path, *options: str, addopts: str = "") -> str:
+    done = start_pytest(folder, *options, addopts=addopts)
+    done.check_returncode()
+    return done.stdout
+
+
+def check_a_real_report(folder: Path, *options: str, addopts: str = "") -> tuple[int, str]:
+    run_pytest(folder, f"--junitxml={folder / 'junit.xml'}", *options, addopts=addopts)
     done = run(folder, None)
     return done.returncode, done.stderr
 
@@ -223,6 +269,63 @@ def test_a_real_pytest_report_names_each_file_as_the_check_expects(tmp_path: Pat
     # A dropped file is not in the report at all, and pytest still exits 0.
     options = [f"--ignore={FILES[1]}", f"--deselect={FILES[2]}"]
     assert check_a_real_report(tmp_path, *options) == (1, no_pass(2, 3))
+
+
+def add_to_settings(folder: Path, where: str, option: str) -> str:
+    """Set a pytest option in one place, and return what PYTEST_ADDOPTS must hold."""
+    if where == "PYTEST_ADDOPTS":
+        return option
+    settings = (folder / "pyproject.toml").read_text(encoding="utf-8")
+    start = "addopts = ["
+    assert settings.count(start) == 1
+    if where == "pyproject.toml":
+        changed = settings.replace(start, f'{start}"{option}", ')
+        (folder / where).write_text(changed, encoding="utf-8")
+    else:
+        text = f"[pytest]\naddopts = --import-mode=importlib {option}\nmarkers = integration: x\n"
+        (folder / where).write_text(text, encoding="utf-8")
+    return ""
+
+
+PLACES = ["pyproject.toml", "pytest.ini", "PYTEST_ADDOPTS"]
+
+
+@pytest.mark.parametrize("where", PLACES)
+@pytest.mark.parametrize("option", ["--setup-plan", "--setup-only"])
+def test_a_real_report_of_tests_that_were_only_set_up_fails(
+    tmp_path: Path, option: str, where: str
+) -> None:
+    write(tmp_path, dict.fromkeys(FILES, MARKED))
+    assert check_a_real_report(tmp_path) == (0, "")
+    addopts = add_to_settings(tmp_path, where, option)
+    # pytest exits 0, or check_a_real_report would raise.
+    assert check_a_real_report(tmp_path, addopts=addopts) == (1, not_run(ALL, 0))
+
+
+def test_a_real_report_with_subtests_passes(tmp_path: Path) -> None:
+    subtests = (
+        f"{MARKED}def test_b(subtests):\n"
+        "    for number in range(3):\n"
+        "        with subtests.test(number=number): pass\n"
+    )
+    write(tmp_path, dict.fromkeys(FILES, MARKED) | {FILES[0]: subtests})
+    assert check_a_real_report(tmp_path) == (0, "")
+
+
+@pytest.mark.parametrize("where", PLACES)
+def test_the_workflows_options_make_pytest_refuse_trace(tmp_path: Path, where: str) -> None:
+    # With no input to read, --trace stops each test at its first line and reports it as passed.
+    # The report then looks like a real one, so the workflow turns the option's plugin off.
+    failing = MARKED.replace("pass", "assert False")
+    write(tmp_path, dict.fromkeys(FILES, failing))
+    addopts = add_to_settings(tmp_path, where, "--trace")
+    assert check_a_real_report(tmp_path, addopts=addopts) == (0, "")
+    (tmp_path / "junit.xml").unlink()
+    options = ["-p", "no:debugging", f"--junitxml={tmp_path / 'junit.xml'}"]
+    done = start_pytest(tmp_path, *options, addopts=addopts)
+    assert done.returncode == pytest.ExitCode.USAGE_ERROR
+    assert "unrecognized arguments: --trace" in done.stderr
+    assert run(tmp_path, None).stderr == UNREADABLE
 
 
 @pytest.mark.parametrize("inside", ["test_x.py", "Testx_test.py", "TestA/test_x.py"])

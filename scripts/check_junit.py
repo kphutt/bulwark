@@ -4,14 +4,15 @@
 
 pytest exits 0 when it runs no test: with `--collect-only` in its options, or when every test is
 skipped. It also exits 0 when a `-k`, a `--deselect` or a conftest.py hook drops most of the tests,
-and a dropped test is not in the report. This reads the report and exits 1 unless at least <minimum>
-tests passed, every file in EXPECTED_FILES has a passed test outside a class, and none failed,
-errored or was skipped. No test is skipped today, so a skip means a test that did not run: fix it or
-make this check allow it. The workflow sets the minimum, a little under the real count, so the loss
-of a few tests can still pass while each file keeps one. On success it prints one line with the
-counts and the minimum, for the job summary. It prints no test name and no test file's name, because
-the runner reads commands from a step's output. It gives a missing file's place in EXPECTED_FILES
-instead.
+and a dropped test is not in the report. With `--setup-plan` or `--setup-only` it runs no test body,
+yet the report lists every test, and none as failed. This reads the report and exits 1 unless at
+least <minimum> tests passed, every file in EXPECTED_FILES has a passed test outside a class, pytest
+counted a result for every test, and none failed, errored or was skipped. No test is skipped today,
+so a skip means a test that did not run: fix it or make this check allow it. The workflow sets the
+minimum, a little under the real count, so the loss of a few tests can still pass while each file
+keeps one. On success it prints one line with the counts and the minimum, for the job summary. It
+prints no test name and no test file's name, because the runner reads commands from a step's output.
+It gives a missing file's place in EXPECTED_FILES instead.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -49,8 +50,15 @@ EXPECTED_FILES = (
 )
 
 
-def read(report: str) -> tuple[list[str], int, int]:
-    """Return each passed test's classname, and the skipped and failed-or-errored test counts."""
+def read(report: str) -> tuple[list[str], int, int, int]:
+    """Return each passed test's classname, and three counts: skipped, failed or errored, results.
+
+    The count of results is the suite's `tests` attribute. pytest adds one to it for each
+    test it called that did not fail, and one for a failure, an error or a skip. A test that was
+    only set up adds none, but still gets a testcase that looks like a passed one. Each subtest adds
+    one too, so an honest run can have more results than tests, never fewer. With `--trace`, a test
+    adds one though its body never ran, so the workflow makes pytest refuse that option.
+    """
     root = ET.fromstring(report)  # noqa: S314
     passed = []
     skipped = failed = 0
@@ -61,7 +69,8 @@ def read(report: str) -> tuple[list[str], int, int]:
             skipped += 1
         else:
             passed.append(str(case.get("classname")))
-    return passed, skipped, failed
+    counted = sum(int(str(suite.get("tests"))) for suite in root.iter("testsuite"))
+    return passed, skipped, failed, counted
 
 
 def places_without_a_pass(passed: list[str]) -> list[int]:
@@ -86,7 +95,7 @@ def main(args: list[str]) -> int:
         return 1
     minimum = int(args[1])
     try:
-        names, skipped, failed = read(Path(args[0]).read_text(encoding="utf-8"))
+        names, skipped, failed, counted = read(Path(args[0]).read_text(encoding="utf-8"))
     except (OSError, ValueError, ET.ParseError):
         sys.stderr.write("The test report is missing or cannot be read.\n")
         return 1
@@ -94,6 +103,13 @@ def main(args: list[str]) -> int:
     if skipped or failed:
         sys.stderr.write(
             f"Not every test ran: {passed} passed, {skipped} skipped, {failed} failed.\n"
+        )
+        return 1
+    if counted < passed:
+        sys.stderr.write(
+            f"pytest did not run every test: the report lists {passed} tests as passed, but "
+            f"pytest counted {counted} results. An option such as --setup-plan does this. Look "
+            "for one in pytest's settings files and in PYTEST_ADDOPTS.\n"
         )
         return 1
     places = places_without_a_pass(names)

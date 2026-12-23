@@ -125,17 +125,20 @@ jobs:
       - name: Run the integration tests
         if: steps.docs.outputs.needed != 'false'
         # -ra prints why a test was skipped. The report lets the next step see that tests passed.
+        # `-p no:debugging` makes pytest refuse --trace, wherever it is set. With no input to
+        # read, that option stops each test at its first line and reports it as passed.
         run: >-
-          mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20
-          --junitxml="${RUNNER_TEMP}/integration-junit.xml"
+          mise exec -- uv run --frozen python -m pytest -m integration -p no:debugging -ra
+          --durations=20 --junitxml="${RUNNER_TEMP}/integration-junit.xml"
 
       # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
-      # a few, for example with -k. This fails unless the report shows at least 223 tests passed, at
-      # least one of them outside a class in every file the script lists, and none skipped or failed.
-      # It puts the counts in the job summary. The suite held 233 tests when 223 was chosen, on
-      # 2026-12-23. While 233 pass, the job stays green when up to 10 are lost and each file keeps
-      # one, and more as the suite grows. When more than 243 pass, raise the minimum to 10 under the
-      # count, here and in scripts/tests/test_integration_needed.py.
+      # a few, for example with -k. With --setup-plan it lists every test as passed and runs none.
+      # This fails unless the report shows at least 223 tests passed, at least one of them outside a
+      # class in every file the script lists, a result counted for every test, and none skipped or
+      # failed. It puts the counts in the job summary. The suite held 233 tests when 223 was chosen,
+      # on 2026-12-23. While 233 pass, the job stays green when up to 10 are lost and each file
+      # keeps one, and more as the suite grows. When more than 243 pass, raise the minimum to 10
+      # under the count, here and in scripts/tests/test_integration_needed.py.
       #
       # Code in the pull request runs in this same job and can still fake the report. So read every
       # change to any code or configuration the job runs, such as scripts/check_junit.py, a test or
