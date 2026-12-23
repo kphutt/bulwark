@@ -1,8 +1,10 @@
 name: verify
 
 # Runs the hooks in .pre-commit-config.yaml, so the local and cloud checks cannot drift apart. Add
-# or change a check in that file only. The push-stage hooks run on a contributor's machine too. The
-# manual-stage hooks are the tests, and only this workflow runs them every time.
+# or change a push-stage check in that file only. The push-stage hooks run on a contributor's
+# machine too. The manual-stage hooks are the tests, and only this workflow runs them every time.
+# Each job names them one by one, because pre-commit passes when no hook is at the stage it is
+# asked for, but fails when a hook it is given by name is missing. Add a new test hook to both jobs.
 on:
   push:
     branches: [main]
@@ -40,8 +42,14 @@ jobs:
       - name: Run the push-stage hooks on every file
         run: pre-commit run --all-files --hook-stage pre-push --show-diff-on-failure
 
-      - name: Run the tests (the manual-stage hooks)
-        run: pre-commit run --all-files --hook-stage manual --show-diff-on-failure
+      - name: Run the unit tests
+        run: pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the core's tests alone
+        run: pre-commit run pytest-core-alone --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the backlog check's tests
+        run: pre-commit run backlog-check-tests --all-files --hook-stage manual --show-diff-on-failure
 
   # The tests again on Windows, where file locks, paths and line endings behave differently.
   windows:
@@ -60,8 +68,14 @@ jobs:
       - name: Install pre-commit (wheels only)
         run: python -m pip install --only-binary ":all:" pre-commit==4.7.0
 
-      - name: Run the tests (the manual-stage hooks)
-        run: pre-commit run --all-files --hook-stage manual --show-diff-on-failure
+      - name: Run the unit tests
+        run: pre-commit run pytest --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the core's tests alone
+        run: pre-commit run pytest-core-alone --all-files --hook-stage manual --show-diff-on-failure
+
+      - name: Run the backlog check's tests
+        run: pre-commit run backlog-check-tests --all-files --hook-stage manual --show-diff-on-failure
 
   # The one required check on main. It always runs and passes only when both jobs above passed.
   # Without `always()` a failed job would skip this one, and GitHub counts a skipped required check
