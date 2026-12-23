@@ -32,7 +32,7 @@ final class Methods implements Bridge.Handler {
         return switch (call.method()) {
             case "reset" -> Reset.run(clock, call.params());
             case "hello" -> hello(call.params());
-            case "step" -> clock.step(stepTicks(call.params()));
+            case "step" -> step(call.params());
             case "observe" -> observe(call.params());
             case "place" -> construction.place(call.params());
             case "remove" -> construction.remove(call.params());
@@ -64,17 +64,22 @@ final class Methods implements Bridge.Handler {
         }
     }
 
+    /** The params step takes, all of them required. */
+    private static final String[] STEP_PARAMS = {"ticks", "episode"};
+
+    /**
+     * Run a step: the params first, then that a map is loaded, then that its episode is the one
+     * sent, as place, remove and rotate check them. A refused step runs no tick.
+     */
+    private Object step(Map<String, Object> params) throws CallError {
+        Construction.checkParams("step", params, STEP_PARAMS);
+        int ticks = stepTicks(params);
+        int episode = Episode.param(params);
+        return clock.step(ticks, episode);
+    }
+
     /** The step's {@code ticks} param: an integer from 1 to {@link Clock#MAX_STEP_TICKS}. */
     static int stepTicks(Map<String, Object> params) throws CallError {
-        if (params == null || !params.containsKey("ticks")) {
-            throw new CallError(Protocol.INVALID_PARAMS, "step needs a ticks param.");
-        }
-        for (String name : params.keySet()) {
-            if (!name.equals("ticks")) {
-                throw new CallError(Protocol.INVALID_PARAMS,
-                        "step has an unknown param \"" + Protocol.echo(name) + "\".");
-            }
-        }
         if (!(params.get("ticks") instanceof Json.Num number) || !number.isIntegerLiteral()) {
             throw new CallError(Protocol.INVALID_PARAMS, "ticks must be an integer.");
         }

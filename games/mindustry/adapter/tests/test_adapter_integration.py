@@ -109,9 +109,26 @@ def test_a_step_after_the_map_changed_reports_ended(
     change_maps_between_calls(mindustry_server, mindustry)
     bridge.record.clear()
     assert mindustry.step(1) == StepResult(ended=True)
-    # The step ran on the new map with no error and no game over. Only its tick, back near 0,
-    # showed the change.
-    assert bridge.record == [("step", None)]
+    # The plugin refused the step for the old episode.
+    assert bridge.record == [("step", client.MAP_ENDED)]
+
+
+def test_a_step_after_another_connection_loaded_a_map_past_the_tick_runs_no_tick(
+    mindustry_server: RunningServer, episode: tuple[MindustryAdapter, RecordingBridge]
+) -> None:
+    mindustry, bridge = episode
+    assert mindustry.step(50) == StepResult(ended=False)
+    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+        other.reset(MAP, 1)
+        # The new map is past the tick the adapter's episode is at, so no tick check can tell.
+        new_tick = other.step(200).tick
+        assert new_tick > 50
+        bridge.record.clear()
+        assert mindustry.step(30) == StepResult(ended=True)
+        # One call, refused for the old episode, and the new map did not move.
+        assert bridge.record == [("step", client.MAP_ENDED)]
+        assert other.observe().tick == new_tick
+    assert mindustry.step(1) == StepResult(ended=True)
 
 
 def test_observe_after_the_map_changed_raises(

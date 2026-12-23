@@ -117,13 +117,14 @@ def test_step_sends_the_ticks_and_returns_the_tick(
     pair: tuple[BridgeClient, socket.socket],
 ) -> None:
     bridge, plugin = pair
+    bridge.episode = 1
     send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(240)})
     assert bridge.step(120) == client.StepReply(tick=240, game_over=False, winner=None)
     assert read_request(plugin) == {
         "jsonrpc": "2.0",
         "id": 0,
         "method": "step",
-        "params": {"ticks": 120},
+        "params": {"ticks": 120, "episode": 1},
     }
 
 
@@ -134,6 +135,7 @@ def step_result(tick: int, game_over: bool = False, winner: str | None = None) -
 
 def test_step_accepts_tick_zero(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
+    bridge.episode = 1
     send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(0)})
     assert bridge.step(1).tick == 0
 
@@ -142,6 +144,7 @@ def test_step_returns_a_game_over_and_its_winner(
     pair: tuple[BridgeClient, socket.socket],
 ) -> None:
     bridge, plugin = pair
+    bridge.episode = 1
     send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(130, True, "crux")})
     assert bridge.step(600) == client.StepReply(tick=130, game_over=True, winner="crux")
 
@@ -176,13 +179,36 @@ def test_step_refuses_a_bad_result(
     pair: tuple[BridgeClient, socket.socket], result: object
 ) -> None:
     bridge, plugin = pair
+    bridge.episode = 1
     send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": result})
     with pytest.raises(envelope.ProtocolError, match="step result"):
         bridge.step(1)
 
 
+def test_step_sends_an_explicit_episode_over_the_last_one_read(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    bridge.episode = 1
+    send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "result": step_result(5)})
+    bridge.step(5, episode=7)
+    assert read_request(plugin)["params"] == {"ticks": 5, "episode": 7}
+
+
+def test_step_with_no_episode_read_raises_before_sending(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    with pytest.raises(ValueError, match="give an episode"):
+        bridge.step(5)
+    plugin.settimeout(0.2)
+    with pytest.raises(TimeoutError):
+        plugin.recv(1)
+
+
 def test_step_raises_remote_error_on_a_refusal(pair: tuple[BridgeClient, socket.socket]) -> None:
     bridge, plugin = pair
+    bridge.episode = 1
     error = {"code": -32602, "message": "ticks must be at least 1, got 0."}
     send_reply(plugin, {"jsonrpc": "2.0", "id": 0, "error": error})
     with pytest.raises(client.RemoteError, match="at least 1") as caught:

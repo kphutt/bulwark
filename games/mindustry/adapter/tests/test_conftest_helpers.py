@@ -51,6 +51,10 @@ class _BridgeThatAnswers:
 
     def __init__(self, codes: list[int]) -> None:
         self.codes = list(codes)
+        self.observed = 0
+
+    def observe(self) -> None:
+        self.observed += 1
 
     def step(self, ticks: int) -> client.StepReply:
         if self.codes:
@@ -62,6 +66,8 @@ def test_wait_for_a_step_waits_through_no_game_and_a_map_that_ends_under_it() ->
     bridge = _BridgeThatAnswers([client.NO_GAME, client.MAP_ENDED, client.NO_GAME])
     assert wait_for_a_step(bridge, 5) == 1  # type: ignore[arg-type]
     assert bridge.codes == []
+    # It reads the new map's episode once, after the one map-ended error.
+    assert bridge.observed == 1
 
 
 def test_wait_for_a_step_does_not_hide_another_error() -> None:

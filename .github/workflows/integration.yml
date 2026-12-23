@@ -138,13 +138,13 @@ jobs:
 
       # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
       # a few, for example with -k. With --setup-plan it lists every test as passed and runs none.
-      # This fails unless the report shows at least 223 tests passed, at least one of them outside a
+      # This fails unless the report shows at least 238 tests passed, at least one of them outside a
       # class in every file the script lists, at least as many results as tests, no two passed tests
       # with the same class name and test name, and none skipped or failed. Each subtest adds a
       # result, so extra ones can make up for a test with no result. It puts the counts in the job
-      # summary. The suite held 233 tests when 223 was chosen, on
-      # 2026-12-23. While 233 pass, the job stays green when up to 10 are lost and each file keeps
-      # one, and more as the suite grows. When more than 243 pass, raise the minimum to 10 under the
+      # summary. The suite held 248 tests when 238 was chosen, on
+      # 2026-12-23. While 248 pass, the job stays green when up to 10 are lost and each file keeps
+      # one, and more as the suite grows. When more than 258 pass, raise the minimum to 10 under the
       # count, here and in scripts/tests/test_integration_needed.py.
       #
       # Code in the pull request runs in this same job and can still fake the report. So read every
@@ -154,4 +154,4 @@ jobs:
       # Gradle files.
       - name: Check that the tests ran
         if: steps.docs.outputs.needed != 'false'
-        run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 223 >> "${GITHUB_STEP_SUMMARY}"
+        run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 238 >> "${GITHUB_STEP_SUMMARY}"
