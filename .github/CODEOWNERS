@@ -1,4 +1,4 @@
-# Who owns each surface. This file records ownership and names the gate paths. It is not a merge
+# Who owns each surface. This file records ownership. It is not a merge
 # gate by itself, since a sole owner cannot approve their own pull request. Branch protection
 # requires a pull request and the strict `verify` check; code-owner review is off. A required path
 # guard for the paths below is backlog item BW-2.
