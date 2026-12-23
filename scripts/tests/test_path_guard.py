@@ -32,6 +32,25 @@ GATE_FILES = (
     "scripts/integration_needed.py",
     "scripts/path_guard.py",
 )
+# Written out for the same reason. Each counts in every folder.
+PYTEST_FILES = (
+    "conftest.py",
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+)
+ROOT_PYPROJECT = """\
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+addopts = ["--strict-markers"]
+"""
+# A workspace member's file, with no [tool] table.
+CORE_PYPROJECT = '[project]\nname = "bulwark-core"\n'
 CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -222,6 +241,9 @@ def template(tmp_path_factory: pytest.TempPathFactory) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"the text of {name}\n" * 5, encoding="utf-8")
     shutil.copy(SCRIPT, repo / "scripts" / "path_guard.py")
+    (repo / "pyproject.toml").write_text(ROOT_PYPROJECT, encoding="utf-8")
+    (repo / "core").mkdir()
+    (repo / "core/pyproject.toml").write_text(CORE_PYPROJECT, encoding="utf-8")
     git(repo, "add", "--all")
     git(repo, "commit", "--quiet", "--message=base")
     return repo
@@ -290,6 +312,116 @@ def test_each_gate_path_needs_the_lines(base: Path, run_guard: Guard, name: str)
         "Put a blank line above each line, and both above any HTML, HTML comment or code fence.\n"
         "AGENTS.md, under Checks, shows both lines. Editing the body runs this check again.\n"
     )
+
+
+def listed(done: subprocess.CompletedProcess[str]) -> list[str]:
+    """The changed gate paths that the script printed."""
+    start = "path guard: this pull request changes gate paths:\n"
+    assert done.stdout.startswith(start)
+    listing = done.stdout.removeprefix(start).split("path guard: ")[0]
+    return [line.strip(" '") for line in listing.splitlines()]
+
+
+@pytest.mark.parametrize("action", ["add", "change", "delete"])
+def test_a_pytest_file_in_any_folder_needs_the_lines(
+    base: Path, run_guard: Guard, action: str
+) -> None:
+    names = [folder + name for folder in ("", "core/tests/") for name in PYTEST_FILES]
+
+    def write(text: str) -> None:
+        (base / "core/tests").mkdir(exist_ok=True)
+        for name in names:
+            (base / name).write_text(text, encoding="utf-8")
+
+    def change() -> None:
+        if action == "delete":
+            for name in names:
+                (base / name).unlink()
+        else:
+            write("new")
+
+    if action != "add":
+        write("old")
+        git(base, "add", "--all")
+        git(base, "commit", "--quiet", "--message=pytest files")
+    done = run_guard(change)
+    assert done.returncode == 1
+    assert sorted(listed(done)) == sorted(names)
+
+
+@pytest.mark.parametrize("name", ["Conftest.py", "core/tests/CONFTEST.PY", "a/b/c/PyTest.ini"])
+def test_a_pytest_file_counts_in_any_case(name: str) -> None:
+    # Windows opens Conftest.py when pytest asks for conftest.py, and CI runs the tests there too.
+    assert guard.is_gate_path(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "conftest.py/notes.md",
+        "core/tests/test_conftest.py",
+        "core/tests/conftest.pyi",
+        "docs/pytest.ini.md",
+        "pyproject.toml",
+        "scripts/pytest.py",
+        "setup.cfg.txt",
+    ],
+)
+def test_a_name_that_is_only_close_to_a_pytest_file_does_not_count(name: str) -> None:
+    assert not guard.is_gate_path(name)
+
+
+# pyproject.toml counts only when its pytest settings change.
+
+PYTEST_TABLE = '\n[tool.pytest.ini_options]\naddopts = ["--collect-only"]\n'
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("pyproject.toml", ROOT_PYPROJECT.replace("--strict-markers", "--collect-only")),
+        ("pyproject.toml", ROOT_PYPROJECT + 'testpaths = ["core/tests"]\n'),
+        ("pyproject.toml", ROOT_PYPROJECT.split("[tool.pytest")[0]),
+        ("pyproject.toml", None),
+        ("core/pyproject.toml", CORE_PYPROJECT + PYTEST_TABLE),
+        # The newer of the two tables that pytest reads.
+        ("core/pyproject.toml", CORE_PYPROJECT + '\n[tool.pytest]\naddopts = ["--co"]\n'),
+        ("core/tests/pyproject.toml", PYTEST_TABLE),
+        ("core/tests/PyProject.toml", PYTEST_TABLE),
+        # A folder that git could take for an option.
+        ("-x/pyproject.toml", PYTEST_TABLE),
+        # Not TOML, and not UTF-8, so the settings can't be compared.
+        ("core/pyproject.toml", "not toml"),
+        ("core/pyproject.toml", "# \udcff"),
+    ],
+)
+def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
+    base: Path, run_guard: Guard, name: str, text: str | None
+) -> None:
+    def change() -> None:
+        (base / name).parent.mkdir(exist_ok=True)
+        if text is None:
+            (base / name).unlink()
+        else:
+            (base / name).write_text(text, encoding="utf-8", errors="surrogateescape")
+
+    done = run_guard(change)
+    assert done.returncode == 1
+    assert listed(done) == [name]
+
+
+def test_a_pyproject_file_with_the_same_pytest_settings_needs_no_lines(
+    base: Path, run_guard: Guard
+) -> None:
+    def change() -> None:
+        bumped = ROOT_PYPROJECT.replace("9.2.0", "9.2.1") + "\n[tool.ruff]\nline-length = 90\n"
+        (base / "pyproject.toml").write_text(bumped, encoding="utf-8")
+        (base / "core/pyproject.toml").write_text(CORE_PYPROJECT + "# new\n", encoding="utf-8")
+        (base / "games").mkdir()
+        (base / "games/pyproject.toml").write_text(CORE_PYPROJECT, encoding="utf-8")
+
+    done = run_guard(change)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
 
 
 def test_a_gate_path_with_both_lines_passes(base: Path, run_guard: Guard) -> None:
@@ -494,9 +626,13 @@ def test_the_step_fails_when_main_has_no_script(base: Path, run_guard: Guard) ->
     assert done.stdout == ""
 
 
-def test_agents_md_names_every_gate_path_in_its_third_point() -> None:
+def test_agents_md_names_every_gate_path_in_both_places() -> None:
     text = (REPO / "AGENTS.md").read_text(encoding="utf-8")
-    start = text.index("3. **Gate paths need a security review.**")
-    point = text[start : text.index("\n4. ", start)]
-    for gate in guard.GATE_PATHS:
-        assert f"`{gate}`" in point or f"`{gate}/`" in point
+    for heading, end in (
+        ("3. **Gate paths need a security review.**", "\n4. "),
+        ("### Pull requests that touch a gate path", "```text"),
+    ):
+        start = text.index(heading)
+        part = text[start : text.index(end, start)]
+        for gate in (*guard.GATE_PATHS, *guard.PYTEST_FILES, "pyproject.toml"):
+            assert f"`{gate}`" in part or f"`{gate}/`" in part

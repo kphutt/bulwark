@@ -20,9 +20,11 @@ anything it cannot read. It does not judge the review or the word chosen. Whoeve
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 
 # The gate paths under "Who merges a pull request" in AGENTS.md. Keep that list the same as this
 # one. Gitleaks skips the findings .gitleaksignore lists, integration_needed.py can skip the
@@ -36,6 +38,19 @@ GATE_PATHS = (
     "scripts/check_junit.py",
     "scripts/integration_needed.py",
     "scripts/path_guard.py",
+)
+
+# Files that can change which tests pytest runs, or what it reports. Each counts in every folder,
+# because the folder pytest starts its search in depends on the command. pyproject.toml counts too,
+# but only when its pytest settings change.
+PYTEST_FILES = (
+    "conftest.py",
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
 )
 
 REVIEW = "Security review: "
@@ -72,8 +87,32 @@ def changed_paths(head: str) -> list[str]:
     return [name.decode("utf-8", "surrogateescape") for name in names.split(b"\0") if name]
 
 
+def file_name(path: str) -> str:
+    # In lower case, because Windows opens Conftest.py when pytest asks for conftest.py.
+    return posixpath.basename(path).lower()
+
+
 def is_gate_path(path: str) -> bool:
+    if file_name(path) in PYTEST_FILES:
+        return True
     return any(path == gate or path.startswith(f"{gate}/") for gate in GATE_PATHS)
+
+
+def pytest_settings(commit: str, path: str) -> object:
+    """The pytest settings in the pyproject.toml file at `path`, or None if it has none."""
+    if not git("ls-tree", commit, "--", path):
+        return None  # The commit has no such file.
+    text = git("cat-file", "blob", f"{commit}:{path}").decode()
+    return tomllib.loads(text).get("tool", {}).get("pytest")
+
+
+def changes_pytest_settings(path: str) -> bool:
+    if file_name(path) != "pyproject.toml":
+        return False
+    try:
+        return pytest_settings("HEAD^1", path) != pytest_settings("HEAD", path)
+    except ValueError:  # Not TOML, or not UTF-8. Nobody can tell what changed, so it counts.
+        return True
 
 
 def marked_lines(body: str) -> list[tuple[str, bool]]:
@@ -114,7 +153,8 @@ def problems(body: str) -> list[str]:
 def main() -> int:
     try:
         body = os.environ["PR_BODY"]
-        gates = [path for path in changed_paths(os.environ["PR_HEAD_SHA"]) if is_gate_path(path)]
+        changed = changed_paths(os.environ["PR_HEAD_SHA"])
+        gates = [path for path in changed if is_gate_path(path) or changes_pytest_settings(path)]
     except KeyError as error:
         print(f"path guard: the environment variable {error} is not set")
         return 1
