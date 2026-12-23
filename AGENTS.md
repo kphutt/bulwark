@@ -19,7 +19,7 @@ This guide explains how people and coding agents set up, check and change this r
 | `docs/decisions/` | Decision records, one per file, never edited after they are accepted |
 | `scripts/` | Helper scripts the checks run |
 | `pyproject.toml`, `uv.lock` | The uv workspace root and its one lock file, laid out as [decision 0003](docs/decisions/0003-a-uv-workspace-with-one-member-per-license-folder.md) sets |
-| `ROADMAP.md` | The large pieces of work, in order |
+| `ROADMAP.md` | What works today, and what comes next |
 | `bulwark-backlog.md` | Open work, as tables by status. The next step is the top row of "In progress", else of "Ready to build" |
 | `bulwark-archive.md` | Closed work, newest first |
 | `bulwark-notes.md` | Facts git can't show |
@@ -134,7 +134,7 @@ Run these from a clean checkout of `main`, on a branch named for the pass.
 
 ## Docs
 
-- [ROADMAP.md](ROADMAP.md) lists the large pieces of work, in order.
+- [ROADMAP.md](ROADMAP.md) lists what works today and what comes next.
 - [bulwark-backlog.md](bulwark-backlog.md) lists open work. The next step is the top row of "In progress", else of "Ready to build". Closed work is in [bulwark-archive.md](bulwark-archive.md), and facts git can't show are in [bulwark-notes.md](bulwark-notes.md).
 - [docs/decisions/](docs/decisions/) holds one record per settled decision.
 
