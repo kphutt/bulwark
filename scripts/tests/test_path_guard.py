@@ -109,9 +109,17 @@ def test_a_line_inside_a_link_or_image_on_the_line_above_does_not_count(
     ]
 
 
-def test_a_line_right_under_the_other_does_not_count() -> None:
-    assert guard.problems(f"{REVIEW}\n{VERDICT}") == [
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_a_line_right_under_the_other_does_not_count(end: str) -> None:
+    # A body edited on GitHub's web page has \r\n line ends. One must not read as a blank line.
+    assert guard.problems(f"{REVIEW}{end}{VERDICT}") == [
         "needs one line that starts `Gate paths: `, found 0"
+    ]
+
+
+def test_a_line_right_under_a_one_letter_line_does_not_count() -> None:
+    assert guard.problems(f"X\n{REVIEW}\n\n{VERDICT}") == [
+        "needs one line that starts `Security review: `, found 0"
     ]
 
 
@@ -369,6 +377,12 @@ def test_a_folder_with_no_repo_fails(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert guard.main() == 1
     assert "cannot list the changed files" in capsys.readouterr().out
+
+
+def test_a_git_command_that_fails_is_an_error_and_not_an_empty_list() -> None:
+    # An empty list of changed files would read as "no gate path changed", which passes.
+    with pytest.raises(subprocess.CalledProcessError):
+        guard.git("diff-tree", "no-such-commit", "HEAD")
 
 
 def test_no_git_fails(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
