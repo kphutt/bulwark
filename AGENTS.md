@@ -95,6 +95,7 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
 
 - anything in `.github/`, or the files `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`
 - a pytest file in any folder: `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` or `setup.cfg`
+- `.gitattributes` in any folder, because it can make the file that pytest reads differ from the one git stores
 - the pytest settings, `[tool.pytest]` and the tables under it, in any `pyproject.toml`. Other changes to that file, such as a new dependency version, do not count.
 
 Such a pull request fails the check unless its body has these two lines:
@@ -179,7 +180,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
    ```
 
    On Linux or macOS, pass `--python .venv/bin/python`. The command mutates only the lines the branch changed since `origin/main`, runs the member's tests in bulwark's own environment on each mutant, prints `<n> killed, <m> not killed`, and exits 0 only when every mutant was killed. The record cites that line for each file and the head SHA it ran on. A file in a folder with no `__init__.py`, a namespace package, fails the command's clean run, so it cannot get the proof this way yet.
-3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`. It also applies, in any folder, to the pytest files `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`, and to a change to the pytest settings in a `pyproject.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
+3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`. It also applies, in any folder, to the pytest files `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini` and `setup.cfg`, to `.gitattributes`, and to a change to the pytest settings in a `pyproject.toml`. A pull request that touches them also needs a separate security review with no high or medium findings. Its body carries one line saying whether the change strengthens, is neutral to, or weakens the checks, and what changes.
 4. **A weakening change needs its reason on record.** The agent may merge a change that weakens, removes, skips or narrows a check, or that changes this section or another merge or review rule, when all of these hold:
    - The pull request's body says what gets weaker.
    - The body gives the reason with its evidence, as a dated Decision line, or as a Dial line that names the signal that would move it. A choice put off for later does not merge.

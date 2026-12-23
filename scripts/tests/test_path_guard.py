@@ -33,7 +33,7 @@ GATE_FILES = (
     "scripts/path_guard.py",
 )
 # Written out for the same reason. Each counts in every folder.
-PYTEST_FILES = (
+GATE_NAMES = (
     "conftest.py",
     "pytest.toml",
     ".pytest.toml",
@@ -41,6 +41,7 @@ PYTEST_FILES = (
     ".pytest.ini",
     "tox.ini",
     "setup.cfg",
+    ".gitattributes",
 )
 ROOT_PYPROJECT = """\
 [dependency-groups]
@@ -323,10 +324,10 @@ def listed(done: subprocess.CompletedProcess[str]) -> list[str]:
 
 
 @pytest.mark.parametrize("action", ["add", "change", "delete"])
-def test_a_pytest_file_in_any_folder_needs_the_lines(
+def test_a_gate_name_in_any_folder_needs_the_lines(
     base: Path, run_guard: Guard, action: str
 ) -> None:
-    names = [folder + name for folder in ("", "core/tests/") for name in PYTEST_FILES]
+    names = [folder + name for folder in ("", "core/tests/") for name in GATE_NAMES]
 
     def write(text: str) -> None:
         (base / "core/tests").mkdir(exist_ok=True)
@@ -343,14 +344,14 @@ def test_a_pytest_file_in_any_folder_needs_the_lines(
     if action != "add":
         write("old")
         git(base, "add", "--all")
-        git(base, "commit", "--quiet", "--message=pytest files")
+        git(base, "commit", "--quiet", "--message=gate names")
     done = run_guard(change)
     assert done.returncode == 1
     assert sorted(listed(done)) == sorted(names)
 
 
-@pytest.mark.parametrize("name", ["Conftest.py", "core/tests/CONFTEST.PY", "a/b/c/PyTest.ini"])
-def test_a_pytest_file_counts_in_any_case(name: str) -> None:
+@pytest.mark.parametrize("name", ["Conftest.py", "core/tests/CONFTEST.PY", "a/.GitAttributes"])
+def test_a_gate_name_counts_in_any_case(name: str) -> None:
     # Windows opens Conftest.py when pytest asks for conftest.py, and CI runs the tests there too.
     assert guard.is_gate_path(name)
 
@@ -367,7 +368,7 @@ def test_a_pytest_file_counts_in_any_case(name: str) -> None:
         "setup.cfg.txt",
     ],
 )
-def test_a_name_that_is_only_close_to_a_pytest_file_does_not_count(name: str) -> None:
+def test_a_name_that_is_only_close_does_not_count(name: str) -> None:
     assert not guard.is_gate_path(name)
 
 
@@ -393,6 +394,9 @@ PYTEST_TABLE = '\n[tool.pytest.ini_options]\naddopts = ["--collect-only"]\n'
         # Not TOML, and not UTF-8, so the settings can't be compared.
         ("core/pyproject.toml", "not toml"),
         ("core/pyproject.toml", "# \udcff"),
+        # TOML that has no table to compare, or that is too deep to read.
+        ("core/pyproject.toml", 'tool = "x"\n'),
+        ("core/pyproject.toml", "x = " + "[" * 50_000 + "]" * 50_000),
     ],
 )
 def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
@@ -421,6 +425,59 @@ def test_a_pyproject_file_with_the_same_pytest_settings_needs_no_lines(
         (base / "games/pyproject.toml").write_text(CORE_PYPROJECT, encoding="utf-8")
 
     done = run_guard(change)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+def to_index(repo: Path, mode: str, text: str, path: str) -> None:
+    """Stage `text` at `path` with no file on disk, so links and odd names work on Windows too."""
+    (repo / ".git/blob").write_text(text, encoding="utf-8", newline="\n")
+    blob = git(repo, "hash-object", "-w", ".git/blob")
+    entry = f"{mode},{blob},{path}"
+    git(repo, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", entry)
+
+
+@pytest.mark.parametrize(
+    ("mode", "text", "path"),
+    [
+        # Links. Git stores the target's name, and these two names are TOML with no settings.
+        ("120000", "#x.toml", "core/pyproject.toml"),
+        ("120000", "a=1", "docs/pyproject.toml"),
+        # A git pathspec, if it is not taken as a plain name.
+        ("100644", PYTEST_TABLE, ":(top)x/pyproject.toml"),
+        ("100644", PYTEST_TABLE, ":!x/pyproject.toml"),
+    ],
+)
+def test_a_link_or_an_odd_name_cannot_hide_pytest_settings(
+    base: Path, run_guard: Guard, mode: str, text: str, path: str
+) -> None:
+    done = run_guard(lambda: to_index(base, mode, text, path), stage=False)
+    assert done.returncode == 1
+    assert listed(done) == [path]
+
+
+def test_a_submodule_named_pyproject_toml_counts(base: Path, run_guard: Guard) -> None:
+    commit = git(base, "rev-parse", "HEAD")
+    entry = f"160000,{commit},docs/pyproject.toml"
+    done = run_guard(
+        lambda: git(base, "update-index", "--add", "--cacheinfo", entry), stage=False, PR_BODY=GOOD
+    )
+    assert done.returncode == 0
+    assert "  'docs/pyproject.toml'\npath guard: the body has both lines\n" in done.stdout
+
+
+def test_a_link_that_becomes_a_file_counts(base: Path, run_guard: Guard) -> None:
+    to_index(base, "120000", "#x.toml", "core/pyproject.toml")
+    git(base, "commit", "--quiet", "--message=link")
+    done = run_guard(
+        lambda: to_index(base, "100644", CORE_PYPROJECT, "core/pyproject.toml"), stage=False
+    )
+    assert listed(done) == ["core/pyproject.toml"]
+
+
+def test_an_executable_pyproject_file_is_still_read(base: Path, run_guard: Guard) -> None:
+    done = run_guard(
+        lambda: to_index(base, "100755", ROOT_PYPROJECT, "pyproject.toml"), stage=False
+    )
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
 
 
@@ -472,7 +529,7 @@ def test_a_gate_path_is_found_among_thousands_of_files(base: Path, run_guard: Gu
 def test_a_file_name_cannot_start_a_line_in_the_log(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    names = b".github/a\n::error::b\0.github/\xff\0"
+    names = b".github/a\n::error::b\0.github/\xff\0.github/##[error]c\0"
     replies = iter([b"merge base head\n", names])
     monkeypatch.setattr(guard, "git", lambda *args: next(replies))
     monkeypatch.setenv("PR_BODY", GOOD)
@@ -480,6 +537,9 @@ def test_a_file_name_cannot_start_a_line_in_the_log(
     assert guard.main() == 0
     out = capsys.readouterr().out
     assert "  '.github/a\\n::error::b'\n  '.github/\\udcff'\n" in out
+    # The runner also takes commands in this older form, and not only at the start of a line.
+    assert "  '.github/# #[error]c'\n" in out
+    assert "##[" not in out
 
 
 # Anything the script cannot read fails the check, even when no gate path changed.
@@ -634,5 +694,5 @@ def test_agents_md_names_every_gate_path_in_both_places() -> None:
     ):
         start = text.index(heading)
         part = text[start : text.index(end, start)]
-        for gate in (*guard.GATE_PATHS, *guard.PYTEST_FILES, "pyproject.toml"):
+        for gate in (*guard.GATE_PATHS, *guard.GATE_NAMES, "pyproject.toml"):
             assert f"`{gate}`" in part or f"`{gate}/`" in part
