@@ -2,6 +2,7 @@ package bulwark.mindustry;
 
 import arc.math.Mathf;
 import arc.math.Rand;
+import arc.struct.IntFloatMap;
 import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.pooling.Pool;
@@ -23,6 +24,7 @@ import mindustry.gen.Groups;
 import mindustry.logic.GlobalVars;
 import mindustry.maps.MapException;
 import mindustry.world.blocks.ConstructBlock;
+import mindustry.world.blocks.defense.RegenProjector;
 
 /**
  * The {@code reset} message: load a map by name, seed every random source the plugin can reach,
@@ -207,6 +209,8 @@ final class Reset {
         private final Field physicsRand;
         /** {@code PhysicsProcess.pendingAdds}: new units' bodies, waiting for the next tick. */
         private final Field physicsPending;
+        /** {@code RegenProjector.mendMap}: heals by tile, waiting for the next tick. */
+        private final Field pendingHeals;
         /**
          * {@code ConstructBlock.lastPlayed}: the wall-clock time of the last build sound. It
          * decides whether a finished build draws from {@code Mathf.rand}. See {@link #beforeLoad}.
@@ -225,6 +229,10 @@ final class Reset {
             physicsPending = open(PhysicsProcess.class, "pendingAdds");
             if (physicsPending.getType() != Seq.class) {
                 throw new NoSuchFieldException("PhysicsProcess.pendingAdds is not a Seq");
+            }
+            pendingHeals = open(RegenProjector.class, "mendMap");
+            if (pendingHeals.getType() != IntFloatMap.class) {
+                throw new NoSuchFieldException("RegenProjector.mendMap is not an IntFloatMap");
             }
             buildSoundTime = open(ConstructBlock.class, "lastPlayed");
             freeQueue = open(Groups.class, "freeQueue");
@@ -259,6 +267,11 @@ final class Reset {
                 // the old map's last physics step, such as the builder or a wave's units, would
                 // leave its body here, and that body would push the new map's units.
                 ((Seq<?>) physicsPending.get(Vars.unitPhysics)).clear();
+                // All regen projectors share this map. The first one to update in a tick gives out
+                // the heals in it and empties it, and the others then write down theirs for the
+                // next tick. With two or more, the old map's last heals would go to the buildings
+                // on the same tiles of the new map.
+                ((IntFloatMap) pendingHeals.get(null)).clear();
                 // Entity ids feed Mathf.randomSeed and the air units' drift, so they start again at 0.
                 entityId.setInt(null, 0);
                 lightningSeed.setInt(null, 0);
