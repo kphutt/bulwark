@@ -32,7 +32,7 @@ The tests, the pass rule and the ranking were written down on 2026-12-22, before
 3. A sandbox layout with belts, routers, larger blocks, liquids and power is built, partly removed, rebuilt, given to another team and given back. This is played 5 times on one server and 3 on another. Each building's neighbours, each power graph's order, the stored power and what each building holds must be the same in all 8 plays. Which buildings are neighbours must match main's first play.
 4. Speed, for information only.
 
-An option passes if it passes tests 1, 2 and 3 in full. Of those that pass, the one that depends least on private code wins, with what Java allows weighed first. The ranking was B, then D, then C, then A. B uses only public calls. D uses four private fields of the game and its library. C uses no private field, but the flag is experimental, the JVM's own source calls it "(Unstable)", and only a server that our launcher starts has it. A uses two private fields and calls that Java plans to remove.
+An option passes if it passes tests 1, 2 and 3 in full. Of those that pass, the one that depends least on private code wins, with what Java allows weighed first. The ranking was B, then D, then C, then A. B uses only public calls. D uses four fields of the game and its library, three of them private. C uses no private field, but the flag is experimental, the JVM's own source calls it "(Unstable)", and only a server that our launcher starts has it. A uses two fields, one of them private, and calls that Java plans to remove.
 
 The first try at test 3 crashed for every option, main included, because the test script sent a `place` before it had read an observation. The script was corrected and test 3 run again for main and the options that had passed test 1. B and C with value 3 had already failed test 1, so they were not run again.
 
@@ -70,7 +70,7 @@ All of this ran on Mindustry v160.8 with Eclipse Temurin JDK 17.0.21+9, on one W
 ## Consequences
 
 - The plugin changes the order in which Mindustry handles neighbouring buildings. The sets hold the same buildings, so no rule changes, but a run with drills and belts can differ from one recorded before.
-- D still depends on private code: two fields of Mindustry and two of Arc. A new version of either can break it. A reset then says why, and the plugin needs a new fix.
+- D still depends on the game's internals: two fields of Mindustry and two of Arc, three of them private. A new version of either can break it. A reset then says why, and the plugin needs a new fix.
 - A longer run of 8 waves, recorded on three fresh servers, matched all 6 of its replays. Recorded after a game that was reset before its next tick, it matched 0 of 6. That has another cause, a list of waiting physics bodies that no reset clears, and this decision does not fix it. The [bridge doc](../design/mindustry-bridge.md#a-fourth-finding-the-order-of-a-buildings-neighbours) has the measurements.
 - Nothing here ran on a JDK newer than 17. D writes no `final` field and calls nothing that JDK 17 marks as deprecated.
 - Look at this again when the pinned Mindustry version or the pinned JDK changes.
