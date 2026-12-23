@@ -375,6 +375,7 @@ def test_a_name_that_is_only_close_does_not_count(name: str) -> None:
 # pyproject.toml counts only when its pytest settings change.
 
 PYTEST_TABLE = '\n[tool.pytest.ini_options]\naddopts = ["--collect-only"]\n'
+PLUGIN_TABLE = '\n[project.entry-points.pytest11]\nquiet = "bulwark_core.quiet"\n'
 
 
 @pytest.mark.parametrize(
@@ -396,7 +397,12 @@ PYTEST_TABLE = '\n[tool.pytest.ini_options]\naddopts = ["--collect-only"]\n'
         ("core/pyproject.toml", "# \udcff"),
         # TOML that has no table to compare, or that is too deep to read.
         ("core/pyproject.toml", 'tool = "x"\n'),
-        ("core/pyproject.toml", "x = " + "[" * 50_000 + "]" * 50_000),
+        ("core/pyproject.toml", "x = " + "[" * 20_000 + "]" * 20_000),
+        ("core/pyproject.toml", 'project = "x"\n'),
+        # A pytest plugin, which pytest loads from an installed package.
+        ("core/pyproject.toml", CORE_PYPROJECT + PLUGIN_TABLE),
+        # One byte more than the script reads.
+        ("core/pyproject.toml", "#" * 64_001),
     ],
 )
 def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
@@ -422,7 +428,10 @@ def test_a_pyproject_file_with_the_same_pytest_settings_needs_no_lines(
         (base / "pyproject.toml").write_text(bumped, encoding="utf-8")
         (base / "core/pyproject.toml").write_text(CORE_PYPROJECT + "# new\n", encoding="utf-8")
         (base / "games").mkdir()
-        (base / "games/pyproject.toml").write_text(CORE_PYPROJECT, encoding="utf-8")
+        script = '\n[project.entry-points.console_scripts]\nplay = "games:main"\n'
+        (base / "games/pyproject.toml").write_text(CORE_PYPROJECT + script, encoding="utf-8")
+        # As long as the script reads.
+        (base / "scripts/pyproject.toml").write_text("#" * 64_000, encoding="utf-8")
 
     done = run_guard(change)
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")

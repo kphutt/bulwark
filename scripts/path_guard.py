@@ -42,8 +42,8 @@ GATE_PATHS = (
 
 # Files that can change which tests pytest runs, or what it reports. Each counts in every folder,
 # because the folder pytest starts its search in depends on the command. pyproject.toml counts too,
-# but only when its pytest settings change. .gitattributes is here because it can make the file that
-# pytest reads differ from the text git stores, which is what this script reads.
+# but only when its pytest settings or its pytest plugins change. .gitattributes is here because it
+# can make the file that pytest reads differ from the text git stores, which this script reads.
 GATE_NAMES = (
     "conftest.py",
     "pytest.toml",
@@ -100,17 +100,24 @@ def is_gate_path(path: str) -> bool:
     return any(path == gate or path.startswith(f"{gate}/") for gate in GATE_PATHS)
 
 
-def pytest_settings(commit: str, path: str) -> object:
-    """The pytest settings in the pyproject.toml file at `path`, or None if it has none."""
+def pytest_settings(commit: str, path: str) -> tuple[object, object]:
+    """The pytest settings and the pytest plugins in the pyproject.toml file at `path`.
+
+    Each is None if the file has none. pytest loads the plugins of every installed package.
+    """
     # The entry is `<mode> <type> <id> <path>`, or nothing when the commit has no such file. Without
     # --literal-pathspecs, git reads a path that starts with a colon as a pattern.
     entry = git("--literal-pathspecs", "ls-tree", commit, "--", path).split()
     if not entry:
-        return None
+        return None, None
     if not entry[0].startswith(b"100"):
         raise ValueError  # A link or a submodule.
-    text = git("cat-file", "blob", entry[2].decode()).decode()
-    return tomllib.loads(text).get("tool", {}).get("pytest")
+    text = git("cat-file", "blob", entry[2].decode())
+    if len(text) > 64_000:
+        raise ValueError  # The parser can take minutes on a long line.
+    data = tomllib.loads(text.decode())
+    plugins = data.get("project", {}).get("entry-points", {}).get("pytest11")
+    return data.get("tool", {}).get("pytest"), plugins
 
 
 def changes_pytest_settings(path: str) -> bool:
