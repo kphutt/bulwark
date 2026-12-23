@@ -41,6 +41,7 @@ Not built yet: a language-model player, a command that runs an agent, the map gr
 | [Mindustry pack](games/mindustry/README.md) | The launcher, the plugin, the adapter and the scripted agent, with how to run the tests |
 | [Protocol reference](games/mindustry/protocol.md) | The messages the plugin answers over the socket |
 | [Mindustry bridge](docs/design/mindustry-bridge.md) | How the plugin controls time, seeding and building, and the [proof results](docs/design/mindustry-bridge.md#proof-results) |
+| [Project metrics](docs/design/project-metrics.md) | The two numbers that will steer the project, and the plan to measure them |
 | [Decisions](docs/decisions/) | One record per settled decision, such as how each folder is licensed |
 | [Roadmap](ROADMAP.md) | What works today, and what comes next |
 | [Backlog](bulwark-backlog.md) | Open work and the next step. Closed work is in the [archive](bulwark-archive.md), and facts git can't show are in the [notes](bulwark-notes.md) |
