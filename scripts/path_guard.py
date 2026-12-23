@@ -69,6 +69,8 @@ GATE_NAMES = (
     ".python-version",
     ".python-versions",
     ".tool-versions",
+    # pytest skips a folder that holds this file or conda-meta/history, which is below.
+    "pyvenv.cfg",
 )
 
 # Kinds of path. Each is under a word that AGENTS.md uses for it.
@@ -99,6 +101,7 @@ GATE_PATTERNS = {
     ".egg-info": r"(.*/)?[^/]*\.egg-info(/.*)?",
     # Environments and caches that a check would use again.
     ".venv": r"(.*/)?\.venv(-[^/]*)?(/.*)?",
+    "conda-meta/history": r"(.*/)?conda-meta/history",
     ".mutation/": r"(.*/)?\.mutation(/.*)?",
     "__pycache__/": r"(.*/)?__pycache__(/.*)?",
     ".mypy_cache/": r"(.*/)?\.mypy_cache(/.*)?",

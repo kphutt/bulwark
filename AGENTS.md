@@ -104,7 +104,7 @@ The branch must contain `.github/workflows/mutation.yml`. The run is started by 
   - uv and mise: `uv.toml`, `.python-version`, `.python-versions`, `.tool-versions`, and `mise.toml` with its lock file and every other settings file name mise reads, its old `.rtx.toml` names too
 - a file that Python runs when it starts, in any folder: `sitecustomize`, `usercustomize` or any `.pth` file
 - code that a diff does not show, or that mypy reads in place of the source, in any folder: a `.pyc`, `.pyd`, `.so`, `.dll`, `.exe`, `.jar` or `.pyi` file
-- what a tool would take for an installed package, an environment or its own cache, in any folder: `.dist-info`, `.egg-info`, `.venv`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
+- what a tool would take for an installed package, an environment or its own cache, in any folder: `.dist-info`, `.egg-info`, `.venv`, `pyvenv.cfg`, `conda-meta/history`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
 - a symbolic link or a submodule, whatever its name
 - a name with `~1` or another digit after the `~`, because Windows can take it for a longer name
 - `pyproject.toml` in any folder, unless only the project's version, its description, its dependencies or the exact version of a build package changed. Any change to one that names `pytest11`, the entry point for pytest plugins, counts.
@@ -197,7 +197,7 @@ Every pull request lands through review. Branch protection on GitHub requires a 
 3. **Gate paths need a security review.** The gate-path rule applies to `.github/` (CI, Dependabot and CODEOWNERS), `.pre-commit-config.yaml`, `.gitleaks.toml`, `.gitleaksignore`, `scripts/check_junit.py`, `scripts/integration_needed.py` and `scripts/path_guard.py`. It also applies to every other script in `scripts/` but its tests, to anything in a `src/` folder outside its one package, `bulwark_core/` or `bulwark_<game>/`, and to a `.py` file at the root or in a top-level folder other than `core/`, `games/`, `scripts/` and `docs/`. In any folder, it applies to:
    - the settings files `conftest.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `tox.ini`, `setup.cfg`, `ruff.toml`, `.ruff.toml`, `mypy.ini`, `.mypy.ini`, `.gitignore`, `.ignore`, `.gitattributes`, `uv.toml`, `.python-version`, `.python-versions`, `.tool-versions` and `mise.toml`, with the other settings file names mise reads
    - Python's start-up files `sitecustomize`, `usercustomize` and `.pth`, and `.pyc`, `.pyd`, `.so`, `.dll`, `.exe`, `.jar` and `.pyi` files
-   - `.dist-info`, `.egg-info`, `.venv`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
+   - `.dist-info`, `.egg-info`, `.venv`, `pyvenv.cfg`, `conda-meta/history`, `.mutation/`, `__pycache__/`, `.mypy_cache/` and `.ruff_cache/`
    - a symbolic link, a submodule, and a name with `~1` or another digit after the `~`
    - a change to a `pyproject.toml` or a `uv.lock`, except the everyday ones that "Pull requests that touch a gate path" names
 
