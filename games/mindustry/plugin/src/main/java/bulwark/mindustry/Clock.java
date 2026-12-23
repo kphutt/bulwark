@@ -78,8 +78,8 @@ final class Clock implements ApplicationListener {
     static final int NO_GAME = -32000;
 
     /**
-     * The map ended, or another one loaded, while a step was running, or a place, remove or rotate
-     * was sent for another episode than the loaded map's.
+     * The map ended, or another one loaded, while a step was running, or a step, place, remove or
+     * rotate was sent for another episode than the loaded map's.
      */
     static final int MAP_ENDED = -32001;
 
@@ -184,9 +184,9 @@ final class Clock implements ApplicationListener {
      * Start a step of {@code ticks} ticks. The game thread polls the result once per later frame.
      * If the game is already over, no tick runs, and the result comes back at once.
      *
-     * @throws Methods.CallError if no map is loaded
+     * @throws Methods.CallError if no map is loaded, or {@code episode} is not the loaded map's
      */
-    Object step(int ticks) throws Methods.CallError {
+    Object step(int ticks, int episode) throws Methods.CallError {
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(NO_GAME, "No map is loaded, so there is no game to step.");
         }
