@@ -239,7 +239,7 @@ def test_a_folder_with_the_name_of_a_missing_file_does_not_stand_in_for_it(
 def files_with_the_mark(folder: Path) -> list[str]:
     """Ask pytest which files hold a test with the mark, so it counts however it is written."""
     listed = run_pytest(folder, "--collect-only", "-q")
-    return sorted(set(re.findall(r"^(\S+\.py)::", listed, re.MULTILINE)))
+    return sorted(set(re.findall(r"^(.+?\.py)::", listed, re.MULTILINE)))
 
 
 def test_every_file_with_the_integration_mark_is_in_the_list() -> None:
@@ -259,6 +259,7 @@ def test_the_mark_is_found_however_it_is_written(tmp_path: Path) -> None:
         "pytestmark": MARKED,
     }
     files = {f"scripts/tests/test_{name}.py": text for name, text in marked.items()}
+    files["scripts/tests/test_a space.py"] = MARKED
     only_words = "# pytest.mark.integration\nMARK = 'pytest.mark.integration'\n"
     others = {
         "scripts/tests/test_words.py": f"{only_words}def test_integration(): pass\n",
