@@ -23,10 +23,10 @@ spec.loader.exec_module(script)
 FILES: tuple[str, ...] = script.EXPECTED_FILES
 
 
-def passed_in(path: str, after: str = "") -> str:
+def passed_in(path: str, after: str = "", name: str = "p") -> str:
     """A passed test as pytest reports it: the file's path with dots, then <after>."""
     module = path.removesuffix(".py").replace("/", ".")
-    return f'<testcase classname="{module}{after}" name="p"/>'
+    return f'<testcase classname="{module}{after}" name="{name}"/>'
 
 
 # One passed test in every expected file, so only the thing a test adds or removes can fail.
@@ -36,6 +36,11 @@ OK = '<testcase classname="a" name="p"/>'
 SKIP = '<testcase classname="a" name="s"><skipped message="x"/></testcase>'
 FAIL = '<testcase classname="a" name="f"><failure message="x"/></testcase>'
 ERROR = '<testcase classname="a" name="e"><error message="x"/></testcase>'
+
+
+def more_ok(count: int) -> list[str]:
+    """Passed tests that differ from OK and from each other."""
+    return [f'<testcase classname="a" name="q{number}"/>' for number in range(count)]
 
 
 def report(*cases: str, counted: int | None = None) -> str:
@@ -88,7 +93,7 @@ def test_fewer_passed_tests_than_the_minimum_fails(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: int, code: int
 ) -> None:
     path = tmp_path / "junit.xml"
-    path.write_text(report(*EVERY, *[OK] * extra), encoding="utf-8")
+    path.write_text(report(*EVERY, *more_ok(extra)), encoding="utf-8")
     minimum = ALL + 10
     assert script.main([str(path), str(minimum)]) == code
     assert capsys.readouterr().err == ("" if code == 0 else too_few(ALL + extra, minimum))
@@ -127,13 +132,144 @@ def test_anything_but_passed_tests_fails(tmp_path: Path, text: str | None, messa
 def test_read_sorts_the_tests_by_result() -> None:
     other = '<testcase classname="b.C" name="p"/>'
     read = script.read(report(OK, SKIP, FAIL, SKIP, ERROR, other, OK))
-    assert read == (["a", "b.C", "a"], 2, 2, 7)
+    assert read == ([("a", "p"), ("b.C", "p"), ("a", "p")], 2, 2, 7)
 
 
 def test_read_adds_up_the_results_of_every_suite() -> None:
     text = '<testsuites><testsuite tests="2"/><testsuite tests="3"/></testsuites>'
     assert script.read(text) == ([], 0, 0, 5)
     assert script.read("<testsuites/>") == ([], 0, 0, 0)
+
+
+FIX = " If the run is honest, give those tests different ids or file names.\n"
+
+
+def again(*tests: str, more: int = 0) -> str:
+    """The message for repeated tests, each as classname::name."""
+    shown = ", ".join(repr(test) for test in tests)
+    tail = f", and {more} more" if more else ""
+    return (
+        f"{len(tests) + more} tests passed more than once under the same class name and test "
+        f"name, so the count does not mean that many different tests ran: {shown}{tail}."
+        f"{FIX}"
+    )
+
+
+def test_a_test_listed_twice_fails_and_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(report(*EVERY, OK, OK), encoding="utf-8")
+    # The minimum counts the repeat, and without the check it would pass.
+    assert script.main([str(path), str(ALL + 2)]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == again("a::p")
+
+
+def test_a_test_listed_three_times_is_named_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(report(*EVERY, OK, OK, OK), encoding="utf-8")
+    assert script.main([str(path), "1"]) == 1
+    assert capsys.readouterr().err == again("a::p")
+
+
+def test_a_repeat_in_an_expected_file_fails(tmp_path: Path) -> None:
+    done = run(tmp_path, report(*EVERY, EVERY[0]))
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert done.stderr == again(f"{FILES[0].removesuffix('.py').replace('/', '.')}::p")
+
+
+def test_a_repeat_fails_with_the_other_failures_too(tmp_path: Path) -> None:
+    done = run(tmp_path, report(OK, OK), "5")
+    assert done.returncode == 1
+    assert done.stderr == too_few(2, 5) + no_pass(*range(1, ALL + 1)) + again("a::p")
+
+
+def test_repeated_tests_are_named_in_order_up_to_three(tmp_path: Path) -> None:
+    names = [f"r{number}" for number in range(5)]
+    twice = [f'<testcase classname="a" name="{name}"/>' for name in names] * 2
+    done = run(tmp_path, report(*EVERY, *reversed(twice)))
+    assert done.returncode == 1
+    assert done.stderr == again("a::r0", "a::r1", "a::r2", more=2)
+    exactly = run(tmp_path, report(*EVERY, *twice[:3], *twice[5:8]))
+    assert exactly.stderr == again("a::r0", "a::r1", "a::r2")
+
+
+def test_tests_that_differ_in_either_name_are_not_a_repeat(tmp_path: Path) -> None:
+    other_class = '<testcase classname="b" name="p"/>'
+    other_name = '<testcase classname="a" name="q"/>'
+    done = run(tmp_path, report(*EVERY, OK, other_class, other_name), str(ALL + 3))
+    assert done.returncode == 0
+    assert done.stderr == ""
+
+
+def test_a_name_cannot_start_a_workflow_command(tmp_path: Path) -> None:
+    sneaky = '<testcase classname="a" name="x&#10;::error::boom&#13;::warning::boom"/>'
+    done = run(tmp_path, report(*EVERY, sneaky, sneaky))
+    assert done.returncode == 1
+    lines = done.stderr.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("1 tests passed more than once")
+
+
+@pytest.mark.parametrize(("length", "cut"), [(195, False), (196, True)])
+def test_a_long_repeated_name_is_cut_after_repr(tmp_path: Path, length: int, cut: bool) -> None:
+    # The printed text is 'a::' + name, in quotes: the name has 5 characters beside its own.
+    long = f'<testcase classname="a" name="{"n" * length}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    assert done.returncode == 1
+    text = repr("a::" + "n" * length)
+    expected = text[:200] + "..." if cut else text
+    assert done.stderr.endswith(f": {expected}.{FIX}")
+    assert done.stderr.count("...") == int(cut)
+    huge = f'<testcase classname="a" name="{"n" * 100000}"/>'
+    assert len(run(tmp_path, report(*EVERY, huge, huge)).stderr) < 1000
+
+
+def test_a_cut_name_is_cut_after_its_escapes(tmp_path: Path) -> None:
+    # repr turns each newline into 2 characters. Cut first, the name would print 400 of them.
+    name = "&#10;" * 300
+    long = f'<testcase classname="a" name="{name}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    expected = repr("a::" + "\n" * 300)[:200] + "..."
+    assert done.stderr.endswith(f": {expected}.{FIX}")
+
+
+def test_an_escaped_command_start_counts_toward_the_limit(tmp_path: Path) -> None:
+    # Cut first, the name would print longer than the limit.
+    long = f'<testcase classname="a" name="{"##[" * 100}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    expected = repr("a::" + "##[" * 100).replace("##[", "##\\x5b")[:200] + "..."
+    assert done.stderr.endswith(f": {expected}.{FIX}")
+
+
+@pytest.mark.parametrize("filler", [0, 1, script.NAME_LIMIT - 7, script.NAME_LIMIT - 6, 250])
+def test_an_older_command_start_in_a_name_is_escaped(tmp_path: Path, filler: int) -> None:
+    name = "n" * filler + "##[error]boom ###[warning]x"
+    sneaky = f'<testcase classname="a" name="{name}"/>'
+    done = run(tmp_path, report(*EVERY, sneaky, sneaky))
+    assert done.returncode == 1
+    assert "##[" not in done.stderr
+    assert len(done.stderr.splitlines()) == 1
+
+
+def test_an_older_command_start_is_escaped_where_it_is_printed(tmp_path: Path) -> None:
+    sneaky = '<testcase classname="a" name="##[error]boom"/>'
+    done = run(tmp_path, report(*EVERY, sneaky, sneaky))
+    assert done.stderr == again("a::x").replace("'a::x'", "'a::##\\x5berror]boom'")
+
+
+def test_repeated_and_places_helpers() -> None:
+    assert script.repeated([("a", "p"), ("b", "p"), ("a", "p"), ("a", "p"), ("b", "p")]) == [
+        ("a", "p"),
+        ("b", "p"),
+    ]
+    assert script.repeated([("a", "p"), ("a", "q"), ("b", "p")]) == []
+    assert script.repeated([]) == []
 
 
 def not_run(listed: int, counted: int) -> str:
@@ -161,10 +297,11 @@ def test_fewer_results_than_tests_fails(
 def test_a_file_with_no_passed_test_fails_by_its_place_and_not_its_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], position: int
 ) -> None:
-    others = EVERY[: position - 1] + EVERY[position:]
+    others = [path for place, path in enumerate(FILES, start=1) if place != position]
     path = tmp_path / "junit.xml"
     # Many passed tests in the other files do not make up for it.
-    path.write_text(report(*others * 20), encoding="utf-8")
+    many = [passed_in(other, name=f"p{number}") for other in others for number in range(20)]
+    path.write_text(report(*many), encoding="utf-8")
     assert script.main([str(path), "1"]) == 1
     out, err = capsys.readouterr()
     assert out == ""
@@ -301,6 +438,32 @@ def test_a_real_report_of_tests_that_were_only_set_up_fails(
     addopts = add_to_settings(tmp_path, where, option)
     # pytest exits 0, or check_a_real_report would raise.
     assert check_a_real_report(tmp_path, addopts=addopts) == (1, not_run(ALL, 0))
+
+
+def test_a_real_report_with_a_test_listed_twice_fails(tmp_path: Path) -> None:
+    write(tmp_path, dict.fromkeys(FILES, MARKED))
+    # Naming a file twice, with this option, runs its tests twice. Each test is then in the report
+    # twice, with the same class name and test name.
+    options = ["--keep-duplicates", *FILES, FILES[0]]
+    name = f"{FILES[0].removesuffix('.py').replace('/', '.')}::test_a"
+    assert check_a_real_report(tmp_path, *options) == (1, again(name))
+    # Without the repeat, the same files pass.
+    assert check_a_real_report(tmp_path, "--keep-duplicates", *FILES) == (0, "")
+
+
+def test_a_real_report_of_honest_runs_has_no_repeat(tmp_path: Path) -> None:
+    body = (
+        "import pytest\npytestmark = pytest.mark.integration\n"
+        "@pytest.mark.parametrize('a', [1, 1])\ndef test_p(a): pass\n"
+        "@pytest.mark.parametrize('a', [1, 1], ids=['same', 'same'])\ndef test_q(a): pass\n"
+        "class TestC:\n    def test_p(self, subtests):\n"
+        "        for number in range(2):\n"
+        "            with subtests.test(): pass\n"
+        "@pytest.fixture\ndef late():\n    yield\n"
+        "def test_t(late): pass\n"
+    )
+    write(tmp_path, dict.fromkeys(FILES, MARKED) | {FILES[0]: body})
+    assert check_a_real_report(tmp_path) == (0, "")
 
 
 def test_a_real_report_with_subtests_passes(tmp_path: Path) -> None:
