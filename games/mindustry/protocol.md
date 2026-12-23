@@ -146,7 +146,7 @@ JSON-RPC 2.0 leaves the codes from `-32000` to `-32099` for the server to define
 | Code | Name | When | Added by |
 |---|---|---|---|
 | `-32000` | No game | The request needs a loaded map, and none is loaded. [observe](#observe), [place](#place), [remove](#remove) and [rotate](#rotate) use it too | [step](#step) |
-| `-32001` | Map ended | The map ended, or another one loaded, while the request ran. Also for a [place](#place), [remove](#remove) or [rotate](#rotate) whose `episode` is not the loaded map's | [step](#step) |
+| `-32001` | Map ended | The map ended, or another one loaded, while the request ran. Also for a [step](#step), [place](#place), [remove](#remove) or [rotate](#rotate) whose `episode` is not the loaded map's | [step](#step) |
 
 An error reply is for a request the plugin could not run. A game action the game itself turns down under its normal rules is a different thing: the request ran, and the game said no. A message whose action the game can turn down says in its section how its `result` reports that.
 
@@ -301,8 +301,9 @@ The plugin keeps the game paused from the moment a map loads. Only a `step` unpa
 | Field | Type | Rule |
 |---|---|---|
 | `ticks` | integer | How many ticks to run, from 1 to 1,000,000. It must be written as an integer, with no fraction or exponent |
+| `episode` | integer | The `episode` of the observation the step is meant for, from 0 to 2,147,483,647. See [Episode](#episode) |
 
-Any other member in `params` gets a `-32602` error reply, and so does a missing, out-of-range or non-integer `ticks`. The reply's message says which rule the value broke. A refused step runs no ticks.
+Both are required. Any other member in `params` gets a `-32602` error reply, and so does a missing, out-of-range or non-integer `ticks` or `episode`. The reply's message says which rule the value broke. A refused step runs no ticks. The plugin checks the params first, then that a map is loaded, then the `episode`.
 
 `result`:
 
@@ -313,7 +314,7 @@ Any other member in `params` gets a `-32602` error reply, and so does a missing,
 | `winner` | string or null | The name of the team that won, such as `"crux"` when the agent's core fell, or the agent's own team after it won. It is `null` exactly when `game_over` is `false` |
 
 ```json
-{"jsonrpc": "2.0", "id": 3, "method": "step", "params": {"ticks": 120}}
+{"jsonrpc": "2.0", "id": 3, "method": "step", "params": {"ticks": 120, "episode": 1}}
 ```
 
 ```json
@@ -329,7 +330,7 @@ The reply comes once every tick has run, or once the game ends, as [When the gam
 `step` adds two bridge-specific error codes:
 
 - `-32000`, no game: no map is loaded, so there is nothing to step. No ticks run.
-- `-32001`, map ended: the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`. A game over is not a map ending: the map stays loaded, and the step reports it in its `result`.
+- `-32001`, map ended: the `episode` is not the loaded map's, and no tick runs. Or the map ended, or another map loaded, before every tick had run. The message says how many ticks ran. The step stops there. If a map is still loaded, the game is paused. If none is, the next `step` gets `-32000`. A game over is not a map ending: the map stays loaded, and the step reports it in its `result`.
 
 #### When the game ends
 
@@ -513,7 +514,7 @@ The plugin reads every value on the game thread, from these places in Mindustry 
 
 The plugin counts map loads from the start of the server: 1 for the first map, and one more for each load after it, whoever asked for it. A [reset](#reset) loads a map, and so does the server's console. The count is the `episode`, and the loaded map's observation reports it, so two observations of one map carry the same `episode`.
 
-A sender that holds an observation can tell from `episode` whether its map is still the one loaded. The [place](#place), [remove](#remove) and [rotate](#rotate) messages take the `episode` as a required param, and refuse a request for any other. The check and the action run together on the game thread, so no map load comes between them. This is what stops an action meant for one map from landing on the next, such as after a `reset` on another connection to the same bridge or a map loaded from the server's console. Nothing else of the request needs the sender to observe first.
+A sender that holds an observation can tell from `episode` whether its map is still the one loaded. The [step](#step), [place](#place), [remove](#remove) and [rotate](#rotate) messages take the `episode` as a required param, and refuse a request for any other. The check and the action, or the step's first tick, run together on the game thread, so no map load comes between them. This is what stops an action or a step meant for one map from landing on the next, such as after a `reset` on another connection to the same bridge or a map loaded from the server's console. A refused step runs no tick, even when the new map is already past the tick the sender expects. Nothing else of the request needs the sender to observe first.
 
 The `episode` is not part of the game. It counts loads on this server, so a second run on one server gets a higher `episode` than the first. A run record or a comparison of two runs must leave it out of the bytes it compares, as [Repeatable bytes](#repeatable-bytes) says.
 

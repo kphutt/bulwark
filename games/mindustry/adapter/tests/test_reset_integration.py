@@ -57,7 +57,7 @@ def test_the_same_map_and_seed_twice_give_tick_zero_and_the_same_first_observati
     slow_bridge: BridgeClient,
 ) -> None:
     first = raw_reset(slow_bridge, {"map": MAP, "seed": 42})
-    slow_bridge.step(500)
+    slow_bridge.step(500, episode=first["observation"]["episode"])
     second = raw_reset(slow_bridge, {"map": MAP, "seed": 42})
     assert first["observation"]["tick"] == 0
     assert_only_the_episode_moved_on(first, second)
@@ -71,7 +71,7 @@ def test_the_same_map_and_seed_twice_give_tick_zero_and_the_same_first_observati
 def test_a_reset_leaves_the_game_paused_at_tick_zero(
     mindustry_server: RunningServer, bridge: BridgeClient
 ) -> None:
-    bridge.step(300)
+    bridge.step(300, episode=bridge.observe().episode)
     result = bridge.reset(MAP, 1)
     # A console script runs as a posted task, at the start of the next frame, before the clock's
     # own update. It already sees the game paused.
@@ -137,7 +137,7 @@ def test_a_built_in_map_whose_name_has_a_space_loads(bridge: BridgeClient) -> No
 def test_bad_params_are_refused_and_change_nothing(
     bridge: BridgeClient, params: dict[str, Any] | None, message: str
 ) -> None:
-    bridge.step(1)
+    bridge.step(1, episode=bridge.observe().episode)
     before = bridge.observe()
     with pytest.raises(client.RemoteError) as caught:
         bridge.call("reset", params)
@@ -152,7 +152,7 @@ def test_the_largest_seed_and_zero_are_taken(bridge: BridgeClient) -> None:
 
 
 def test_attack_mode_on_a_map_with_no_enemy_core_is_refused(bridge: BridgeClient) -> None:
-    bridge.step(1)
+    bridge.step(1, episode=bridge.observe().episode)
     before = bridge.observe()
     with pytest.raises(client.RemoteError, match="cannot be played in attack mode") as caught:
         bridge.reset(MAP, 0, {"mode": "attack"})
@@ -427,7 +427,7 @@ def test_each_test_map_resets_twice_to_the_same_first_observation(
 ) -> None:
     settings = {"mode": test_map.mode}
     first = raw_reset(slow_bridge, {"map": test_map.name, "seed": 7, "settings": settings})
-    slow_bridge.step(300)
+    slow_bridge.step(300, episode=first["observation"]["episode"])
     second = raw_reset(slow_bridge, {"map": test_map.name, "seed": 7, "settings": settings})
     assert first["map"] == test_map.name
     assert first["observation"]["tick"] == 0

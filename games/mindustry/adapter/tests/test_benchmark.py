@@ -115,6 +115,9 @@ class FakeBridge:
         self.steps = 0
         self.calls: list[str] = []
 
+    def observe(self) -> None:
+        self.calls.append("observe")
+
     def step(self, ticks: int) -> client.StepReply:
         self.calls.append("step")
         target = self.tick + ticks - (self.short_by if self.steps else 0)
@@ -136,7 +139,7 @@ def test_measure_returns_one_rate_per_run_and_runs_the_hook_after_the_warmup() -
     )
     assert len(rates) == 3
     assert all(rate > 0 for rate in rates)
-    assert bridge.calls == ["step", "hook", "step", "step", "step"]
+    assert bridge.calls == ["observe", "step", "hook", "step", "step", "step"]
     assert bridge.tick == benchmark.WARMUP_TICKS + 300
 
 
@@ -145,7 +148,7 @@ def test_measure_refuses_a_run_whose_game_ends_part_way() -> None:
     with pytest.raises(benchmark.StepCutShortError, match="game ended at tick 2,150, won by crux"):
         benchmark.measure_on(bridge, 5, 100)  # type: ignore[arg-type]
     # The second timed step ended at the game over, and no later step was sent.
-    assert bridge.calls == ["step", "step", "step"]
+    assert bridge.calls == ["observe", "step", "step", "step"]
 
 
 def test_measure_refuses_a_game_over_in_a_timed_steps_last_tick() -> None:

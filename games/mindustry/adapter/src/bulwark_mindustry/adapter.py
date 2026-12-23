@@ -35,13 +35,12 @@ reset's, or when the game's tick is lower than the adapter expects. The plugin s
 tick the game ends in, so a lost or won game ends the episode in that step, and it keeps the map
 loaded after a game over until the next reset.
 
-The plugin counts map loads, and `place`, `remove` and `rotate` carry the episode the reset
-returned. The plugin refuses one sent after another map loaded, with the map-ended error, and
-checks that on the game thread, in the same turn as the action. So `act` makes one bridge call for
-each action, with no observe before it. An observe compares the episode too. A step carries no
-episode, so only the tick check finds a map change before it, such as the server's console loading
-a map, which starts again at tick 0. That check misses a new map that is not behind the episode's
-tick, as in an episode that has not stepped yet. The next observe or action sent finds that one.
+The plugin counts map loads, and `step`, `place`, `remove` and `rotate` carry the episode the
+reset returned. The plugin refuses one sent after another map loaded, with the map-ended error,
+and checks that on the game thread, in the same turn as the action or the step's first tick. So
+`act` makes one bridge call for each action, with no observe before it, and a step on a new map
+runs no tick. An observe compares the episode too. The tick check on a step reply stays as a
+second check, since a reply's tick below the expected one also means another map.
 
 The adapter hands out an observation without its `episode`. The count says how many maps the
 server loaded before, so it would make two runs of one seed differ on a server that ran something
@@ -307,7 +306,9 @@ class MindustryAdapter:
         try:
             for ticks in split_steps(count, client.MAX_STEP_TICKS):
                 expected = self._episode_tick() + ticks
-                reply = client.parse_step_result(self._call_or_end("step", {"ticks": ticks}))
+                reply = client.parse_step_result(
+                    self._call_or_end("step", {"ticks": ticks, "episode": self._episode})
+                )
                 if reply.game_over:
                     return self._game_over(reply)
                 self._check_tick(reply.tick, expected)

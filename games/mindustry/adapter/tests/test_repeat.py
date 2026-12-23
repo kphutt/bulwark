@@ -399,11 +399,12 @@ def test_runs_that_differ_at_a_shared_step_differ_even_when_one_ends_early() -> 
     assert not repeat.differ_in_a_shared_step(right, right)
 
 
-def test_a_run_sends_the_resets_episode_with_each_place() -> None:
+def test_a_run_sends_the_resets_episode_with_each_place_and_step() -> None:
     bridge = FakeBridge([10], [10])
     bridge.episode = 7
     repeat.play(bridge, "Fork", 1, [Action(0, "duo", 1, 1, 0)], 10, 10)  # type: ignore[arg-type]
     assert bridge.params[0] == {"block": "duo", "x": 1, "y": 1, "rotation": 0, "episode": 7}
+    assert bridge.params[1] == {"ticks": 10, "episode": 7}
 
 
 def test_a_run_leaves_the_episode_out_of_each_observation_it_keeps() -> None:

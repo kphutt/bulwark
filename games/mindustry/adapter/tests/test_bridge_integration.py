@@ -353,8 +353,8 @@ def test_steps_run_faster_than_the_frame_wait_allows(bridge: BridgeClient) -> No
         ({"ticks": True}, "ticks must be an integer."),
         ({"ticks": "120"}, "ticks must be an integer."),
         ({"ticks": None}, "ticks must be an integer."),
-        ({}, "step needs a ticks param."),
-        (None, "step needs a ticks param."),
+        ({}, "step needs ticks and episode params."),
+        (None, "step needs ticks and episode params."),
         ({"ticks": 1, "extra": 1}, 'step has an unknown param "extra".'),
     ],
 )
@@ -363,12 +363,67 @@ def test_step_refuses_a_bad_count_with_a_reason(
     bridge: BridgeClient, params: dict[str, object] | None, reason: str
 ) -> None:
     before = bridge.step(1).tick
+    if params and "ticks" in params:
+        params = {**params, "episode": bridge.episode}
     with pytest.raises(client.RemoteError) as caught:
         bridge.call("step", params)
     assert caught.value.code == envelope.INVALID_PARAMS
     assert str(caught.value) == f"{reason} (code {envelope.INVALID_PARAMS})"
     # A refused step runs no ticks.
     assert bridge.step(1).tick - before == 1
+
+
+@pytest.mark.parametrize(
+    ("params", "reason"),
+    [
+        ({"ticks": 1}, "step needs an episode param."),
+        ({"episode": 1}, "step needs a ticks param."),
+        ({"ticks": 1, "episode": None}, "episode must be an integer."),
+        ({"ticks": 1, "episode": "1"}, "episode must be an integer."),
+        ({"ticks": 1, "episode": True}, "episode must be an integer."),
+        ({"ticks": 1, "episode": 1.0}, "episode must be an integer."),
+        ({"ticks": 1, "episode": 1e2}, "episode must be an integer."),
+        ({"ticks": 1, "episode": -1}, "episode must be at least 0, got -1."),
+        (
+            {"ticks": 1, "episode": 2**31},
+            "episode must be at most 2147483647, got 2147483648.",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("fresh_map")
+def test_step_refuses_a_missing_or_bad_episode_with_a_reason(
+    bridge: BridgeClient, params: dict[str, object], reason: str
+) -> None:
+    before = bridge.observe().tick
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.call("step", params)
+    assert caught.value.code == envelope.INVALID_PARAMS
+    assert str(caught.value) == f"{reason} (code {envelope.INVALID_PARAMS})"
+    # A refused step runs no ticks.
+    assert bridge.observe().tick == before
+
+
+@pytest.mark.usefixtures("fresh_map")
+def test_step_for_another_episode_is_refused_and_runs_no_tick(bridge: BridgeClient) -> None:
+    before = bridge.observe()
+    assert before.episode is not None
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.step(5, episode=before.episode + 1)
+    assert caught.value.code == client.MAP_ENDED
+    assert f"episode {before.episode + 1}" in str(caught.value)
+    assert bridge.observe().tick == before.tick
+
+
+def test_a_step_with_no_map_gets_no_game_before_the_episode_is_checked(
+    mindustry_server: RunningServer, bridge: BridgeClient
+) -> None:
+    bridge.reset(server.DEFAULT_MAP, 0)
+    console(mindustry_server, "stop")
+    wait_for_no_game(bridge)
+    with pytest.raises(client.RemoteError) as caught:
+        bridge.step(1, episode=0)
+    assert caught.value.code == client.NO_GAME
+    host_again(mindustry_server, bridge)
 
 
 @pytest.mark.usefixtures("fresh_map")
@@ -384,8 +439,10 @@ def test_a_step_holds_requests_on_other_connections_until_it_ends(
         BridgeClient.connect(mindustry_server.port, timeout=120) as first,
         BridgeClient.connect(mindustry_server.port, timeout=120) as second,
     ):
+        first.observe()
+        second.observe()
         before = first.step(1).tick
-        first.send_request("step", {"ticks": ticks})
+        first.send_request("step", {"ticks": ticks, "episode": first.episode})
         time.sleep(0.05)
         after = second.step(1).tick
         reply = first.read_reply()
@@ -399,8 +456,12 @@ def test_a_request_queued_behind_a_step_waits_for_it(bridge: BridgeClient) -> No
     # Both frames go out in one write, so the plugin queues them together and meets the second
     # in the same update that starts the first. The second must still wait for the first to end.
     before = bridge.step(1).tick
-    frames = framing.encode_frame(envelope.encode_request(100, "step", {"ticks": 1000}))
-    frames += framing.encode_frame(envelope.encode_request(101, "step", {"ticks": 1}))
+    frames = framing.encode_frame(
+        envelope.encode_request(100, "step", {"ticks": 1000, "episode": bridge.episode})
+    )
+    frames += framing.encode_frame(
+        envelope.encode_request(101, "step", {"ticks": 1, "episode": bridge.episode})
+    )
     bridge.send_raw(frames)
     first = bridge.read_reply()
     second = bridge.read_reply()
@@ -429,14 +490,18 @@ def test_steps_still_run_with_auto_pause_on(
 
 
 def wait_for_no_game(bridge: BridgeClient) -> None:
-    """Step until the plugin answers no game, as it does once the map has stopped."""
+    """Step until the plugin answers no game, as it does once the map has stopped.
+
+    The step is for episode 0, which no map has, so it runs no tick: with a map loaded, it gets
+    the map-ended error.
+    """
     deadline = time.monotonic() + 30
     while True:
         try:
-            bridge.step(1)
+            bridge.step(1, episode=0)
         except client.RemoteError as error:
-            # A step that starts just before the stop ends with the map-ended error. The next
-            # step sees no map.
+            # A map that is still loaded refuses the step for episode 0, and a map that ends under
+            # a step ends it with the same error. The next step sees no map.
             if error.code != client.MAP_ENDED:
                 assert error.code == client.NO_GAME
                 assert "No map is loaded" in str(error)
@@ -445,19 +510,34 @@ def wait_for_no_game(bridge: BridgeClient) -> None:
         time.sleep(0.1)
 
 
+def read_the_episode(bridge: BridgeClient) -> None:
+    """Observe, so the next step is for the loaded map. With no map, nothing is read."""
+    try:
+        bridge.observe()
+    except client.RemoteError as error:
+        assert error.code == client.NO_GAME, error
+
+
 def wait_for_a_step(bridge: BridgeClient, wait_seconds: float = 60) -> int:
     """Step 1 tick, again and again, until a map is loaded and the step runs on it. Return its tick.
 
     While a map loads, the game already counts as running, so a step can start and then see the
     load's reset end the map under it (the map-ended error). Before the map exists, a step finds no
-    map (the no-game error). Both mean the map is not ready yet, so both are waited through.
+    map (the no-game error). Both mean the map is not ready yet, so both are waited through. A new
+    map has a new episode, so after a map-ended error the bridge observes, to step for that map.
     """
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
             return bridge.step(1).tick
+        except ValueError:
+            # A bridge that has read no map yet has no episode to step for.
+            read_the_episode(bridge)
         except client.RemoteError as error:
             assert error.code in (client.NO_GAME, client.MAP_ENDED), error
+            if error.code == client.MAP_ENDED:
+                # The bridge's episode is the old map's, or the map ended under the step.
+                read_the_episode(bridge)
         assert time.monotonic() < deadline, "the server never loaded the map"
         time.sleep(0.1)
 
@@ -490,7 +570,9 @@ def test_a_stop_during_a_step_ends_the_step(
     # and turns the wave timer off: no wave can take the core before the stop comes.
     run_script(mindustry_server, "Vars.state.rules.waveTimer = false; 1")
     before = bridge.step(1).tick
-    request_id = bridge.send_request("step", {"ticks": client.MAX_STEP_TICKS})
+    request_id = bridge.send_request(
+        "step", {"ticks": client.MAX_STEP_TICKS, "episode": bridge.episode}
+    )
     wait_for_ticks_to_run(mindustry_server, before)
     console(mindustry_server, "stop")
     reply = bridge.read_reply()
