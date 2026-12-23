@@ -35,37 +35,48 @@ def run(tmp_path: Path, text: str | None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
 
 
+USAGE = "usage: check_junit.py <report.xml>\n"
+UNREADABLE = "The test report is missing or cannot be read.\n"
+
+
 def test_passed_tests_pass_and_are_counted(tmp_path: Path) -> None:
     done = run(tmp_path, report(OK, OK))
     assert done.returncode == 0
     assert done.stdout == "Integration tests ran: 2 passed, 0 skipped.\n"
 
 
+def test_one_passed_test_is_enough(tmp_path: Path) -> None:
+    path = tmp_path / "junit.xml"
+    path.write_text(report(OK), encoding="utf-8")
+    assert script.main([str(path)]) == 0
+
+
 @pytest.mark.parametrize(
-    "text",
+    ("text", "message"),
     [
-        report(),
-        report(SKIP),
-        report(OK, SKIP),
-        report(OK, FAIL),
-        report(OK, ERROR),
-        report(FAIL),
-        "not xml",
-        "",
-        None,
+        (report(), "Not every test ran: 0 passed, 0 skipped, 0 failed.\n"),
+        (report(SKIP), "Not every test ran: 0 passed, 1 skipped, 0 failed.\n"),
+        (report(OK, SKIP), "Not every test ran: 1 passed, 1 skipped, 0 failed.\n"),
+        (report(OK, FAIL), "Not every test ran: 1 passed, 0 skipped, 1 failed.\n"),
+        (report(OK, ERROR), "Not every test ran: 1 passed, 0 skipped, 1 failed.\n"),
+        (report(FAIL), "Not every test ran: 0 passed, 0 skipped, 1 failed.\n"),
+        ("not xml", UNREADABLE),
+        ("", UNREADABLE),
+        (None, UNREADABLE),
     ],
 )
-def test_anything_but_passed_tests_fails(tmp_path: Path, text: str | None) -> None:
+def test_anything_but_passed_tests_fails(tmp_path: Path, text: str | None, message: str) -> None:
     done = run(tmp_path, text)
     assert done.returncode == 1
     assert done.stdout == ""
-    assert "junit" not in done.stderr
+    assert done.stderr == message
 
 
 def test_counts() -> None:
-    assert script.counts(report(OK, SKIP, FAIL, ERROR, OK)) == (2, 1, 2)
+    assert script.counts(report(OK, SKIP, FAIL, SKIP, ERROR, OK, OK)) == (3, 2, 2)
 
 
-def test_wrong_arguments_fail() -> None:
-    assert script.main([]) == 1
-    assert script.main(["a", "b"]) == 1
+@pytest.mark.parametrize("args", [[], ["a", "b"]])
+def test_wrong_arguments_fail(args: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert script.main(args) == 1
+    assert capsys.readouterr().err == USAGE

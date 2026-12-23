@@ -101,7 +101,14 @@ def test_any_other_file_needs_the_tests_wherever_it_is_listed(details: str, path
     ],
 )
 def test_an_empty_broken_or_unusual_diff_needs_the_tests(diff: str) -> None:
-    assert not script.only_docs(diff)
+    assert script.only_docs(diff) is False
+
+
+def test_a_doc_name_that_is_not_utf8_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Windows cannot hold such a file name, so git's answer is made up.
+    done = subprocess.CompletedProcess(["git"], 0, stdout=M.encode() + b"\0docs/\xff.md\0")
+    monkeypatch.setattr(script.subprocess, "run", lambda *_, **__: done)
+    assert script.only_docs(script.git("diff"))
 
 
 class Repo:
