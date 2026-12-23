@@ -284,6 +284,67 @@ def test_the_seed_sets_how_the_physics_world_parts_stacked_units(
         bridge.reset(MAP, 0)
 
 
+# ---- units the old game added last ----
+
+LEFTOVER_MAP = "Fork"
+
+
+def build_one(bridge: BridgeClient, mode: str) -> None:
+    """Reset and place one conveyor, which adds the builder's unit. No tick runs after it."""
+    bridge.reset(LEFTOVER_MAP, 0, {"mode": mode})
+    bridge.observe()
+    assert bridge.place("conveyor", 151, 36, 0).accepted
+
+
+def clear_leftovers(bridge: BridgeClient) -> None:
+    """Run one tick, so nothing an earlier test added last is still waiting."""
+    bridge.reset(LEFTOVER_MAP, 0)
+    bridge.step(1)
+
+
+def units_after_a_build(bridge: BridgeClient) -> list[tuple[client.Unit, ...]]:
+    build_one(bridge, "survival")
+    seen = []
+    for _ in range(5):
+        bridge.step(1)
+        seen.append(bridge.observe().units)
+    assert seen[0], "the build added no unit"
+    return seen
+
+
+@pytest.mark.parametrize("mode", ["survival", "sandbox"])
+def test_a_build_no_tick_followed_leaves_no_body_in_the_next_game(
+    slow_bridge: BridgeClient, mode: str
+) -> None:
+    clear_leftovers(slow_bridge)
+    first = units_after_a_build(slow_bridge)
+    build_one(slow_bridge, mode)
+    assert units_after_a_build(slow_bridge) == first
+
+
+def test_a_wave_spawned_on_the_last_tick_leaves_no_body_in_the_next_game(
+    slow_bridge: BridgeClient,
+) -> None:
+    def to_the_first_wave() -> None:
+        reset = slow_bridge.reset(LEFTOVER_MAP, 0)
+        slow_bridge.step(reset.observation.wave.countdown_ticks)
+        assert slow_bridge.observe().units, "the first wave spawned no units"
+
+    def units_after_the_wave() -> list[tuple[client.Unit, ...]]:
+        to_the_first_wave()
+        seen = []
+        for _ in range(5):
+            slow_bridge.step(1)
+            seen.append(slow_bridge.observe().units)
+        return seen
+
+    clear_leftovers(slow_bridge)
+    first = units_after_the_wave()
+    # This game ends on the tick that spawns the wave, so no physics step has taken its units.
+    to_the_first_wave()
+    assert units_after_the_wave() == first
+
+
 # ---- the test maps ----
 
 
