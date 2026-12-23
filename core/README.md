@@ -15,7 +15,7 @@ The game-agnostic core. It holds the adapter interface, the adapter lookup, the 
 - `bulwark_core.code_state` reads the checkout's commit and builds the patch of uncommitted changes that goes in `code.diff`.
 - `bulwark_core.events` appends and reads the event log, `events.jsonl`, in the same decision's format. It stores each observation and action as bytes, as text, base64 or a blob file, and never reads inside them. A reader drops and reports a torn last line, and refuses anything else that is wrong. It writes version 2 of the log, whose `end` entry holds the scores and the outcome, and still reads version 1.
 - `bulwark_core.replay` sends a recorded run's logged actions again and checks that every observation matches. [The architecture doc](../docs/design/architecture.md#replaying-a-run) explains it.
-- `bulwark_core.scoring` defines the scorer a pack provides, and compares two run folders with `compare_runs`: on the outcome first, then on each score in the pack's order, as [decision 0007](../docs/decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) sets.
+- `bulwark_core.scoring` defines the scorer a pack provides, and compares two run folders with `compare_runs`: on the outcome first, then on each score in the pack's order, as [decision 0007](../docs/decisions/0007-a-pack-declares-ranked-scores-and-runs-compare-on-outcome-then-scores.md) sets. `python -m bulwark_core.scoring <a> <b>` does it from a terminal.
 
 A test checks that the core imports no game pack.
 

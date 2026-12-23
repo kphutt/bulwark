@@ -11,8 +11,14 @@ logged, and the event log's `end` entry holds the scores and the outcome.
 2. Then on each score, in the order the pack lists them. The first score whose values differ
    decides, by its direction. Values are compared exactly.
 3. If nothing differs, the runs tie.
+
+To compare two run folders from a terminal:
+
+    python -m bulwark_core.scoring <a> <b>
 """
 
+import argparse
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,13 +26,14 @@ from typing import Literal, Protocol
 
 from bulwark_core.events import (
     Direction,
+    EventLogError,
     Outcome,
     Score,
     check_score_value,
     check_scores,
     read_events,
 )
-from bulwark_core.runs import read_run
+from bulwark_core.runs import RunRecordError, read_run
 
 __all__ = [
     "Comparison",
@@ -201,3 +208,55 @@ def _specs(result: RunScores) -> tuple[ScoreSpec, ...]:
 
 def _describe(result: RunScores) -> str:
     return ", ".join(f"{score.name} ({score.direction.value})" for score in result.scores)
+
+
+def _printable(text: str) -> str:
+    """Escape every character but printable ASCII, so no text can break or fake a console line."""
+    # ascii() would double the backslashes in a Windows path, so those stay as they are.
+    return "".join(char if char == "\\" else ascii(char)[1:-1] for char in text)
+
+
+def _run_line(label: str, result: RunScores) -> str:
+    outcome = "none" if result.outcome is None else result.outcome.value
+    # A map or score name can be any text, so !a quotes it and escapes what is not printable ASCII.
+    scores = ", ".join(f"{score.name!a} {score.value}" for score in result.scores)
+    return f"{label}: {result.run}, map {result.map!a}, outcome {outcome}, scores {scores}"
+
+
+def _verdict_line(comparison: Comparison) -> str:
+    if comparison.better is None:
+        return "tie: the outcome and every score are equal"
+    better = comparison.a if comparison.better == "a" else comparison.b
+    decided_by = "outcome"
+    for score in better.scores:
+        if score.name == comparison.score:
+            decided_by = f"score {score.name!a}, {score.direction.value} is better"
+    return f"better: {comparison.better}, {better.run}, decided by {decided_by}"
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m bulwark_core.scoring",
+        description="Compare two run folders, on the outcome first and then on each score.",
+    )
+    parser.add_argument("a", type=Path, help="a run folder")
+    parser.add_argument("b", type=Path, help="the run folder to compare it with")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        # A run folder's name is its run id, which `.` or a link does not show until resolved.
+        comparison = compare_runs(args.a.resolve(), args.b.resolve())
+    except (ComparisonError, EventLogError, RunRecordError, OSError) as error:
+        print(f"error: {_printable(str(error))}", file=sys.stderr)
+        return 1
+    print(_run_line("a", comparison.a))
+    print(_run_line("b", comparison.b))
+    print(_verdict_line(comparison))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
