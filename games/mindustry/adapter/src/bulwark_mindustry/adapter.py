@@ -38,9 +38,10 @@ loaded after a game over until the next reset.
 The plugin counts map loads, and `place`, `remove` and `rotate` carry the episode the reset
 returned. The plugin refuses one sent after another map loaded, with the map-ended error, and
 checks that on the game thread, in the same turn as the action. So `act` makes one bridge call for
-each action, with no observe before it. The tick check and the observation's episode find a map
-change between other calls, such as the server's console loading a map, which starts again at
-tick 0.
+each action, with no observe before it. An observe compares the episode too. A step carries no
+episode, so only the tick check finds a map change before it, such as the server's console loading
+a map, which starts again at tick 0. That check misses a new map that is not behind the episode's
+tick, as in an episode that has not stepped yet. The next observe or action sent finds that one.
 
 The adapter hands out an observation without its `episode`. The count says how many maps the
 server loaded before, so it would make two runs of one seed differ on a server that ran something
@@ -286,7 +287,9 @@ class MindustryAdapter:
 
         Each call carries the episode, and the plugin refuses it if another map has loaded since
         the reset. That ends the episode, and raises EpisodeEndedError, with no later action sent.
-        With no episode running, it raises that error without any call.
+        With no episode running, it raises that error without any call. With no action to send,
+        because the list is empty or no action in it can be read, it makes no call, so it does not
+        notice a map change. The next observe does.
         """
         decoded = [decode_action(action) for action in actions]
         self._episode_tick()
