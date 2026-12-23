@@ -216,16 +216,14 @@ def test_a_name_cannot_start_a_workflow_command(tmp_path: Path) -> None:
     assert lines[0].startswith("1 tests passed more than once")
 
 
-@pytest.mark.parametrize(
-    ("length", "cut"), [(script.NAME_LIMIT - 5, False), (script.NAME_LIMIT - 4, True)]
-)
+@pytest.mark.parametrize(("length", "cut"), [(195, False), (196, True)])
 def test_a_long_repeated_name_is_cut_after_repr(tmp_path: Path, length: int, cut: bool) -> None:
     # The printed text is 'a::' + name, in quotes: the name has 5 characters beside its own.
     long = f'<testcase classname="a" name="{"n" * length}"/>'
     done = run(tmp_path, report(*EVERY, long, long))
     assert done.returncode == 1
     text = repr("a::" + "n" * length)
-    expected = text[: script.NAME_LIMIT] + "..." if cut else text
+    expected = text[:200] + "..." if cut else text
     assert done.stderr.endswith(f": {expected}.{FIX}")
     assert done.stderr.count("...") == int(cut)
     huge = f'<testcase classname="a" name="{"n" * 100000}"/>'
@@ -237,9 +235,16 @@ def test_a_cut_name_is_cut_after_its_escapes(tmp_path: Path) -> None:
     name = "&#10;" * 300
     long = f'<testcase classname="a" name="{name}"/>'
     done = run(tmp_path, report(*EVERY, long, long))
-    expected = repr("a::" + "\n" * 300)[: script.NAME_LIMIT] + "..."
+    expected = repr("a::" + "\n" * 300)[:200] + "..."
     assert done.stderr.endswith(f": {expected}.{FIX}")
-    assert len(expected) == script.NAME_LIMIT + 3
+
+
+def test_an_escaped_command_start_counts_toward_the_limit(tmp_path: Path) -> None:
+    # Cut first, the name would print longer than the limit.
+    long = f'<testcase classname="a" name="{"##[" * 100}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    expected = repr("a::" + "##[" * 100).replace("##[", "##\\x5b")[:200] + "..."
+    assert done.stderr.endswith(f": {expected}.{FIX}")
 
 
 @pytest.mark.parametrize("filler", [0, 1, script.NAME_LIMIT - 7, script.NAME_LIMIT - 6, 250])
