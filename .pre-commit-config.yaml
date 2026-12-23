@@ -8,7 +8,8 @@
 # every-time pip-audit and the backlog check. The three test hooks are at the manual stage, so git
 # never runs them. GitHub Actions runs the push-stage hooks and those three test hooks on every
 # pull request and every push to main (see .github/workflows/ci.yml), and all of them are required.
-# That workflow names each test hook, so add a new one to both of its jobs, or it never runs.
+# That workflow names each test hook, so add a new one to both of its jobs. A unit test
+# fails if you forget.
 
 default_install_hook_types: [pre-commit, pre-push]
 

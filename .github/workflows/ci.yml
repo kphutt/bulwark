@@ -4,7 +4,8 @@ name: verify
 # or change a push-stage check in that file only. The push-stage hooks run on a contributor's
 # machine too. The manual-stage hooks are the tests, and only this workflow runs them every time.
 # Each job names them one by one, because pre-commit passes when no hook is at the stage it is
-# asked for, but fails when a hook it is given by name is missing. Add a new test hook to both jobs.
+# asked for, but fails when a hook it is given by name is missing. Add a new test hook to both jobs;
+# scripts/tests/test_ci_workflow.py fails if one is left out.
 on:
   push:
     branches: [main]
