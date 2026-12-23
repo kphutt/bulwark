@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 
+from bulwark_core.adapter import Capabilities, Seeded
 from bulwark_core.runs import (
     MAX_SEED,
+    CodeRef,
     Distribution,
     RunFolderExistsError,
     RunRecord,
@@ -26,6 +28,21 @@ from bulwark_core.runs import (
 
 COMMIT = "3f5a9c1e8b2d4f60718293a4b5c6d7e8f9012345"
 RUN_ID = "20261128-213455-3fa9c1"
+CAPABILITIES = Capabilities(can_pause=True, fixed_step=False, seeded=Seeded.UNMEASURED)
+
+# A version 1 record as decision 0004 shows it, kept as text so no writer can change it.
+RECORD_V1 = """{
+  "format": "bulwark-run/1",
+  "run": "20261128-213455-3fa9c1",
+  "game": "mindustry",
+  "pack": {"name": "bulwark-mindustry", "version": "0.1.0"},
+  "core": {"name": "bulwark-core", "version": "0.1.0"},
+  "map": "groundZero",
+  "seed": 42,
+  "settings": {"steps_per_decision": 60, "max_steps": 36000},
+  "code": {"commit": "3f5a9c1e8b2d4f60718293a4b5c6d7e8f9012345", "diff": null}
+}
+"""
 
 
 def make(runs_dir: Path, **over: Any) -> tuple[Path, RunRecord]:
@@ -37,6 +54,7 @@ def make(runs_dir: Path, **over: Any) -> tuple[Path, RunRecord]:
         "map": "groundZero",
         "seed": 42,
         "settings": {"steps_per_decision": 60, "name": "café ☃"},
+        "capabilities": CAPABILITIES,
         "commit": COMMIT,
         "diff": b"",
     }
@@ -76,7 +94,7 @@ def test_file_layout_and_encoding(tmp_path: Path) -> None:
     assert raw.endswith(b"\n")
     assert "café".encode() in raw  # UTF-8, not \u escapes
     data = json.loads(raw)
-    assert data["format"] == "bulwark-run/1"
+    assert data["format"] == "bulwark-run/2"
     assert data["run"] == RUN_ID == folder.name
     assert list(data) == [
         "format",
@@ -87,8 +105,14 @@ def test_file_layout_and_encoding(tmp_path: Path) -> None:
         "map",
         "seed",
         "settings",
+        "capabilities",
         "code",
     ]
+    assert data["capabilities"] == {
+        "can_pause": True,
+        "fixed_step": False,
+        "seeded": "unmeasured",
+    }
     assert data["code"] == {"commit": COMMIT, "diff": None}
 
 
@@ -145,6 +169,123 @@ def test_uncopyable_nested_settings_are_refused_and_leave_no_folder(
     with pytest.raises(RunRecordError, match="which JSON cannot hold"):
         make(tmp_path / "runs", settings={"x": [value]})
     assert not (tmp_path / "runs").exists()
+
+
+# ---- the adapter's capabilities, from version 2 ----
+
+
+@pytest.mark.parametrize("can_pause", [True, False])
+@pytest.mark.parametrize("fixed_step", [True, False])
+@pytest.mark.parametrize("seeded", list(Seeded))
+def test_capabilities_round_trip(
+    tmp_path: Path, can_pause: bool, fixed_step: bool, seeded: Seeded
+) -> None:
+    capabilities = Capabilities(can_pause=can_pause, fixed_step=fixed_step, seeded=seeded)
+    folder, written = make(tmp_path / "runs", capabilities=capabilities)
+    assert json.loads((folder / "run.json").read_text("utf-8"))["capabilities"] == {
+        "can_pause": can_pause,
+        "fixed_step": fixed_step,
+        "seeded": seeded.value,
+    }
+    read = read_run(folder)
+    assert read == written
+    assert read.capabilities == capabilities
+    assert read.capabilities is not None
+    assert type(read.capabilities.seeded) is Seeded
+
+
+def test_writing_a_record_without_capabilities_says_what_is_wrong(tmp_path: Path) -> None:
+    with pytest.raises(RunRecordError) as caught:
+        make(tmp_path / "runs", capabilities=None)
+    assert str(caught.value) == "capabilities must be a Capabilities, got NoneType"
+
+
+def write_v1(runs_dir: Path) -> Path:
+    folder = runs_dir / RUN_ID
+    folder.mkdir(parents=True)
+    (folder / "run.json").write_text(RECORD_V1, encoding="utf-8", newline="\n")
+    return folder
+
+
+def test_a_version_1_record_still_reads_and_has_no_capabilities(tmp_path: Path) -> None:
+    folder = write_v1(tmp_path / "runs")
+    record = read_run(folder)
+    assert record == RunRecord(
+        run=RUN_ID,
+        game="mindustry",
+        pack=Distribution("bulwark-mindustry", "0.1.0"),
+        core=Distribution("bulwark-core", "0.1.0"),
+        map="groundZero",
+        seed=42,
+        settings={"steps_per_decision": 60, "max_steps": 36000},
+        capabilities=None,
+        code=CodeRef(COMMIT, None),
+    )
+    assert list_runs(folder.parent) == ([record], [])
+    assert (folder / "run.json").read_text(encoding="utf-8") == RECORD_V1
+
+
+@pytest.mark.parametrize(
+    "value", [None, {"can_pause": True, "fixed_step": True, "seeded": "yes"}], ids=["null", "full"]
+)
+def test_a_version_1_record_with_capabilities_is_refused(tmp_path: Path, value: Any) -> None:
+    folder = write_v1(tmp_path / "runs")
+    rewrite(folder, lambda d: d.update(capabilities=value))
+    with pytest.raises(RunRecordError, match=r"unknown \['capabilities'\]"):
+        read_run(folder)
+
+
+def test_a_version_2_record_without_capabilities_is_refused(tmp_path: Path) -> None:
+    folder, _ = make(tmp_path / "runs")
+    rewrite(folder, lambda d: d.pop("capabilities"))
+    with pytest.raises(RunRecordError) as caught:
+        read_run(folder)
+    assert str(caught.value) == (
+        f"{folder / 'run.json'}: the record has missing fields ['capabilities'] and unknown []"
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d.update(capabilities=None), "capabilities must be an object"),
+        (lambda d: d.update(capabilities=["can_pause"]), "capabilities must be an object"),
+        (
+            lambda d: d["capabilities"].pop("seeded"),
+            "capabilities has missing fields ['seeded'] and unknown []",
+        ),
+        (
+            lambda d: d["capabilities"].update(extra=True),
+            "capabilities has missing fields [] and unknown ['extra']",
+        ),
+        (
+            lambda d: d["capabilities"].update(can_pause=1),
+            "capabilities: can_pause must be True or False, got 1",
+        ),
+        (
+            lambda d: d["capabilities"].update(fixed_step="yes"),
+            "capabilities: fixed_step must be True or False, got 'yes'",
+        ),
+        (
+            lambda d: d["capabilities"].update(seeded="YES"),
+            "capabilities: 'YES' is not a valid Seeded",
+        ),
+        (
+            lambda d: d["capabilities"].update(seeded=True),
+            "capabilities: True is not a valid Seeded",
+        ),
+        (
+            lambda d: d["capabilities"].update(seeded=["yes"]),
+            "capabilities: ['yes'] is not a valid Seeded",
+        ),
+    ],
+)
+def test_malformed_capabilities_are_refused(tmp_path: Path, change: Any, message: str) -> None:
+    folder, _ = make(tmp_path / "runs")
+    rewrite(folder, change)
+    with pytest.raises(RunRecordError) as caught:
+        read_run(folder)
+    assert str(caught.value) == f"{folder / 'run.json'}: {message}"
 
 
 def test_two_runs_get_separate_folders(tmp_path: Path) -> None:
@@ -210,6 +351,8 @@ def test_seed_range_ends_are_accepted(tmp_path: Path, seed: int) -> None:
         {"settings": ["not", "an", "object"]},
         {"settings": {"x": float("nan")}},
         {"settings": {"x": object()}},
+        {"capabilities": None},
+        {"capabilities": {"can_pause": True, "fixed_step": True, "seeded": "yes"}},
     ],
 )
 def test_bad_values_are_refused_and_create_nothing(tmp_path: Path, over: dict[str, Any]) -> None:
@@ -243,7 +386,9 @@ def test_tampered_or_missing_diff_is_an_error(tmp_path: Path) -> None:
         read_run(folder)
 
 
-@pytest.mark.parametrize("fmt", ["bulwark-run/2", "bulwark-run/0", "bulwark-run/10", "bulwark-run"])
+@pytest.mark.parametrize(
+    "fmt", ["bulwark-run/3", "bulwark-run/0", "bulwark-run/02", "bulwark-run/10", "bulwark-run"]
+)
 def test_unknown_version_is_refused_with_a_clear_message(tmp_path: Path, fmt: str) -> None:
     folder, _ = make(tmp_path / "runs")
     rewrite(folder, lambda d: d.update(format=fmt, brand_new_field=1))
@@ -252,19 +397,19 @@ def test_unknown_version_is_refused_with_a_clear_message(tmp_path: Path, fmt: st
     message = str(info.value)
     assert str(folder / "run.json") in message
     assert repr(fmt) in message
-    assert "bulwark-run/1" in message
+    assert "This bulwark reads bulwark-run/1, bulwark-run/2." in message
     assert "Update bulwark" in message
     assert "unknown version" in message or fmt == "bulwark-run"
 
 
 def test_unknown_version_message_names_a_new_version(tmp_path: Path) -> None:
     folder, _ = make(tmp_path / "runs")
-    rewrite(folder, lambda d: d.update(format="bulwark-run/2"))
+    rewrite(folder, lambda d: d.update(format="bulwark-run/3"))
     with pytest.raises(UnknownFormatError, match="an unknown version"):
         read_run(folder)
 
 
-@pytest.mark.parametrize("fmt", ["bulwark-events/1", "something", 1, None])
+@pytest.mark.parametrize("fmt", ["bulwark-events/1", "something", 1, ["bulwark-run/2"], None])
 def test_foreign_format_is_refused(tmp_path: Path, fmt: Any) -> None:
     folder, _ = make(tmp_path / "runs")
     rewrite(folder, lambda d: d.update(format=fmt))
@@ -312,7 +457,7 @@ def test_reader_is_strict_about_fields(tmp_path: Path) -> None:
 
 def test_reader_refuses_bad_files(tmp_path: Path) -> None:
     for index, raw in enumerate(
-        [b"{", b"[]", b"\xff\xfe", b'{"format": "bulwark-run/1", "seed": NaN}']
+        [b"{", b"[]", b"\xff\xfe", b'{"format": "bulwark-run/2", "seed": NaN}']
     ):
         folder, _ = make(tmp_path / f"runs{index}")
         (folder / "run.json").write_bytes(raw)

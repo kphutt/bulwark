@@ -22,12 +22,14 @@ after the end. Decision 0006 has the reasons. `bulwark_core.loop` runs this loop
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Protocol
 
 # The event log holds both, so they are defined there, as the scores are.
 from bulwark_core.events import ActionResult, Outcome
+
+# The run record holds these, so they are defined there.
+from bulwark_core.runs import Capabilities, Seeded, _check_bool
 
 __all__ = [
     "ActionResult",
@@ -39,44 +41,6 @@ __all__ = [
     "Seeded",
     "StepResult",
 ]
-
-
-class Seeded(StrEnum):
-    """Whether the same map, seed, settings and actions give the same run.
-
-    YES and NO are both results of a measurement. A pack that has not measured reports UNMEASURED,
-    never YES. Only YES lets a caller expect a repeat.
-    """
-
-    YES = "yes"
-    NO = "no"
-    UNMEASURED = "unmeasured"
-
-
-def _check_bool(value: object, label: str) -> None:
-    if not isinstance(value, bool):
-        raise TypeError(f"{label} must be True or False, got {value!r}")
-
-
-@dataclass(frozen=True)
-class Capabilities:
-    """What the game supports, so the caller picks the right way to run it.
-
-    `can_pause`: the game waits between calls, so a step runs its count and then holds, unless
-    the episode ends first.
-    `fixed_step`: every step is the same length of game time.
-    `seeded`: whether a seeded run repeats, as measured.
-    """
-
-    can_pause: bool
-    fixed_step: bool
-    seeded: Seeded
-
-    def __post_init__(self) -> None:
-        _check_bool(self.can_pause, "can_pause")
-        _check_bool(self.fixed_step, "fixed_step")
-        if not isinstance(self.seeded, Seeded):
-            raise TypeError(f"seeded must be a Seeded value, got {self.seeded!r}")
 
 
 @dataclass(frozen=True)
