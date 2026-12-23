@@ -58,19 +58,22 @@ The Java plugin builds with the Gradle wrapper in `games/mindustry/plugin/`, whi
 
 Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
-- On commit: a secret scan of the staged change, a license check, file hygiene such as line endings and valid YAML, and the Python checks. Those are a check that `uv.lock` matches the `pyproject.toml` files, ruff, mypy in strict mode, the unit tests, and the core's tests run with no game pack installed. pip-audit runs on commit only when `uv.lock` changes.
-- On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files, and the kit's tests for that script (`scripts/test_check_backlog.py`).
+- On commit: a secret scan of the staged change, a license check, file hygiene such as line endings and valid YAML, and the quick Python checks. Those are a check that `uv.lock` matches the `pyproject.toml` files, ruff, and mypy in strict mode. pip-audit runs on commit only when `uv.lock` changes.
+- On push: the same checks again, plus pip-audit every time, a secret scan of the full history, every branch included, and `scripts/check_backlog.py bulwark BW`, which checks the structure of the three backlog files.
 - On both: a check that blocks a committed `.claude/` folder or `.mcp.json` file.
 
-CI runs the push-stage hooks too, on every pull request and every push to main, from `.github/workflows/ci.yml`.
+The tests take minutes, so git does not run them. They are hooks at pre-commit's manual stage: the unit tests, the core's tests with no game pack installed, and the kit's tests for `scripts/check_backlog.py`.
 
-To run every commit-stage check across the repo:
+CI runs the push-stage hooks and the tests on every pull request and every push to main, from `.github/workflows/ci.yml`. The push-stage hooks run on Linux, and the tests run on Linux and Windows. The required check, `verify`, passes only when both pass.
+
+To run every commit-stage check across the repo, then the tests:
 
 ```sh
 pre-commit run --all-files
+pre-commit run --all-files --hook-stage manual
 ```
 
-The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep them fast. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
+The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
 
 A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. Run them by hand before you open a pull request that touches the plugin or the adapter's client:
 

@@ -94,7 +94,8 @@ def test_dirty_tree_with_untracked_file_is_one_patch_that_applies(
     assert b"new.txt" not in staged_before
     # A fresh checkout of the commit plus the patch gives the same files, binary included.
     clone = tmp_path / "clone"
-    git(repo, "clone", "-q", str(repo), str(clone))
+    # A clone does not copy the repo's own settings, so it needs the same line-ending rule.
+    git(repo, "clone", "-q", "-c", "core.autocrlf=false", str(repo), str(clone))
     git(clone, "checkout", "-q", state.commit)
     (tmp_path / "p.diff").write_bytes(patch)
     git(clone, "apply", "--binary", str(tmp_path / "p.diff"))
