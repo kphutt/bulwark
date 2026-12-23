@@ -65,9 +65,9 @@ def read(report: str) -> tuple[list[str], int, int, int]:
     passed = []
     skipped = failed = 0
     for case in root.iter("testcase"):
-        if case.find("failure") is not None or case.find("error") is not None:
+        if case.find("failure") is not None or case.find("error") is not None:  # trial
             failed += 1
-        elif case.find("skipped") is not None:
+        elif case.find("skipped") is not None:  # trial
             skipped += 1
         else:
             passed.append(str(case.get("classname")))
@@ -85,14 +85,14 @@ def places_without_a_pass(passed: list[str]) -> list[int]:
     """
     places = []
     for place, path in enumerate(EXPECTED_FILES, start=1):
-        if path.removesuffix(".py").replace("/", ".") not in passed:
+        if path.removesuffix(".py").replace("/", ".") not in passed:  # trial
             places.append(place)
     return places
 
 
 def main(args: list[str]) -> int:
     # A minimum of 0, or one that is not a number, would let an empty run pass.
-    if len(args) != 2 or not re.fullmatch("[1-9][0-9]*", args[1]):
+    if len(args) != 2 or not re.fullmatch("[1-9][0-9]*", args[1]):  # trial
         sys.stderr.write("usage: check_junit.py <report.xml> <minimum passed tests, 1 or more>\n")
         return 1
     minimum = int(args[1])
@@ -102,13 +102,13 @@ def main(args: list[str]) -> int:
         sys.stderr.write("The test report is missing or cannot be read.\n")
         return 1
     passed = len(names)
-    if skipped or failed:
+    if skipped or failed:  # trial
         sys.stderr.write(
             f"Not every test ran: {passed} passed, {skipped} skipped, {failed} failed.\n"
         )
         return 1
     # More results than tests is allowed, because each subtest adds one.
-    if counted < passed:
+    if counted < passed:  # trial
         sys.stderr.write(
             f"pytest did not run every test: the report lists {passed} tests as passed, but "
             f"pytest counted {counted} results. An option such as --setup-plan does this. Look "
