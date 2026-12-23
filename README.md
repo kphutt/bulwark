@@ -2,7 +2,7 @@
 
 A framework for AI agents that play games, starting with Mindustry.
 
-The Mindustry pack works end to end. A plugin on a headless Mindustry server lets a Python program reset a seeded game, step it, read its units, waves, buildings and core, and build real blocks. The core runs an agent against it, records the run, replays the record and scores the result. A scripted baseline agent is included: on the map Maze at seed 0 it ran 9 waves before the core fell, in the one run measured. There is no language-model player yet, and no command that plays a run. You start one from Python code.
+The Mindustry pack works end to end. A plugin on a headless Mindustry server lets a Python program reset a seeded game, step it, read its units, waves, buildings and core, and build real blocks. bulwark's core runs an agent against that server, records the run as it happens and scores it at the end. It can also replay the recorded actions, to check that the observations, results and ending match the log. A scripted baseline agent is included: on the map Maze at seed 0 it ran 9 waves before the core fell, in the one run measured. There is no language-model player yet, and no command that runs an agent. To run the scripted agent today, [start a server](games/mindustry/README.md#start-a-server), then call `run_episode` from Python as [its test](games/mindustry/adapter/tests/test_agents_integration.py) does.
 
 ## What it is
 
@@ -25,7 +25,7 @@ The game waits while the agent decides. Then it runs a set number of ticks, each
 
 The 9 waves are one map and one seed. An agent that sends no actions runs 2 on Maze. The [pack README](games/mindustry/README.md#the-scripted-agent) has the settings.
 
-Not built yet: a language-model player, a command that plays a run, the map grid and enemy paths in the observation, game knowledge such as block costs, and a second game pack.
+Not built yet: a language-model player, a command that runs an agent, the map grid and enemy paths in the observation, game knowledge such as block costs, and a second game pack.
 
 ## Is this for you?
 
@@ -42,7 +42,7 @@ Not built yet: a language-model player, a command that plays a run, the map grid
 | [Protocol reference](games/mindustry/protocol.md) | The messages the plugin answers over the socket |
 | [Mindustry bridge](docs/design/mindustry-bridge.md) | How the plugin controls time, seeding and building, and the [proof results](docs/design/mindustry-bridge.md#proof-results) |
 | [Decisions](docs/decisions/) | One record per settled decision, such as how each folder is licensed |
-| [Roadmap](ROADMAP.md) | The large pieces of work, in order |
+| [Roadmap](ROADMAP.md) | What works today, and what comes next |
 | [Backlog](bulwark-backlog.md) | Open work and the next step. Closed work is in the [archive](bulwark-archive.md), and facts git can't show are in the [notes](bulwark-notes.md) |
 | [Contributor guide](AGENTS.md) | Setup, checks and conventions for people and coding agents |
 
