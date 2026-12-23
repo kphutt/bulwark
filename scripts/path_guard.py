@@ -1,5 +1,8 @@
 """Fail a pull request that touches a gate path unless its body has the two gate-path lines.
 
+GATE_PATHS, GATE_NAMES, GATE_PATTERNS and SETTINGS below say what counts as a gate path. Any link
+counts too, whatever its name.
+
 .github/workflows/path-guard.yml runs this in a checkout of the pull request's merge commit, whose
 first parent is the base branch. It reads two environment variables: PR_BODY, the pull request's
 body, and PR_HEAD_SHA, the commit the check reports on. The two lines are:
@@ -25,11 +28,13 @@ import re
 import subprocess
 import sys
 import tomllib
+from typing import Any
 
 # The gate paths under "Who merges a pull request" in AGENTS.md. Keep that list the same as this
 # one. Gitleaks skips the findings .gitleaksignore lists, integration_needed.py can skip the
 # integration tests, check_junit.py can turn the integration job green, and a change to this script
-# changes what the others need.
+# changes what the others need. Every path here and below is in lower case, and the script compares
+# in lower case, because Windows opens Conftest.py when pytest asks for conftest.py.
 GATE_PATHS = (
     ".github",
     ".pre-commit-config.yaml",
@@ -40,11 +45,8 @@ GATE_PATHS = (
     "scripts/path_guard.py",
 )
 
-# Files that can change which tests pytest runs, or what it reports. Each counts in every folder,
-# because the folder pytest starts its search in depends on the command. pyproject.toml counts too,
-# but only when its pytest settings change or it names pytest11, the entry point for pytest plugins.
-# .gitattributes is here because it can make the file that pytest reads differ from the text git
-# stores, which this script reads.
+# Settings files that count in every folder, because a tool may look in the folder it starts in or
+# beside each file it checks. They can change what a check looks at, or which tools it uses.
 GATE_NAMES = (
     "conftest.py",
     "pytest.toml",
@@ -53,7 +55,64 @@ GATE_NAMES = (
     ".pytest.ini",
     "tox.ini",
     "setup.cfg",
+    # It can make the file a tool reads differ from the text git stores, which this script reads.
     ".gitattributes",
+    # ruff skips the files these two name.
+    ".gitignore",
+    ".ignore",
+    "ruff.toml",
+    ".ruff.toml",
+    "mypy.ini",
+    ".mypy.ini",
+    "uv.toml",
+    # uv takes a path to a Python program here, not only a version.
+    ".python-version",
+    ".tool-versions",
+)
+
+# Kinds of path. Each is under a word that AGENTS.md uses for it.
+GATE_PATTERNS = {
+    # Scripts that a check runs. Their own tests are ordinary tests.
+    "scripts/": r"scripts/(?!tests/|test_[^/]*\.py$).*",
+    # Python looks in these folders for every module, so a new one here can stand in for another.
+    "src/": r"(core|games/[^/]+/adapter)/src/(?!bulwark_[^/]*/).*",
+    # Python runs these when it starts.
+    "sitecustomize": r"(.*/)?sitecustomize(\.[^/]*)?(/.*)?",
+    "usercustomize": r"(.*/)?usercustomize(\.[^/]*)?(/.*)?",
+    ".pth": r".*\.pth",
+    # Code that a diff does not show.
+    ".pyc": r".*\.pyc",
+    ".pyd": r".*\.pyd",
+    ".so": r".*\.so",
+    ".jar": r".*\.jar",
+    # mypy reads this file and not the .py file beside it.
+    ".pyi": r".*\.pyi",
+    # Python takes these for an installed package, which can name a pytest plugin.
+    ".dist-info": r"(.*/)?[^/]*\.dist-info(/.*)?",
+    ".egg-info": r"(.*/)?[^/]*\.egg-info(/.*)?",
+    # Environments and caches that a check would use again.
+    ".venv": r"(.*/)?\.venv(-[^/]*)?(/.*)?",
+    ".mutation/": r"(.*/)?\.mutation(/.*)?",
+    "__pycache__/": r"(.*/)?__pycache__(/.*)?",
+    ".mypy_cache/": r"(.*/)?\.mypy_cache(/.*)?",
+    ".ruff_cache/": r"(.*/)?\.ruff_cache(/.*)?",
+    # mise picks the tools, and can set environment variables for them.
+    "mise.toml": r"(.*/)?\.?mise(rc)?[./](.*\.)?(toml|lock)",
+    # A short name that Windows makes for a longer one, such as GITHUB~1 for .github.
+    "~1": r"(.*/)?[^/]*~[0-9][^/]*(/.*)?",
+}
+GATE_PATTERN = re.compile("|".join(GATE_PATTERNS.values()), re.DOTALL)
+
+# The most bytes this script reads of a file, and of one line in it. The TOML parser can take
+# minutes on a long line.
+PROJECT_LIMITS = (64_000, 64_000)
+LOCK_LIMITS = (1_000_000, 2_000)
+# A package pinned to one version, such as uv_build==0.13.14.
+PINNED = re.compile(r"([\w.-]+)==[\w.]+")
+# A file on PyPI's own host. The group is its name.
+PYPI_FILE = re.compile(
+    r"https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/"
+    r"([\w.-]+)"
 )
 
 REVIEW = "Security review: "
@@ -75,56 +134,111 @@ def git(*args: str) -> bytes:
     return subprocess.run(command, check=True, capture_output=True).stdout  # noqa: S603
 
 
-def changed_paths(head: str) -> list[str]:
+def changed_paths(head: str) -> dict[str, bool]:
     """Every path that merging the pull request would add, change or delete on the base branch.
 
-    A rename counts as a deletion and an addition, so moving a file out of a gate path shows. The
-    list comes from git, not from GitHub's API, so it has no page limit.
+    The value is True when the path is a link or a submodule, before or after. A rename counts as a
+    deletion and an addition, so moving a file out of a gate path shows. The list comes from git,
+    not from GitHub's API, so it has no page limit.
     """
     parents = git("rev-list", "--parents", "--max-count=1", "HEAD").decode().split()[1:]
     if len(parents) != 2 or parents[1] != head:
         raise GuardError("HEAD is not the merge of this pull request's last commit into its base")
     # Without --ignore-submodules=none, a .gitmodules file in the pull request can hide a change.
-    options = ["-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none"]
-    names = git("diff-tree", *options, parents[0], "HEAD")
-    return [name.decode("utf-8", "surrogateescape") for name in names.split(b"\0") if name]
+    options = ["-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none"]
+    fields = git("diff-tree", *options, parents[0], "HEAD").split(b"\0")
+    # Each change is two fields: `:<old mode> <new mode> <old id> <new id> <letter>`, then the path.
+    # A file's mode starts with 100, and 000000 means there is none.
+    return {
+        path.decode("utf-8", "surrogateescape"): any(
+            not mode.startswith((b"100", b"000000")) for mode in entry[1:].split()[:2]
+        )
+        for entry, path in zip(fields[:-1:2], fields[1::2], strict=True)
+    }
 
 
 def file_name(path: str) -> str:
-    # In lower case, because Windows opens Conftest.py when pytest asks for conftest.py.
-    return posixpath.basename(path).lower()
+    return posixpath.basename(path).casefold()
 
 
 def is_gate_path(path: str) -> bool:
     if file_name(path) in GATE_NAMES:
         return True
+    path = path.casefold()
+    if GATE_PATTERN.fullmatch(path):
+        return True
     return any(path == gate or path.startswith(f"{gate}/") for gate in GATE_PATHS)
 
 
-def pytest_settings(commit: str, path: str) -> object:
-    """The pytest settings in the pyproject.toml file at `path`, or None if it has none."""
+def read_toml(text: bytes, most: int, most_in_a_line: int) -> dict[str, Any]:
+    if len(text) > most or any(len(line) > most_in_a_line for line in text.split(b"\n")):
+        raise ValueError
+    return tomllib.loads(text.decode())
+
+
+def project_settings(data: dict[str, Any]) -> list[str]:
+    """Everything in a pyproject.toml file but its version, its description and its dependencies.
+
+    A package that a dependency brings in is in uv.lock. The packages that build the project are
+    not, so those stay, without the version.
+    """
+    if "pytest11" in repr(data):
+        raise ValueError  # The name that makes pytest load a plugin from an installed package.
+    data.pop("dependency-groups", None)
+    project = data.get("project", {})
+    for key in ("version", "description", "dependencies", "optional-dependencies"):
+        project.pop(key, None)
+    build = data.get("build-system", {})
+    if "requires" in build:
+        build["requires"] = [PINNED.sub(r"\1", name) for name in build["requires"]]
+    # As text, because Python reads 1 and True as equal.
+    return [repr(data)]
+
+
+def plain(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def lock_sources(data: dict[str, Any]) -> list[str]:
+    """Each package in a uv.lock file with its source, and each file that is not that package's
+    own file on PyPI.
+    """
+    found = []
+    for package in data.get("package", []):
+        found.append(f"{package['name']} {package['source']!r}")
+        for file in [*package.get("wheels", []), package.get("sdist")]:
+            if file is None:
+                continue
+            match = PYPI_FILE.fullmatch(file["url"])
+            # One spelling for `a_b-1.0.tar.gz` and `a-b-1.0.tar.gz`.
+            start = plain(f"{package['name']}-{package['version']}-")
+            if not match or not plain(match[1]).startswith(start):
+                found.append(file["url"])
+    return found
+
+
+# Files that count only when what this returns for them changes.
+SETTINGS = {
+    "pyproject.toml": (project_settings, PROJECT_LIMITS),
+    "uv.lock": (lock_sources, LOCK_LIMITS),
+}
+
+
+def settings(commit: str, path: str) -> list[str]:
+    read, limits = SETTINGS[file_name(path)]
     # The entry is `<mode> <type> <id> <path>`, or nothing when the commit has no such file. Without
     # --literal-pathspecs, git reads a path that starts with a colon as a pattern.
     entry = git("--literal-pathspecs", "ls-tree", commit, "--", path).split()
-    if not entry:
-        return None
-    if not entry[0].startswith(b"100"):
-        raise ValueError  # A link or a submodule.
-    text = git("cat-file", "blob", entry[2].decode())
-    if len(text) > 64_000:
-        raise ValueError  # The parser can take minutes on a long line.
-    data = tomllib.loads(text.decode())
-    if "pytest11" in repr(data):
-        raise ValueError  # The name that makes pytest load a plugin from an installed package.
-    return data.get("tool", {}).get("pytest")
+    text = git("cat-file", "blob", entry[2].decode()) if entry else b""
+    return read(read_toml(text, *limits))
 
 
-def changes_pytest_settings(path: str) -> bool:
-    if file_name(path) != "pyproject.toml":
+def changes_settings(path: str) -> bool:
+    if file_name(path) not in SETTINGS:
         return False
     try:
-        return pytest_settings("HEAD^1", path) != pytest_settings("HEAD", path)
-    except (ValueError, AttributeError, RecursionError):
+        return settings("HEAD^1", path) != settings("HEAD", path)
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return True  # Not a file with settings this script can read, so it counts.
 
 
@@ -167,7 +281,11 @@ def main() -> int:
     try:
         body = os.environ["PR_BODY"]
         changed = changed_paths(os.environ["PR_HEAD_SHA"])
-        gates = [path for path in changed if is_gate_path(path) or changes_pytest_settings(path)]
+        gates = [
+            path
+            for path, is_link in changed.items()
+            if is_link or is_gate_path(path) or changes_settings(path)
+        ]
     except KeyError as error:
         print(f"path guard: the environment variable {error} is not set")
         return 1
