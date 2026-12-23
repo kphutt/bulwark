@@ -212,6 +212,22 @@ def test_a_name_cannot_start_a_workflow_command(tmp_path: Path) -> None:
     assert lines[0].startswith("1 tests passed more than once")
 
 
+@pytest.mark.parametrize(
+    ("length", "cut"), [(script.NAME_LIMIT - 5, False), (script.NAME_LIMIT - 4, True)]
+)
+def test_a_long_repeated_name_is_cut_after_repr(tmp_path: Path, length: int, cut: bool) -> None:
+    # The printed text is 'a::' + name, in quotes: the name has 5 characters beside its own.
+    long = f'<testcase classname="a" name="{"n" * length}"/>'
+    done = run(tmp_path, report(*EVERY, long, long))
+    assert done.returncode == 1
+    text = repr("a::" + "n" * length)
+    expected = text[: script.NAME_LIMIT] + "..." if cut else text
+    assert done.stderr.endswith(f": {expected}.\n")
+    assert done.stderr.count("...") == int(cut)
+    huge = f'<testcase classname="a" name="{"n" * 100000}"/>'
+    assert len(run(tmp_path, report(*EVERY, huge, huge)).stderr) < 1000
+
+
 def test_repeated_and_places_helpers() -> None:
     assert script.repeated([("a", "p"), ("b", "p"), ("a", "p"), ("a", "p"), ("b", "p")]) == [
         ("a", "p"),

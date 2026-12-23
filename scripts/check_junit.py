@@ -15,9 +15,10 @@ minimum would not mean that many different tests ran. No test is
 skipped today, so a skip means a test that did not run: fix it or make this check allow it. The
 workflow sets the minimum, a little under the real count, so the loss of a few tests can still pass
 while each file keeps one. On success it prints one line with the counts and the minimum, for the
-job summary. It prints no test file's name, because the runner reads commands from a step's output.
-It gives a missing file's place in EXPECTED_FILES instead. It does name a repeated test, as a Python
-string literal on one line that starts with fixed text, so a name cannot start a command.
+job summary. It gives a missing file's place in EXPECTED_FILES, not its name, because the runner
+reads commands from a step's output. It does name a repeated test, class name first, and that holds
+its file's path. The name is a Python string literal on one line, cut to NAME_LIMIT characters,
+after fixed text, so a name cannot start a command or flood the log.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -57,6 +58,8 @@ EXPECTED_FILES = (
 
 # How many repeated tests the failure message names.
 SHOWN = 3
+# The most characters of one repeated test's name that the message prints, after repr.
+NAME_LIMIT = 200
 
 
 def read(report: str) -> tuple[list[tuple[str, str]], int, int, int]:
@@ -148,7 +151,10 @@ def main(args: list[str]) -> int:
         )
     if again:
         # repr keeps a name on one line, so it cannot start a workflow command.
-        shown = ", ".join(repr(f"{classname}::{name}") for classname, name in again[:SHOWN])
+        named = [repr(f"{classname}::{name}") for classname, name in again[:SHOWN]]
+        shown = ", ".join(
+            text if len(text) <= NAME_LIMIT else text[:NAME_LIMIT] + "..." for text in named
+        )
         more = f", and {len(again) - SHOWN} more" if len(again) > SHOWN else ""
         sys.stderr.write(
             f"{len(again)} tests passed more than once under the same class name and test name, "
