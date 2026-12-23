@@ -73,7 +73,7 @@ pre-commit run --all-files
 pre-commit run --all-files --hook-stage manual
 ```
 
-The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
+The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the checks yet.
 
 A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. Run them by hand before you open a pull request that touches the plugin or the adapter's client:
 

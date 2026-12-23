@@ -6,9 +6,9 @@
 # tests and pip-audit. Most checks run at both commit and push, so a commit made with --no-verify
 # is still checked before it leaves the machine. Three run at push only: the history scan, the
 # every-time pip-audit and the backlog check. The three test hooks are at the manual stage, so git
-# never runs them. GitHub Actions runs the push-stage and the manual-stage hooks on every pull
-# request and every push to main (see .github/workflows/ci.yml), so the local and cloud checks
-# cannot drift apart. A hook at the manual stage only is still a required check on GitHub.
+# never runs them. GitHub Actions runs the push-stage hooks and those three test hooks on every
+# pull request and every push to main (see .github/workflows/ci.yml), and all of them are required.
+# That workflow names each test hook, so add a new one to both of its jobs, or it never runs.
 
 default_install_hook_types: [pre-commit, pre-push]
 
