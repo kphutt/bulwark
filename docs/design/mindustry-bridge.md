@@ -255,7 +255,7 @@ A sandbox layout has one small group each of a sorter, an inverted sorter, an ov
 
 - A reset gave the same first observation in every pair, on one server or on two.
 - Since the pathfinder fix, every step of every pair of the repeat check's runs repeated exactly, through five waves, with the duos firing, buildings destroyed and, for some seeds, the core lost at the same tick.
-- Since a reset also turns off the place sound and empties the entity pools, no sign is left that a run depends on what the server ran before it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them.
+- Since a reset also turns off the place sound and empties the entity pools, a full game played before a run no longer changed it: every pair of 12 scripted runs on Maze, to the core's loss, repeated exactly, whatever ran between them. A game that is reset too early still can, as below.
 - In those runs, the only blocks built were two drills that each fed a duo directly, or the scripted agent's copper walls and single conveyor tiles. No conveyor or router carried an item, and a run where they did was found not to repeat.
 - Since a building's neighbours have a fixed order, runs with drills, merging belts, routers and duos on Fork repeat too, through wave 3 in the longest: 30 of 30 replays matched, at once, after another game and on a fresh server.
 - A longer run of 8 waves, with belts, drills, routers and duos, repeats too: 6 of 6 replays matched, from three fresh servers. The 3 of them on a used server came straight after a full game played to the core's loss.
