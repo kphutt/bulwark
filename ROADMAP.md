@@ -6,11 +6,21 @@ created: 2026-11-10
 
 # Roadmap
 
-The large pieces of work, in the order they are planned. Open work and the next step live in [bulwark-backlog.md](bulwark-backlog.md).
+What works today, and what comes next. Open work and the next step live in [bulwark-backlog.md](bulwark-backlog.md).
 
-1. The core adapter interface. The reset, observe, act and step methods, and the capabilities a game reports. It is sketched in [the architecture doc](docs/design/architecture.md), tested by the Mindustry bridge proof, then written in code.
-2. The Mindustry bridge. A headless-server plugin and a Python adapter that pause the game, step it a set number of ticks, read full state and apply real construction. The design is in [the bridge doc](docs/design/mindustry-bridge.md).
-3. The core run loop, run records and event log. Every run is repeatable from its record, and every step is logged.
-4. Scoring and outcomes. Each pack supplies its scores, and the core compares runs on them.
-5. A first Mindustry agent. A scripted agent that survives early waves, as a baseline for every agent after it.
-6. A second game pack. It tests which parts of the core are truly general, and moves shared code out of the Mindustry pack.
+## Built
+
+- The core adapter interface. Four methods run a game: `reset`, `observe`, `act` and `step`. A fifth, `capabilities`, reports what the game supports, such as pausing. [The architecture doc](docs/design/architecture.md) describes the interface.
+- The Mindustry bridge. A plugin on a headless server and a Python adapter control the game. They pause it, step it a set number of ticks, read its state, and place, remove and rotate real blocks. The design is in [the bridge doc](docs/design/mindustry-bridge.md).
+- The core run loop, run records, event log and replay. A replay sends the logged actions to a fresh game and compares every observation with the log.
+- Scoring and outcomes. The core compares two runs by outcome first, then by the scores the game pack defines.
+- A first Mindustry agent. A scripted agent gives a baseline to compare new agents with. It knows where to build on one map, Maze.
+
+## Still to build
+
+These are in no particular order, because the order isn't decided yet.
+
+- A command that runs an agent, records the run and prints its score.
+- A first agent driven by a language model.
+- Richer observations and commands for Mindustry: the map grid, enemy paths, a command that sets a block's options, and game facts such as block costs.
+- A second game pack. It will show how well the core works for another game. Code in the Mindustry pack that both packs need will move into the core.
