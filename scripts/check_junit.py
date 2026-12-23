@@ -1,15 +1,17 @@
-"""Fail unless a pytest JUnit report shows enough passed tests, for the integration workflow.
+"""Fail unless a pytest JUnit report shows that the integration tests ran, for the workflow.
 
     python scripts/check_junit.py <report.xml> <minimum>
 
 pytest exits 0 when it runs no test: with `--collect-only` in its options, or when every test is
 skipped. It also exits 0 when a `-k`, a `--deselect` or a conftest.py hook drops most of the tests,
 and a dropped test is not in the report. This reads the report and exits 1 unless at least <minimum>
-tests passed and none failed, errored or was skipped. No test is skipped today, so a skip means a
-test that did not run: fix it or make this check allow it. The workflow sets the minimum, a little
-under the real count, so a small loss, even of whole small test files, can still pass. On success it
-prints one line with the counts and the minimum, for the job summary. It prints no test name or file
-name, because the runner reads commands from a step's output.
+tests passed, every file in EXPECTED_FILES has a passed test outside a class, and none failed,
+errored or was skipped. No test is skipped today, so a skip means a test that did not run: fix it or
+make this check allow it. The workflow sets the minimum, a little under the real count, so the loss
+of a few tests can still pass while each file keeps one. On success it prints one line with the
+counts and the minimum, for the job summary. It prints no test name and no test file's name, because
+the runner reads commands from a step's output. It gives a missing file's place in EXPECTED_FILES
+instead.
 
 It cannot stop code in the pull request from faking the report, since that code runs in the same
 job. Read every change to any code or configuration the job runs. The comment on the workflow's last
@@ -23,19 +25,58 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+# Every integration test file, in sorted order. Unit tests fail when this list differs from the
+# test_*_integration.py files in the repo, or from the files where pytest finds the mark. It is
+# written out here, and not read from the disk, so a pull request that removes a test file must also
+# change this gate path.
+EXPECTED_FILES = (
+    "games/mindustry/adapter/tests/test_adapter_integration.py",
+    "games/mindustry/adapter/tests/test_agents_integration.py",
+    "games/mindustry/adapter/tests/test_belts_integration.py",
+    "games/mindustry/adapter/tests/test_bridge_integration.py",
+    "games/mindustry/adapter/tests/test_game_over_integration.py",
+    "games/mindustry/adapter/tests/test_history_integration.py",
+    "games/mindustry/adapter/tests/test_lookup_integration.py",
+    "games/mindustry/adapter/tests/test_pathing_integration.py",
+    "games/mindustry/adapter/tests/test_place_integration.py",
+    "games/mindustry/adapter/tests/test_proximity_refusal_integration.py",
+    "games/mindustry/adapter/tests/test_recorded_run_integration.py",
+    "games/mindustry/adapter/tests/test_remove_rotate_integration.py",
+    "games/mindustry/adapter/tests/test_repeat_integration.py",
+    "games/mindustry/adapter/tests/test_reset_integration.py",
+    "games/mindustry/adapter/tests/test_reset_refusal_integration.py",
+    "games/mindustry/adapter/tests/test_scoring_integration.py",
+)
 
-def counts(report: str) -> tuple[int, int, int]:
-    """Return the passed, skipped and failed-or-errored test counts of a JUnit report."""
+
+def read(report: str) -> tuple[list[str], int, int]:
+    """Return each passed test's classname, and the skipped and failed-or-errored test counts."""
     root = ET.fromstring(report)  # noqa: S314
-    passed = skipped = failed = 0
+    passed = []
+    skipped = failed = 0
     for case in root.iter("testcase"):
         if case.find("failure") is not None or case.find("error") is not None:
             failed += 1
         elif case.find("skipped") is not None:
             skipped += 1
         else:
-            passed += 1
+            passed.append(str(case.get("classname")))
     return passed, skipped, failed
+
+
+def places_without_a_pass(passed: list[str]) -> list[int]:
+    """Return the places in EXPECTED_FILES, counted from 1, of the files with no passed test.
+
+    By default, pytest's report has no file attribute. A test's classname is its file's path from
+    the repo root, with dots for slashes and no .py. For a test in a class, a dot and the class
+    follow. Such a test does not count here, because a file in a folder named like the listed file
+    can have the same classname. So each listed file needs a passed test outside a class.
+    """
+    places = []
+    for place, path in enumerate(EXPECTED_FILES, start=1):
+        if path.removesuffix(".py").replace("/", ".") not in passed:
+            places.append(place)
+    return places
 
 
 def main(args: list[str]) -> int:
@@ -45,23 +86,34 @@ def main(args: list[str]) -> int:
         return 1
     minimum = int(args[1])
     try:
-        passed, skipped, failed = counts(Path(args[0]).read_text(encoding="utf-8"))
+        names, skipped, failed = read(Path(args[0]).read_text(encoding="utf-8"))
     except (OSError, ValueError, ET.ParseError):
         sys.stderr.write("The test report is missing or cannot be read.\n")
         return 1
+    passed = len(names)
     if skipped or failed:
         sys.stderr.write(
             f"Not every test ran: {passed} passed, {skipped} skipped, {failed} failed.\n"
         )
         return 1
+    places = places_without_a_pass(names)
     if passed < minimum:
         sys.stderr.write(
             f"Too few tests ran: {passed} passed, and the minimum is {minimum}. If tests were "
             "removed on purpose, lower the minimum in .github/workflows/integration.yml.\n"
         )
+    if places:
+        sys.stderr.write(
+            f"No test outside a class passed in {len(places)} of the {len(EXPECTED_FILES)} "
+            "expected test files. Their places in EXPECTED_FILES in scripts/check_junit.py, "
+            f"counted from 1: {', '.join(map(str, places))}. If a file was removed on purpose, "
+            "take it off that list.\n"
+        )
+    if passed < minimum or places:
         return 1
     sys.stdout.write(
-        f"Integration tests ran: {passed} passed, 0 skipped. The minimum is {minimum} passed.\n"
+        f"Integration tests ran: {passed} passed, 0 skipped. The minimum is {minimum} passed. "
+        f"Each of the {len(EXPECTED_FILES)} expected test files had a passed test.\n"
     )
     return 0
 
