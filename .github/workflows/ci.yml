@@ -37,7 +37,7 @@ jobs:
           python-version-file: .python-version
 
       # Pinned by hash. pre-commit.in, beside the file named here, says how to update it. -I keeps a
-      # pip.py in the checkout from running in place of pip.
+      # pip.py at the root of the checkout from running in place of pip.
       - name: Install pre-commit (wheels only)
         run: python -I -m pip install --only-binary ":all:" --require-hashes -r .github/requirements/pre-commit.txt
 
@@ -67,7 +67,7 @@ jobs:
           python-version-file: .python-version
 
       # Pinned by hash. pre-commit.in, beside the file named here, says how to update it. -I keeps a
-      # pip.py in the checkout from running in place of pip.
+      # pip.py at the root of the checkout from running in place of pip.
       - name: Install pre-commit (wheels only)
         run: python -I -m pip install --only-binary ":all:" --require-hashes -r .github/requirements/pre-commit.txt
 

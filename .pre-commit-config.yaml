@@ -74,8 +74,8 @@ repos:
   # as committed and never rewrites it. Keep the commit and push stages to seconds: a hook that
   # runs tests goes at the manual stage. A test that starts a real Mindustry server is an
   # integration test and stays out of all of these hooks.
-  # Every Python here runs with -I, so a file in the checkout can't stand in for a tool or a
-  # standard module.
+  # Every `python` command here has -I, so a file in the current folder or in the script's folder
+  # can't run in place of the tool or of a standard module.
   - repo: local
     hooks:
       - id: uv-lock-check

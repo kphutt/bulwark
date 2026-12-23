@@ -1,10 +1,11 @@
 """Every pip install step in a workflow must take its packages, by hash, from .github/requirements/.
 
-This reads the text of each `run` step and refuses `pip install`, pipx, `uv tool` and uvx, except
-the one pinned pip command. It does not look at other ways to install or download, such as
-`pip download` or an action, at settings that change what pip does, such as a `PIP_` variable in
-`env` or setup-python's `pip-version`, or at a script or hook that a step starts. A pull request
-that changes a file under .github/ needs a security review, which has to catch those.
+This reads the text of each `run` step and refuses `pip install`, pipx, `uv tool`, `uv run --with`
+and uvx, except the one pinned pip command. It matches by spelling, so it does not see the same
+command written in a way it does not know. It does not look at other ways to install or download,
+such as `pip download` or an action, at settings that change what pip does, such as a `PIP_`
+variable in `env` or setup-python's `pip-version`, or at a script or hook that a step starts. A pull
+request that changes a file under .github/ needs a security review, which has to catch those.
 """
 
 from __future__ import annotations
@@ -21,7 +22,12 @@ REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((REPO / ".github" / "workflows").glob("*.y*ml"))
 FOLDER = REPO / ".github" / "requirements"
 LOCKS = sorted(FOLDER.glob("*.txt"))
-INSTALL = re.compile(r"\bpip[\d.]*\b.*\binstall\b|\bpipx\b|\buvx\b|\buv\s+tool\b", re.DOTALL)
+INSTALL = re.compile(
+    r"\bpip[\d.]*\b.*\binstall\b|\bpipx\b|\buvx\b"
+    # uv's own options, each with or without a value, can come before the command.
+    r"|\buv\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*(?:tool\s|run\b[^\n]*\s--with(?:-\w+)?[\s=])",
+    re.DOTALL,
+)
 # The whole step, so it can't name one more package or turn the hash check off again. Without -I, a
 # pip.py at the root of the checkout would run in place of pip.
 PINNED_INSTALL = re.compile(
@@ -45,7 +51,7 @@ def install_steps(workflow: dict[str, Any]) -> list[str]:
         for job in workflow["jobs"].values()
         for step in job.get("steps", [])
     ]
-    return [run for run in runs if INSTALL.search(run)]
+    return [run for run in runs if INSTALL.search(re.sub(r"\\\r?\n", " ", run))]
 
 
 def entries(text: str) -> list[str]:
@@ -82,6 +88,10 @@ def test_every_pip_install_in_a_workflow_uses_a_hashed_file() -> None:
         "pipx install uv",
         "uv tool install pre-commit",
         "uvx pre-commit run",
+        "uv --quiet tool run pre-commit",
+        "uv --directory a tool install pre-commit",
+        "uv run --with uv python -I a.py",
+        "uv --quiet run --frozen \\\n  --with=uv a",
         # The pinned command, but with a pip.py in the checkout able to run in place of pip.
         'python -m pip install --only-binary ":all:" --require-hashes'
         " -r .github/requirements/uv.txt",
@@ -91,6 +101,13 @@ def test_every_pip_install_in_a_workflow_uses_a_hashed_file() -> None:
 def test_an_install_without_the_hash_check_is_found_and_refused(run: str) -> None:
     assert install_steps({"jobs": {"a": {"steps": [{"uses": "x"}, {"run": run}]}}}) == [run]
     assert not PINNED_INSTALL.fullmatch(run)
+
+
+@pytest.mark.parametrize(
+    "run", ["uv sync --locked", "uv run --frozen python -I -m pytest", "uv --quiet run tool-a"]
+)
+def test_a_step_that_installs_no_other_package_is_left_alone(run: str) -> None:
+    assert install_steps({"jobs": {"a": {"steps": [{"run": run}]}}}) == []
 
 
 @pytest.mark.parametrize("extra", [" uv", " --no-require-hashes", " || true", "\npip install uv"])
