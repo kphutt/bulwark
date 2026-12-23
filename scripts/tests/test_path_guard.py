@@ -438,6 +438,8 @@ def test_the_workflow_keeps_the_body_out_of_the_shell_and_has_no_extra_rights() 
     job = path_guard["jobs"]["path-guard"]
     assert "permissions" not in job
     assert [step["run"] for step in job["steps"] if "${{" in step.get("run", "")] == []
+    # The version is not read from a file, because the pull request could change that file.
+    assert job["steps"][1]["with"] == {"python-version": "3.13"}
     script = job["steps"][-1]
     assert script["env"] == {
         "PR_BODY": "${{ github.event.pull_request.body }}",
