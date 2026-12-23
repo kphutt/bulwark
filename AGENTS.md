@@ -64,7 +64,7 @@ Once installed, git runs the checks in `.pre-commit-config.yaml` at two points.
 
 The tests take minutes, so git does not run them. They are hooks at pre-commit's manual stage: the unit tests, the core's tests with no game pack installed, and the kit's tests for `scripts/check_backlog.py`.
 
-CI runs the push-stage hooks and the tests on every pull request and every push to main, from `.github/workflows/ci.yml`. The push-stage hooks run on Linux, and the tests run on Linux and Windows. The required check, `verify`, passes only when both pass.
+CI runs the push-stage hooks and the tests on every pull request and every push to main, from `.github/workflows/ci.yml`. The push-stage hooks run on Linux, and the tests run on Linux and Windows. The required check, `verify`, passes only when both pass. GitHub starts neither this run nor the integration run below when the commit message holds one of its [skip commands](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs), such as `[skip ci]`.
 
 To run every commit-stage check across the repo, then the tests:
 
@@ -75,7 +75,7 @@ pre-commit run --all-files --hook-stage manual
 
 The hooks run Python tools through uv, pinned in `.pre-commit-config.yaml`, against `uv.lock` as committed. Keep the commit and push stages to seconds, and put a hook that runs tests at the manual stage. Add that hook to both jobs in `ci.yml` too, or it never runs. A test that starts a real Mindustry server, or builds the plugin, stays out of them. The Gradle build is not one of the hooks.
 
-A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides, and says which in the job summary. The job fails unless a test passed and none was skipped. That run is not a required check yet, so read its result before you merge. To run them on your machine:
+A test that starts a real server carries the pytest mark `integration`. The root `pyproject.toml` leaves those tests out of every plain pytest run, the hooks included. GitHub runs them on every pull request into `main`, from `.github/workflows/integration.yml`, and skips them when only docs changed, as `scripts/integration_needed.py` decides, and says which in the job summary. It also runs them on pushes to `main`, whatever changed. The job fails when a test is skipped or when fewer tests pass than the minimum the workflow sets. A pull request that takes the count below the minimum on purpose must lower the minimum too. That run is not a required check yet, so read its result before you merge. To run them on your machine:
 
 ```sh
 mise exec -- uv run python -m pytest -m integration
@@ -156,10 +156,11 @@ Run these from a clean checkout of `main`, on a branch named for the pass.
 
 Every pull request lands through review. Branch protection on GitHub requires a pull request and the strict `verify` check, and it applies to admins too. It does not require a code-owner review. A required path guard for the gate paths is backlog item BW-2. [Decision 0013](docs/decisions/0013-the-agent-merges-a-weakening-change-on-evidence.md) has the reasons.
 
-1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting.
+1. **The agent may merge.** It may merge a pull request, including one that touches `.github/CODEOWNERS` paths, with `gh merge-safe <pr> --squash --body … --match-head-commit <sha>`. All of these must hold: the automated review is clean on the final head commit, every review thread is resolved, and the required checks pass on that head. Never turn on GitHub's auto-merge setting. Keep GitHub's skip commands, such as `[skip ci]`, out of the squash title and body. After the merge, check with `gh run list --workflow integration.yml --commit <merge sha>` that a run started, and read its result.
 2. **Approve with data.** Just before `gh merge-safe` runs, the agent posts one pull request comment titled "Merge record", never in the squash body. Each line is one line long and has a source:
    - The automated review's URL and the head SHA it names. That SHA must equal the head being merged.
    - The names of the checks that are green on that SHA.
+   - `integration` on that SHA: "tests ran, N passed" or "skipped, only docs changed", from the run's job summary, or "failed, cancelled or missing". The last one stops the merge until its cause is written down and a run on the head is green.
    - Threads, as resolved / total, plus each deferred low-priority finding and its follow-up.
    - Only where it applies: for gate paths, the security-review result and one of strengthens, neutral or weakens; for new or changed pins, the upstream digest each was checked against; for new or changed logic, the mutation-test numbers, from the command below for Python; for a change under point 4, what gets weaker, the Decision or Dial line, and when the body last changed, which must be before the clean review started.
 

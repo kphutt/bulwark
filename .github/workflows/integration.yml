@@ -5,6 +5,18 @@ name: integration
 # docs, as the base branch's scripts/integration_needed.py decides, the job passes without running
 # the tests, and says so in the job summary. It is not a required check yet.
 #
+# A push to main runs the tests too, even when it changed only docs. So if a pull request skipped
+# the tests by mistake and broke one, the run on main fails soon after the merge.
+#
+# GitHub starts no run, for a push or a pull request, when the message of its last commit holds
+# [skip ci], [ci skip], [no ci], [skip actions] or [actions skip], or ends with the trailer
+# `skip-checks: true`. Nothing in this file can change that, so AGENTS.md asks whoever merges to
+# check that the run on main started.
+#
+# A pull request whose base branch is changed to main gets no run until its next push, or until it
+# is closed and reopened. GitHub calls that change `edited`, which is not one of the events that
+# start this workflow. Adding it would start a new run on every edit of a title or a body.
+#
 # It can also be started by hand, on any branch, and then it always runs the tests:
 #
 #     gh workflow run integration.yml --ref <branch>
@@ -14,6 +26,8 @@ name: integration
 # other workflows.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   # Do not add a `paths:` filter: once this is a required check, a pull request the filter leaves
   # out would wait for it forever.
   pull_request:
@@ -23,8 +37,9 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to a pull request cancels its older run. Runs started by hand never cancel each
-  # other, so the same commit can run several times at once.
+  # A newer push to a pull request cancels its older run. Every other run has a group of its own.
+  # So each run on main finishes, and the next push cannot hide a failure. Runs started by
+  # hand never cancel each other either, so the same commit can run several times at once.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
@@ -44,7 +59,8 @@ jobs:
       # git or of the script, fails this step and so the job. Uses the runner's own python3, so a
       # pull request with only docs installs nothing. -I keeps a new file in the checkout, such as
       # re.py, from being imported in place of Python's own. Every step below runs unless this one
-      # wrote `needed=false`.
+      # wrote `needed=false`. A push to main and a run started by hand never get here, so they
+      # always run the tests: the same decision again would repeat a wrong skip, not catch it.
       - name: Check whether only docs changed
         id: docs
         if: github.event_name == 'pull_request'
@@ -113,11 +129,19 @@ jobs:
           mise exec -- uv run --frozen python -m pytest -m integration -ra --durations=20
           --junitxml="${RUNNER_TEMP}/integration-junit.xml"
 
-      # pytest exits 0 when it runs no test, for example with --collect-only in its options. This
-      # fails unless the report shows a test passed, and none skipped or failed, and puts the
-      # counts in the job summary. Code in the pull request runs in this same job and can still
-      # fake the report, so read every change to pyproject.toml, mise.toml, conftest.py and
-      # scripts/check_junit.py.
+      # pytest exits 0 when it runs no test, for example with --collect-only in its options, or only
+      # a few, for example with -k. This fails unless the report shows at least 210 tests passed,
+      # and none skipped or failed, and puts the counts in the job summary. 220 tests passed when
+      # 210 was chosen, on 2026-12-23. While 220 pass, the job stays green when up to 10 are lost,
+      # and more as the suite grows. The six smallest test files hold 9 together, the replay and
+      # repeat checks among them, so all six could go unseen. When more than 230 pass, raise the
+      # minimum to 10 under the count, here and in scripts/tests/test_integration_needed.py.
+      #
+      # Code in the pull request runs in this same job and can still fake the report. So read every
+      # change to any code or configuration the job runs, such as scripts/check_junit.py, a test or
+      # a module it imports, conftest.py, pyproject.toml, a new pytest.ini, .pytest.ini, pytest.toml
+      # or .pytest.toml (pytest reads these before pyproject.toml), mise.toml, uv.lock and the
+      # Gradle files.
       - name: Check that the tests ran
         if: steps.docs.outputs.needed != 'false'
-        run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" >> "${GITHUB_STEP_SUMMARY}"
+        run: python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 210 >> "${GITHUB_STEP_SUMMARY}"

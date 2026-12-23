@@ -317,11 +317,46 @@ PYTEST_COMMAND = (
     '--junitxml="${RUNNER_TEMP}/integration-junit.xml"'
 )
 NEEDED = "steps.docs.outputs.needed != 'false'"
+# The whole deciding step. It can skip every test, so a change to it must be made here too.
+DECIDE_STEP = {
+    "name": "Check whether only docs changed",
+    "id": "docs",
+    "if": "github.event_name == 'pull_request'",
+    "run": """\
+listed="$(git ls-tree --name-only HEAD^1 -- scripts/integration_needed.py)"
+if [ -z "${listed}" ]
+then
+  echo "needed=true" >> "${GITHUB_OUTPUT}"
+else
+  git show HEAD^1:scripts/integration_needed.py > "${RUNNER_TEMP}/integration_needed.py"
+  python3 -I "${RUNNER_TEMP}/integration_needed.py" >> "${GITHUB_OUTPUT}"
+fi
+""",
+}
+
+
+def test_the_deciding_step_is_exactly_this_text() -> None:
+    assert load_workflow()["jobs"]["integration"]["steps"][1] == DECIDE_STEP
+
+
+def test_a_push_to_main_always_gets_a_run_of_its_own() -> None:
+    workflow = load_workflow()
+    assert workflow["on"]["push"] == {"branches": ["main"]}
+    # Only a pull request shares a group, and so only a pull request's run can be cancelled.
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-"
+        "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+        "cancel-in-progress": "true",
+    }
 
 
 def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false() -> None:
     workflow = load_workflow()
-    assert workflow["on"] == {"workflow_dispatch": "", "pull_request": {"branches": ["main"]}}
+    assert workflow["on"] == {
+        "workflow_dispatch": "",
+        "push": {"branches": ["main"]},
+        "pull_request": {"branches": ["main"]},
+    }
     assert workflow["permissions"] == {"contents": "read"}
     # No workflow-level env or defaults, which could change how a step runs or hide a failure.
     assert set(workflow) == {"name", "on", "permissions", "concurrency", "jobs"}
@@ -330,15 +365,10 @@ def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false(
     # No job-level env, defaults, if, continue-on-error or permissions either.
     assert set(job) == {"runs-on", "timeout-minutes", "steps"}
 
-    checkout, decide, summary, *rest = job["steps"]
+    checkout, _decide, summary, *rest = job["steps"]
     assert checkout["with"] == {"fetch-depth": "2", "persist-credentials": "false"}
-    # A run started by hand skips this step, so `needed` is empty and every later step runs.
-    assert decide["id"] == "docs"
-    assert decide["if"] == "github.event_name == 'pull_request'"
-    assert (
-        'python3 -I "${RUNNER_TEMP}/integration_needed.py" >> "${GITHUB_OUTPUT}"' in decide["run"]
-    )
-    assert "git show HEAD^1:scripts/integration_needed.py > " in decide["run"]
+    # A push to main and a run started by hand skip the deciding step, so `needed` is empty and
+    # every later step but the summary runs.
     assert summary["if"] == "steps.docs.outputs.needed == 'false'"
     assert summary["run"] == (
         'echo "Integration tests skipped: only docs changed." >> "${GITHUB_STEP_SUMMARY}"\n'
@@ -348,7 +378,7 @@ def test_the_workflow_runs_on_every_pull_request_and_skips_only_on_needed_false(
     # The whole command, so nothing after it, such as `; true`, can hide a failure.
     assert rest[-2]["run"] == PYTEST_COMMAND
     assert rest[-1]["run"] == (
-        'python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" '
+        'python -I scripts/check_junit.py "${RUNNER_TEMP}/integration-junit.xml" 210 '
         '>> "${GITHUB_STEP_SUMMARY}"'
     )
     for step in job["steps"]:
