@@ -77,7 +77,10 @@ final class Clock implements ApplicationListener {
     /** A step was asked for with no map loaded. */
     static final int NO_GAME = -32000;
 
-    /** The map ended, or another one loaded, while a step was running. */
+    /**
+     * The map ended, or another one loaded, while a step was running, or a place, remove or rotate
+     * was sent for another episode than the loaded map's.
+     */
     static final int MAP_ENDED = -32001;
 
     /** The app's frame wait, or null if this app has none the clock can change. */

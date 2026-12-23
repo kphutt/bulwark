@@ -191,7 +191,7 @@ Asks the plugin which protocol version it speaks and which Mindustry version it 
 
 ### reset
 
-Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes. It works whether or not a map is loaded, and it replaces the map that is.
+Starts a run: loads a map by name, seeds the game's random sources, applies the settings, and replies with the first observation. The game starts paused at tick 0, so the first [step](#step) of `n` ticks ends at tick `n`. Two resets with the same map, seed and settings reply with the same bytes, except for the observation's `episode`, which goes up with each load. See [Repeatable bytes](#repeatable-bytes). A reset works whether or not a map is loaded, and it replaces the map that is.
 
 `method`: `"reset"`
 
