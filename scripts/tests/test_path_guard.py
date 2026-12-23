@@ -63,6 +63,9 @@ GATE_EXAMPLES = (
     "scripts/mutation/requirements.txt",
     "scripts/new_check.py",
     "scripts/python_checks.py",
+    # A test's name on something that is not a test.
+    "scripts/test_data.txt",
+    "scripts/test_x/a.py",
     # A new module beside a workspace package.
     "core/src/readline.py",
     "core/src/extra/__init__.py",
@@ -111,6 +114,8 @@ GATE_EXAMPLES = (
     ".mise.local.toml",
     "mise.ci.toml",
     ".miserc.toml",
+    ".rtx.toml",
+    ".rtx.local.toml",
     ".config/mise.toml",
     ".config/mise/conf.d/a.toml",
     "games/mindustry/plugin/mise/config.toml",
@@ -646,6 +651,11 @@ def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
         ("core/pyproject.toml", CORE_PYPROJECT + '\n[project.scripts]\nruff = "a:b"\n'),
         ("core/pyproject.toml", CORE_PYPROJECT + '\n[project.entry-points.x]\na = "a:b"\n'),
         ("core/pyproject.toml", CORE_PYPROJECT + '\n[build-system]\nbackend-path = ["."]\n'),
+        # A value that a program works out when the project is built.
+        (
+            "core/pyproject.toml",
+            CORE_PYPROJECT.replace("[project]\n", '[project]\ndynamic = ["readme"]\n'),
+        ),
         # A package that builds the project, by a new name, from a link, and with no exact version.
         ("a/pyproject.toml", BUILD.replace("uv_build", "other")),
         ("a/pyproject.toml", BUILD.replace("==1.0", " @ https://a.b/c.whl")),
@@ -994,6 +1004,14 @@ def test_a_change_with_no_path_fails(
     monkeypatch.setenv("PR_HEAD_SHA", "head")
     assert guard.main() == 1
     assert "cannot list the changed files" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["a/pyproject.toml", "a/uv.lock"])
+def test_a_changed_file_that_git_finds_in_neither_commit_counts(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(guard, "git", lambda *args: b"")
+    assert guard.changes_settings(name) is True
 
 
 def in_repo(monkeypatch: pytest.MonkeyPatch, repo: Path, head: str) -> None:

@@ -103,8 +103,8 @@ GATE_PATTERNS = {
     "__pycache__/": r"(.*/)?__pycache__(/.*)?",
     ".mypy_cache/": r"(.*/)?\.mypy_cache(/.*)?",
     ".ruff_cache/": r"(.*/)?\.ruff_cache(/.*)?",
-    # mise picks the tools, and can set environment variables for them.
-    "mise.toml": r"(.*/)?\.?mise(rc)?[./](.*\.)?(toml|lock)",
+    # mise picks the tools, and can set environment variables for them. rtx is its old name.
+    "mise.toml": r"(.*/)?\.?(mise(rc)?|rtx)[./](.*\.)?(toml|lock)",
     # A short name that Windows makes for a longer one, such as GITHUB~1 for .github.
     "~1": r"(.*/)?[^/]*~[0-9][^/]*(/.*)?",
 }
@@ -271,11 +271,14 @@ SETTINGS = {
 }
 
 
-def settings(commit: str, path: str) -> list[str]:
+def listed(commit: str, path: str) -> list[bytes]:
+    """`<mode> <type> <id> <path>`, or nothing when the commit has no such file."""
+    # Without --literal-pathspecs, git reads a path that starts with a colon as a pattern.
+    return git("--literal-pathspecs", "ls-tree", commit, "--", path).split()
+
+
+def settings(entry: list[bytes], path: str) -> list[str]:
     read, limits = SETTINGS[file_name(path)]
-    # The entry is `<mode> <type> <id> <path>`, or nothing when the commit has no such file. Without
-    # --literal-pathspecs, git reads a path that starts with a colon as a pattern.
-    entry = git("--literal-pathspecs", "ls-tree", commit, "--", path).split()
     text = git("cat-file", "blob", entry[2].decode()) if entry else b""
     return read(read_toml(text, *limits))
 
@@ -283,8 +286,11 @@ def settings(commit: str, path: str) -> list[str]:
 def changes_settings(path: str) -> bool:
     if file_name(path) not in SETTINGS:
         return False
+    before, after = listed("HEAD^1", path), listed("HEAD", path)
+    if not before and not after:
+        return True  # A changed file is in one of the two, so git misread this name.
     try:
-        return settings("HEAD^1", path) != settings("HEAD", path)
+        return settings(before, path) != settings(after, path)
     except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return True  # Not a file with settings this script can read, so it counts.
 
