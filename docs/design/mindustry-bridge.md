@@ -347,7 +347,7 @@ The observation is rich from the first version, because an agent defending again
 | Buildings | Every building: type, position, rotation, health, team |
 | Resources | The items in the core, by type and amount |
 | Core | The core's health and position |
-| Map grid | Optional, first observation only: for each tile, whether a conveyor fits and which item it yields |
+| Map grid | Optional, first observation only: for each tile, whether a belt fits and which item it yields |
 
 The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The buildings are read from the map's tiles, so every building is listed, including a wall, whose block never updates, and an idle conveyor, which the game stops updating while it has nothing to do. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The map grid is built too, in the `Ground` class. The enemy paths are still a plan.
 

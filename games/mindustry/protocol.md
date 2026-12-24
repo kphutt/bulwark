@@ -206,7 +206,7 @@ The settings:
 | Setting | Type | Default | Rule |
 |---|---|---|---|
 | `mode` | string | `"survival"` | The game mode: `"survival"`, `"attack"` or `"sandbox"`. The map's own rules apply on top of the mode, as the server's `host` command applies them. `"attack"` needs a map with a core of the wave team |
-| `ground` | boolean | `false` | Whether the first observation carries the map's [ground](#ground): where a conveyor fits and where a drill would find ore |
+| `ground` | boolean | `false` | Whether the first observation carries the map's [ground](#ground): where a belt fits and where a drill would find ore |
 
 The settings are few on purpose. Each one is an input a run record must carry, and each one is checked. Anything else a run needs, the map's own rules set. `pvp` and `editor`, Mindustry's other modes, are left out: a run has one agent on one team, and the editor is not a game.
 
@@ -484,7 +484,7 @@ A unit that another unit or a block carries as a payload is not on the map, so i
 
 #### Ground
 
-The reply of a `reset` with the `ground` setting holds the map's ground in its observation: for every tile, whether the game would take a conveyor there, and which item the tile yields to a drill. Without it, a player has no way to find where ore lies or where building is allowed, short of the server's console. An [observe](#observe) never has it, so a player that wants it keeps it from its first observation.
+The reply of a `reset` with the `ground` setting holds the map's ground in its observation: for every tile, whether the game would take a belt there, and which item the tile yields to a drill. Without it, a player has no way to find where ore lies or where building is allowed, short of the server's console. An [observe](#observe) never has it, so a player that wants it keeps it from its first observation.
 
 The grid does not give:
 
@@ -500,7 +500,7 @@ The grid does not give:
 
 Each byte holds the open flag in bit 0, and the item in bits 1 to 7: `0` for none, or an index into `items` plus one. So `byte & 1` says open, and `byte >> 1` is the item.
 
-- Open is the game's own `Build.validPlace` for a conveyor of the player's team, which is the question [place](#place) asks. It is `false` under the map's walls, on deep water and under the core. It can be `true` under a building the map starts with that a conveyor may replace: 41 of the conveyors on Archipelago stand on open tiles. The [buildings](#buildings) member names every one. The game also turns down tiles for other reasons, such as the area a map closes off, and open says no for those too. A bigger block needs every tile under it, and can have rules of its own, so an open tile does not promise that it fits.
+- Open is the game's own `Build.validPlace` for a 1 by 1 belt of the player's team, which is the question [place](#place) asks. The belt is a `conveyor`, or a `duct` on a map whose planet does not have conveyors. Of the built-in maps, only Domain is one of those. Open is `false` under the map's walls, on deep water and under the core. It can be `true` under a building the map starts with that the belt may replace: 41 of the conveyors on Archipelago stand on open tiles. The [buildings](#buildings) member names every one. The game also turns down tiles for other reasons, such as the area a map closes off, and open says no for those too. A bigger block needs every tile under it, and can have rules of its own, so an open tile does not promise that it fits.
 - The item is `Tile.drop()`: the ore on the tile if it has one, else the item the floor itself yields, such as sand.
 - A drill mines one item, picked from the tiles under it by `Drill.countOre`. Tiles whose item is too hard for the drill do not count, and an impact drill also skips thorium. Sand comes last: the drill takes it only when nothing else it can mine is under it, even if most of its tiles yield sand. Among the other items, the one on the most tiles wins, and a tie goes to the later one in the game's item order. Mechanical and pneumatic drills cover 2 by 2 tiles, and the other drills cover more.
 - Under a wall the item is whatever the game says, and open is `false`.

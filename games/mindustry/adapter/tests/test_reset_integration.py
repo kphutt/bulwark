@@ -440,10 +440,11 @@ def test_each_test_map_resets_twice_to_the_same_first_observation(
 
 GROUND_SCRIPT = (
     "(function () { var open = '', item = ''; "
+    "var belt = Vars.state.getPlanet() == Planets.erekir ? Blocks.duct : Blocks.conveyor; "
     "for (var y = 0; y < Vars.world.height(); y++) "
     "for (var x = 0; x < Vars.world.width(); x++) { "
     "var drop = Vars.world.tile(x, y).drop(); "
-    "open += Build.validPlace(Blocks.conveyor, Vars.state.rules.defaultTeam, x, y, 0) ? '1' : '0'; "
+    "open += Build.validPlace(belt, Vars.state.rules.defaultTeam, x, y, 0) ? '1' : '0'; "
     "item += drop == null ? '-' : String.fromCharCode(65 + drop.id); } "
     "Log.info('bulwark-ground ' + open + ' ' + item + ' ' + "
     "Vars.content.items().toString(',') + ' end'); })()"
@@ -464,7 +465,7 @@ def test_a_ground_setting_that_is_not_a_boolean_is_refused(slow_bridge: BridgeCl
         raw_reset(slow_bridge, {"map": MAP, "seed": 0, "settings": {"ground": "yes"}})
 
 
-@pytest.mark.parametrize("map_name", ["Maze", "Fork", "Glacier"])
+@pytest.mark.parametrize("map_name", ["Maze", "Fork", "Glacier", "Domain"])
 def test_the_ground_matches_the_games_own_answer_tile_for_tile(
     mindustry_server: RunningServer, slow_bridge: BridgeClient, map_name: str
 ) -> None:
@@ -478,6 +479,8 @@ def test_the_ground_matches_the_games_own_answer_tile_for_tile(
     open_text, item_text, names = line.split("bulwark-ground ", 1)[1].split(" end")[0].split(" ")
     game_items = names.split(",")
     assert len(open_text) == len(item_text) == ground.width * ground.height
+    # A map whose planet does not have the block asked about would read as shut on every tile.
+    assert "1" in open_text
     for y in range(ground.height):
         for x in range(ground.width):
             at = y * ground.width + x

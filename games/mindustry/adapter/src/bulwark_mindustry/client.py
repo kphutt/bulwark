@@ -163,7 +163,7 @@ class Unit:
 
 @dataclass(frozen=True)
 class Ground:
-    """What a map's ground is like when it loads: where a conveyor would go, and where ore lies.
+    """What a map's ground is like when it loads: where a belt would go, and where ore lies.
 
     It does not say where enemies come from, how big the core is, or what changes later.
 
@@ -178,7 +178,7 @@ class Ground:
     tiles: bytes
 
     def is_open(self, x: int, y: int) -> bool:
-        """Whether the game would take a conveyor on this tile when the map loaded."""
+        """Whether the game would take a belt on this tile when the map loaded."""
         return self._in(x, y) and bool(self.tiles[y * self.width + x] & 1)
 
     def item_at(self, x: int, y: int) -> str | None:
