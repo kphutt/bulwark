@@ -316,6 +316,12 @@ def test_the_wrapper_passes_calls_on_and_keeps_method_and_seconds(clock: Clock) 
     assert bridge.closed
 
 
+def test_the_wrapper_adds_no_parameters_to_a_call_that_has_none(clock: Clock) -> None:
+    bridge = ScriptedBridge(clock, [])
+    benchmark.TimedBridge(bridge).call("observe")
+    assert bridge.calls == [("observe", None)]
+
+
 def test_the_wrapper_keeps_a_call_that_raised_and_raises_its_error(clock: Clock) -> None:
     class Refusing(ScriptedBridge):
         def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
