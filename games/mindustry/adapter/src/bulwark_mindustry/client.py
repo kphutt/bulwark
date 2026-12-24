@@ -9,6 +9,7 @@ several requests before it reads their replies, and the replies come back in req
 
 from __future__ import annotations
 
+import base64
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -161,6 +162,38 @@ class Unit:
 
 
 @dataclass(frozen=True)
+class Ground:
+    """What a map's ground is like when it loads: where a conveyor would go, and where ore lies.
+
+    It does not say where enemies come from, how big the core is, or what changes later.
+
+    Tiles are row by row from the bottom, as the protocol's tile coordinates are, so x counts from
+    the left and y from the bottom. Each byte of `tiles` holds the open flag in its low bit and,
+    above it, 0 for no item or an index plus one into `items`. A tile outside the map is not open.
+    """
+
+    width: int
+    height: int
+    items: tuple[str, ...]
+    tiles: bytes
+
+    def is_open(self, x: int, y: int) -> bool:
+        """Whether the game would take a conveyor on this tile when the map loaded."""
+        return self._in(x, y) and bool(self.tiles[y * self.width + x] & 1)
+
+    def item_at(self, x: int, y: int) -> str | None:
+        """The item this tile yields to a drill that can mine it (an ore, else the floor's), or
+        None. A drill covers several tiles, and which of their items it mines is the game's rule."""
+        if not self._in(x, y):
+            return None
+        index = self.tiles[y * self.width + x] >> 1
+        return self.items[index - 1] if index else None
+
+    def _in(self, x: int, y: int) -> bool:
+        return 0 <= x < self.width and 0 <= y < self.height
+
+
+@dataclass(frozen=True)
 class Observation:
     """The observe reply. Positions are in tiles, and times are in ticks of 1/60 s.
 
@@ -176,6 +209,8 @@ class Observation:
     buildings: tuple[Building, ...]
     units: tuple[Unit, ...]
     episode: int | None
+    ground: Ground | None = None
+    """The map's ground, in the first observation of a reset that asked for it, else None."""
 
 
 @dataclass(frozen=True)
@@ -479,18 +514,28 @@ def parse_reset_result(result: Any) -> ResetResult:
             f"the reset result's seed must be an integer from 0 to {MAX_SEED}, got {seed!r}"
         )
     settings = result["settings"]
-    if not isinstance(settings, dict) or tuple(settings) != ("mode",):
+    if not isinstance(settings, dict) or tuple(settings) not in (("mode",), ("mode", "ground")):
         raise envelope.ProtocolError(
-            f"the reset result's settings must be an object with the member mode, got {settings!r}"
+            "the reset result's settings must be an object with the member mode, and ground "
+            f"after it when ground was asked for, got {settings!r}"
+        )
+    if settings.get("ground", True) is not True:
+        raise envelope.ProtocolError(
+            f"the reset result's settings has ground only when it is true, got {settings!r}"
         )
     if settings["mode"] not in MODES:
         raise envelope.ProtocolError(
             f"the reset result's mode must be one of {', '.join(MODES)}, got {settings['mode']!r}"
         )
-    observation = parse_observation(result["observation"])
+    observation = parse_observation(result["observation"], first=True)
     if observation.tick != 0:
         raise envelope.ProtocolError(
             f"the reset result's observation must be at tick 0, got tick {observation.tick}"
+        )
+    if ("ground" in settings) != (observation.ground is not None):
+        raise envelope.ProtocolError(
+            "the reset result's observation has ground exactly when its settings do, got "
+            f"settings {settings!r}"
         )
     return ResetResult(map=map_name, seed=seed, settings=dict(settings), observation=observation)
 
@@ -692,19 +737,31 @@ def _unit_key(unit: Unit) -> tuple[float, float, str, str, float]:
     return (unit.y, unit.x, unit.type, unit.team, unit.health)
 
 
-def parse_observation(result: Any, *, with_episode: bool = True) -> Observation:
+def parse_observation(
+    result: Any, *, with_episode: bool = True, first: bool = False
+) -> Observation:
     """Return the observation from an observe result, or raise ProtocolError if it is malformed.
 
     The plugin's result ends with the `episode` member. An observation the adapter handed out has
     none, and `with_episode=False` reads that shape instead.
+
+    Only a reset's own observation can hold `ground`, which `first=True` allows. An observation
+    the adapter handed out may be that one, so `with_episode=False` allows it too. Either way it
+    is refused after tick 0.
 
     It checks the shape games/mindustry/protocol.md gives, member order included, since a
     seeded run's observations are compared byte for byte. It also checks the orders the reference
     sets: the buildings in tile order, row by row, with no tile twice; the units by position, then
     type, team and health; and each coming wave's enemies by type and then team.
     """
-    members = ("tick", "team", "wave", "core", "buildings", "units")
+    members: tuple[str, ...] = ("tick", "team", "wave", "core", "buildings", "units")
+    with_ground = (first or not with_episode) and isinstance(result, dict) and "ground" in result
+    if with_ground:
+        members = (*members, "ground")
     observation = _object(result, "result", (*members, "episode") if with_episode else members)
+    tick = _whole(observation["tick"], "tick")
+    if with_ground and tick != 0:
+        raise _fail("ground", "left out after tick 0", f"it at tick {tick}")
     raw_buildings = _list(observation["buildings"], "buildings")
     buildings = tuple(_parse_building(entry, i) for i, entry in enumerate(raw_buildings))
     for i in range(1, len(buildings)):
@@ -724,11 +781,40 @@ def parse_observation(result: Any, *, with_episode: bool = True) -> Observation:
                 f"unit {i} {units[i]} comes after {units[i - 1]}"
             )
     return Observation(
-        tick=_whole(observation["tick"], "tick"),
+        tick=tick,
         team=_name(observation["team"], "team"),
         wave=_parse_wave(observation["wave"]),
         core=_parse_core(observation["core"]),
         buildings=buildings,
         units=units,
         episode=_whole(observation["episode"], "episode") if with_episode else None,
+        ground=_parse_ground(observation["ground"]) if with_ground else None,
     )
+
+
+def _parse_ground(value: Any) -> Ground:
+    """Read the ground member, and check its tiles fit its size and name only its items."""
+    ground = _object(value, "ground", ("width", "height", "items", "tiles"))
+    width = _positive(ground["width"], "ground width")
+    height = _positive(ground["height"], "ground height")
+    items = _list(ground["items"], "ground items")
+    if not all(isinstance(item, str) and item for item in items) or len(set(items)) != len(items):
+        raise _fail("ground items", "a list of distinct item names", items)
+    text = ground["tiles"]
+    try:
+        if not isinstance(text, str):
+            raise ValueError
+        tiles = base64.b64decode(text, validate=True)
+    except ValueError:
+        raise _fail("ground tiles", "a base64 string", text) from None
+    if len(tiles) != width * height:
+        raise _fail("ground tiles", f"{width * height} bytes ({width} by {height})", len(tiles))
+    if any(tile >> 1 > len(items) for tile in set(tiles)):
+        raise _fail("ground tiles", f"item indexes up to {len(items)}", "a larger one")
+    return Ground(width=width, height=height, items=tuple(items), tiles=tiles)
+
+
+def _positive(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _fail(where, "a whole number of 1 or more", value)
+    return value

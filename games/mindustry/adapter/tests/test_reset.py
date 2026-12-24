@@ -73,6 +73,53 @@ def test_every_mode_reads(mode: str) -> None:
     assert client.parse_reset_result(result).settings == {"mode": mode}
 
 
+def test_the_ground_setting_reads_when_the_first_observation_has_ground() -> None:
+    result = reset_result()
+    result["settings"] = {"mode": "survival", "ground": True}
+    result["observation"] = {
+        **{k: v for k, v in result["observation"].items() if k != "episode"},
+        "ground": {"width": 1, "height": 1, "items": [], "tiles": "AQ=="},
+        "episode": result["observation"]["episode"],
+    }
+    parsed = client.parse_reset_result(result)
+    assert parsed.settings == {"mode": "survival", "ground": True}
+    assert parsed.observation.ground is not None
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"mode": "survival", "ground": False},
+        {"mode": "survival", "ground": 1},
+        {"ground": True, "mode": "survival"},
+    ],
+)
+def test_a_ground_setting_that_is_not_true_or_out_of_order_is_refused(settings: Any) -> None:
+    result = reset_result()
+    result["settings"] = settings
+    with pytest.raises(envelope.ProtocolError, match="settings"):
+        client.parse_reset_result(result)
+
+
+def test_a_ground_setting_without_ground_in_the_observation_is_refused() -> None:
+    result = reset_result()
+    result["settings"] = {"mode": "survival", "ground": True}
+    with pytest.raises(envelope.ProtocolError, match="ground"):
+        client.parse_reset_result(result)
+
+
+def test_ground_in_the_observation_without_the_setting_is_refused() -> None:
+    result = reset_result()
+    obs = result["observation"]
+    result["observation"] = {
+        **{k: v for k, v in obs.items() if k != "episode"},
+        "ground": {"width": 1, "height": 1, "items": [], "tiles": "AQ=="},
+        "episode": obs["episode"],
+    }
+    with pytest.raises(envelope.ProtocolError, match="ground"):
+        client.parse_reset_result(result)
+
+
 def changed(name: str, value: Any) -> dict[str, Any]:
     result = reset_result()
     result[name] = value

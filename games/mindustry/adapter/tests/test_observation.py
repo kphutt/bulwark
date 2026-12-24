@@ -1,5 +1,6 @@
 """Unit tests for reading an observe result. None of them starts a server."""
 
+import base64
 import copy
 import json
 import socket
@@ -455,3 +456,111 @@ def test_observe_and_reset_set_the_episode_the_client_sends(
     plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
     bridge.observe()
     assert bridge.episode == 11
+
+
+# The ground member, which only the first observation of an episode can hold.
+
+
+def ground_sample() -> dict[str, Any]:
+    """A 3 by 2 map: row 0 (the bottom) is open, open with copper, and shut; row 1 is shut, then
+    open with sand, then open with copper."""
+    tiles = bytes([0b001, 0b011, 0b000, 0b000, 0b101, 0b011])
+    return {
+        "width": 3,
+        "height": 2,
+        "items": ["copper", "sand"],
+        "tiles": base64.b64encode(tiles).decode("ascii"),
+    }
+
+
+def with_ground(result: dict[str, Any], ground: Any) -> dict[str, Any]:
+    """The result as a reset gives it: at tick 0, with a ground member just before episode."""
+    episode = result.pop("episode")
+    return {**result, "tick": 0, "ground": ground, "episode": episode}
+
+
+def read_first(result: dict[str, Any]) -> client.Observation:
+    return client.parse_observation(result, first=True)
+
+
+def test_a_result_without_ground_has_no_ground() -> None:
+    assert client.parse_observation(sample()).ground is None
+
+
+def test_the_ground_reads_tile_by_tile_with_row_zero_at_the_bottom() -> None:
+    ground = read_first(with_ground(sample(), ground_sample())).ground
+    assert ground is not None
+    assert (ground.width, ground.height) == (3, 2)
+    assert [[ground.is_open(x, y) for x in range(3)] for y in range(2)] == [
+        [True, True, False],
+        [False, True, True],
+    ]
+    assert [[ground.item_at(x, y) for x in range(3)] for y in range(2)] == [
+        [None, "copper", None],
+        [None, "sand", "copper"],
+    ]
+
+
+def test_the_ground_also_reads_in_an_observation_without_episode() -> None:
+    result = with_ground(sample(), ground_sample())
+    del result["episode"]
+    ground = client.parse_observation(result, with_episode=False).ground
+    assert ground is not None
+    assert ground.item_at(2, 1) == "copper"
+
+
+def test_a_tile_outside_the_ground_is_not_open_and_holds_nothing() -> None:
+    ground = read_first(with_ground(sample(), ground_sample())).ground
+    assert ground is not None
+    for x, y in [(-1, 0), (0, -1), (3, 0), (0, 2)]:
+        assert not ground.is_open(x, y)
+        assert ground.item_at(x, y) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"width": 0}, "width"),
+        ({"height": True}, "height"),
+        ({"items": "copper"}, "items"),
+        ({"items": ["copper", 4]}, "items"),
+        ({"items": ["copper", "copper"]}, "items"),
+        ({"tiles": "not base64!"}, "tiles"),
+        ({"tiles": base64.b64encode(b"\x00" * 5).decode()}, "tiles"),
+        ({"tiles": base64.b64encode(bytes([0, 0, 0, 0, 0, 0b111])).decode()}, "tiles"),
+    ],
+)
+def test_a_malformed_ground_is_refused(change: dict[str, Any], message: str) -> None:
+    ground = {**ground_sample(), **change}
+    with pytest.raises(envelope.ProtocolError, match=message):
+        read_first(with_ground(sample(), ground))
+
+
+def test_a_ground_with_a_member_out_of_order_is_refused() -> None:
+    ground = ground_sample()
+    swapped = {"height": ground["height"], "width": ground["width"], **ground}
+    with pytest.raises(envelope.ProtocolError, match="ground"):
+        read_first(with_ground(sample(), swapped))
+
+
+@pytest.mark.parametrize("ground", [None, [], "AQ=="])
+def test_a_ground_that_is_not_an_object_is_refused(ground: Any) -> None:
+    with pytest.raises(envelope.ProtocolError, match="ground"):
+        read_first(with_ground(sample(), ground))
+
+
+def test_an_observe_reply_with_ground_is_refused_even_at_tick_zero(
+    pair: tuple[BridgeClient, socket.socket],
+) -> None:
+    bridge, plugin = pair
+    reply = {"jsonrpc": "2.0", "id": 0, "result": with_ground(sample(), ground_sample())}
+    plugin.sendall(framing.encode_frame(json.dumps(reply).encode()))
+    with pytest.raises(envelope.ProtocolError, match="result must be an object with the members"):
+        bridge.observe()
+
+
+def test_a_recorded_observation_with_ground_after_tick_zero_is_refused() -> None:
+    result = {**with_ground(sample(), ground_sample()), "tick": 1}
+    del result["episode"]
+    with pytest.raises(envelope.ProtocolError, match="ground must be left out after tick 0"):
+        client.parse_observation(result, with_episode=False)
