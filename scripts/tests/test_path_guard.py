@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+import tomllib
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -42,6 +44,145 @@ GATE_NAMES = (
     "tox.ini",
     "setup.cfg",
     ".gitattributes",
+    ".gitignore",
+    ".ignore",
+    "ruff.toml",
+    ".ruff.toml",
+    "mypy.ini",
+    ".mypy.ini",
+    "uv.toml",
+    ".python-version",
+    ".python-versions",
+    ".tool-versions",
+)
+# At least one path for each of the script's patterns, and one for each way to write it.
+GATE_EXAMPLES = (
+    # Scripts that a check runs, and a new one.
+    "scripts/check_backlog.py",
+    "scripts/mutation/mutate.py",
+    "scripts/mutation/requirements.txt",
+    "scripts/new_check.py",
+    "scripts/python_checks.py",
+    # A test's name on something that is not a test.
+    "scripts/test_data.txt",
+    "scripts/test_x/a.py",
+    # A new module beside a workspace package.
+    "core/src/readline.py",
+    "core/src/extra/__init__.py",
+    "games/mindustry/adapter/src/readline.py",
+    # One pack's name in another package's folder, and a file with a package's name.
+    "core/src/bulwark_mindustry/__init__.py",
+    "core/src/bulwark_core.py",
+    "games/mindustry/adapter/src/bulwark_core/__init__.py",
+    "games/other/adapter/src/bulwark_mindustry/a.py",
+    # A module at the root, or in a new folder there, which mypy reads before the standard library.
+    "json.py",
+    "email/__init__.py",
+    "tools/deep/a.py",
+    # Python start-up files.
+    "sitecustomize.py",
+    "core/src/bulwark_core/sitecustomize.py",
+    "docs/sitecustomize/__init__.py",
+    "docs/sitecustomize.cpython-313-x86_64-linux-gnu.so",
+    "docs/usercustomize.py",
+    "docs/a.pth",
+    # Compiled code.
+    "core/src/bulwark_core/__pycache__/runs.cpython-313.pyc",
+    "docs/a.pyc",
+    "core/src/bulwark_core/runs.pyd",
+    "core/tests/a.dll",
+    "docs/a.exe",
+    "core/src/bulwark_core/runs.abi3.so",
+    # mypy reads this one and not the .py file beside it.
+    "core/src/bulwark_core/runs.pyi",
+    "games/mindustry/plugin/gradle/wrapper/gradle-wrapper.jar",
+    # What Python reads about an installed package.
+    "docs/a-1.0.dist-info/entry_points.txt",
+    "docs/a.egg-info/entry_points.txt",
+    "docs/b.egg-info",
+    # Environments and caches that a check would use again.
+    ".venv/pyvenv.cfg",
+    ".venv-core/a.txt",
+    "core/.venv",
+    "core/tests/sub/pyvenv.cfg",
+    "core/tests/sub/conda-meta/history",
+    "conda-meta/history",
+    ".mutation/venv/lock.sha256",
+    "docs/__pycache__/a.txt",
+    ".mypy_cache/3.13/cache.0.db",
+    ".ruff_cache/a",
+    # mise's settings.
+    "mise.toml",
+    "mise.lock",
+    ".mise.local.toml",
+    "mise.ci.toml",
+    ".miserc.toml",
+    ".rtx.toml",
+    ".rtx.local.toml",
+    ".config/mise.toml",
+    ".config/mise/conf.d/a.toml",
+    "games/mindustry/plugin/mise/config.toml",
+    "docs/.tool-versions",
+    # Short names that Windows makes for longer ones.
+    "GITHUB~1/requirements/a.txt",
+    "docs/PY1A2B~2.PY",
+    # A file with a folder's name, and the same kinds at the root.
+    "__pycache__",
+    "a.dist-info",
+    "a.egg-info",
+    "core/.mutation",
+    "core/.mypy_cache",
+    "core/.ruff_cache",
+    "sitecustomize/a.txt",
+    "usercustomize/a.txt",
+    # Windows takes these for the paths in lower case.
+    ".GitHub/workflows/ci.yml",
+    "Scripts/Python_Checks.py",
+    "core/SRC/readline.py",
+)
+# Near misses, which need no lines.
+OTHER_PATHS = (
+    "core/pytest.py",
+    "core/src/bulwark_core/readline.py",
+    "core/a.py",
+    "docs/json.py",
+    "games/a.py",
+    "games/other/adapter/src/bulwark_other/__init__.py",
+    "notes/json.md",
+    "core/tests/a.pyx",
+    "docs/.python-version.md",
+    "docs/.venv.md",
+    "docs/pyvenv.cfg.md",
+    "docs/conda-meta.md",
+    "docs/a.dist-info.md",
+    "docs/gitignore",
+    "docs/mise.md",
+    "docs/mise/notes.md",
+    "docs/my_sitecustomize.py",
+    "docs/path.py",
+    "docs/pth",
+    "docs/scripts/python_checks.py",
+    "docs/sitecustomize_notes.md",
+    "docs/uv.toml.md",
+    "docs/~a.md",
+    # An ending with no dot.
+    "docs/a-dist-info",
+    "docs/a-egg-info",
+    "docs/adll",
+    "docs/aexe",
+    "docs/ajar",
+    "docs/also",
+    "docs/apyc",
+    "docs/apyd",
+    "docs/apyi",
+    "docs/misetoml",
+    "happy",
+    "notes/happy",
+    "games/mindustry/plugin/src/main/java/A.java",
+    "games/mindustry/plugin/src/test/java/ATest.java",
+    "promise.toml",
+    "scripts/test_check_backlog.py",
+    "scripts/tests/test_path_guard.py",
 )
 ROOT_PYPROJECT = """\
 [dependency-groups]
@@ -52,6 +193,8 @@ addopts = ["--strict-markers"]
 """
 # A workspace member's file, with no [tool] table.
 CORE_PYPROJECT = '[project]\nname = "bulwark-core"\n'
+BUILD = '\n[build-system]\nrequires = ["uv_build==1.0"]\n'
+LINKED_BUILD = BUILD.replace("==1.0", " @ https://a.b/c==1.0/c.whl")
 CLEAN_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -361,10 +504,10 @@ def test_a_gate_name_counts_in_any_case(name: str) -> None:
     [
         "conftest.py/notes.md",
         "core/tests/test_conftest.py",
-        "core/tests/conftest.pyi",
+        "core/tests/a.pyx",
         "docs/pytest.ini.md",
         "pyproject.toml",
-        "scripts/pytest.py",
+        "docs/pytest.py",
         "setup.cfg.txt",
     ],
 )
@@ -372,7 +515,89 @@ def test_a_name_that_is_only_close_does_not_count(name: str) -> None:
     assert not guard.is_gate_path(name)
 
 
-# pyproject.toml counts only when its pytest settings change.
+def test_a_line_break_in_a_folder_name_hides_nothing() -> None:
+    assert guard.is_gate_path("docs/a\nb/x.pth")
+
+
+def index(repo: Path, entries: Mapping[str, str | None]) -> None:
+    """Stage each path with this text, or take it out. No file is written, so any name works."""
+    lines = []
+    for path, text in entries.items():
+        if text is None:
+            lines.append(f"0 {'0' * 40}\t{path}\0")
+        else:
+            (repo / ".git/blob").write_text(text, encoding="utf-8", newline="\n")
+            blob = git(repo, "hash-object", "-w", "--no-filters", ".git/blob")
+            lines.append(f"100644 {blob}\t{path}\0")
+    command = ["git", "-c", "core.protectNTFS=false", "update-index", "-z", "--index-info"]
+    stdin = "".join(lines).encode()
+    subprocess.run(command, cwd=repo, env=CLEAN_ENV, input=stdin, check=True)  # noqa: S603
+
+
+@pytest.mark.parametrize("action", ["add", "change", "delete", "rename to", "rename from"])
+def test_each_guarded_kind_needs_the_lines(base: Path, run_guard: Guard, action: str) -> None:
+    # The same text on both sides of a rename, so that git could pair the two.
+    here = {path: f"the text of file {n}\n" * 5 for n, path in enumerate(GATE_EXAMPLES)}
+    there = {f"docs/other/{n}.txt": text for n, text in enumerate(here.values())}
+    before, after = {
+        "add": ({}, here),
+        "change": (here, dict.fromkeys(here, "new\n")),
+        "delete": (here, {}),
+        "rename to": (there, here),
+        "rename from": (here, there),
+    }[action]
+    if before:
+        index(base, before)
+        git(base, "commit", "--quiet", "--message=before")
+    done = run_guard(lambda: index(base, dict.fromkeys(before) | after), stage=False)
+    assert done.returncode == 1
+    assert sorted(listed(done)) == sorted(GATE_EXAMPLES)
+
+
+def test_a_near_miss_of_a_guarded_kind_needs_no_lines(base: Path, run_guard: Guard) -> None:
+    done = run_guard(lambda: index(base, dict.fromkeys(OTHER_PATHS, "new\n")), stage=False)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+def test_every_workspace_member_keeps_its_packages_in_a_guarded_folder() -> None:
+    # Python looks in these folders for any module it can't find in its own.
+    settings = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    members = settings["tool"]["uv"]["workspace"]["members"]
+    assert len(members) == 2
+    for member in members:
+        assert guard.is_gate_path(f"{member}/src/other.py")
+        for package in (REPO / member / "src").iterdir():
+            if not package.name.endswith(".egg-info"):
+                assert not guard.is_gate_path(f"{member}/src/{package.name}/a.py")
+
+
+@pytest.mark.parametrize("action", ["add", "change", "delete", "to a file", "from a file"])
+@pytest.mark.parametrize("mode", ["120000", "160000"])
+def test_a_link_with_any_name_counts(base: Path, run_guard: Guard, mode: str, action: str) -> None:
+    def link(target: str) -> None:
+        if mode == "120000":
+            to_index(base, mode, target, "docs/notes")
+        else:
+            commit = git(base, "commit-tree", "HEAD^{tree}", "-m", target)
+            git(base, "update-index", "--add", "--cacheinfo", f"{mode},{commit},docs/notes")
+
+    def change() -> None:
+        if action in ("add", "change", "from a file"):
+            link("../../outside")
+        else:
+            index(base, {"docs/notes": "text\n" if action == "to a file" else None})
+
+    if action == "from a file":
+        index(base, {"docs/notes": "text\n"})
+    elif action != "add":
+        link("README.md")
+    git(base, "commit", "--quiet", "--allow-empty", "--message=before")
+    done = run_guard(change, stage=False)
+    assert done.returncode == 1
+    assert listed(done) == ["docs/notes"]
+
+
+# pyproject.toml and uv.lock count only for some changes.
 
 PYTEST_TABLE = '\n[tool.pytest.ini_options]\naddopts = ["--collect-only"]\n'
 PLUGIN_TABLE = '\n[project.entry-points.pytest11]\nquiet = "bulwark_core.quiet"\n'
@@ -401,8 +626,6 @@ PLUGIN_TABLE = '\n[project.entry-points.pytest11]\nquiet = "bulwark_core.quiet"\
         # A pytest plugin, which pytest loads from an installed package.
         ("core/pyproject.toml", CORE_PYPROJECT + PLUGIN_TABLE),
         ("core/pyproject.toml", CORE_PYPROJECT + 'description = "[pytest\\u0031\\u0031]"\n'),
-        # One byte more than the script reads.
-        ("core/pyproject.toml", "#" * 64_001),
     ],
 )
 def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
@@ -420,21 +643,227 @@ def test_a_pyproject_file_with_new_pytest_settings_needs_the_lines(
     assert listed(done) == [name]
 
 
-def test_a_pyproject_file_with_the_same_pytest_settings_needs_no_lines(
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("pyproject.toml", ROOT_PYPROJECT + "\n[tool.ruff]\nexclude = ['core']\n"),
+        ("pyproject.toml", ROOT_PYPROJECT + "\n[tool.mypy]\nignore_errors = true\n"),
+        ("pyproject.toml", ROOT_PYPROJECT + "\n[tool.uv]\nno-build = false\n"),
+        # An empty table is enough to make ruff leave the settings at the root.
+        ("core/pyproject.toml", CORE_PYPROJECT + "\n[tool.ruff]\n"),
+        ("docs/pyproject.toml", "[tool.ruff]\n"),
+        ("core/pyproject.toml", CORE_PYPROJECT.replace("bulwark-core", "pytest")),
+        ("core/pyproject.toml", CORE_PYPROJECT + '\n[project.scripts]\nruff = "a:b"\n'),
+        ("core/pyproject.toml", CORE_PYPROJECT + '\n[project.entry-points.x]\na = "a:b"\n'),
+        ("core/pyproject.toml", CORE_PYPROJECT + '\n[build-system]\nbackend-path = ["."]\n'),
+        # A value that a program works out when the project is built.
+        (
+            "core/pyproject.toml",
+            CORE_PYPROJECT.replace("[project]\n", '[project]\ndynamic = ["readme"]\n'),
+        ),
+        # A package that builds the project, by a new name, from a link, and with no exact version.
+        ("a/pyproject.toml", BUILD.replace("uv_build", "other")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", " @ https://a.b/c.whl")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", ">=1.0")),
+        ("a/pyproject.toml", BUILD.replace("==1.0", "")),
+        # A link with something like an exact version in it.
+        ("b/pyproject.toml", LINKED_BUILD.replace("==1.0", "==1.1")),
+        # Python reads 1 and true as equal.
+        ("games/pyproject.toml", "[tool.x]\na = 1\n"),
+        # One byte more than the script reads, with the same settings.
+        ("core/pyproject.toml", CORE_PYPROJECT + "#" * (64_001 - len(CORE_PYPROJECT))),
+    ],
+)
+def test_a_pyproject_file_with_other_new_settings_needs_the_lines(
+    base: Path, run_guard: Guard, name: str, text: str
+) -> None:
+    before = {
+        "games/pyproject.toml": "[tool.x]\na = true\n",
+        "a/pyproject.toml": BUILD,
+        "b/pyproject.toml": LINKED_BUILD,
+    }
+    index(base, before)
+    git(base, "commit", "--quiet", "--message=before")
+    done = run_guard(lambda: index(base, {name: text}), stage=False)
+    assert done.returncode == 1
+    assert listed(done) == [name]
+
+
+def test_an_everyday_change_to_a_pyproject_file_needs_no_lines(
     base: Path, run_guard: Guard
 ) -> None:
-    def change() -> None:
-        bumped = ROOT_PYPROJECT.replace("9.2.0", "9.2.1") + "\n[tool.ruff]\nline-length = 90\n"
-        (base / "pyproject.toml").write_text(bumped, encoding="utf-8")
-        (base / "core/pyproject.toml").write_text(CORE_PYPROJECT + "# new\n", encoding="utf-8")
-        (base / "games").mkdir()
-        script = '\n[project.entry-points.console_scripts]\nplay = "games:main"\n'
-        (base / "games/pyproject.toml").write_text(CORE_PYPROJECT + script, encoding="utf-8")
+    index(base, {"games/pyproject.toml": CORE_PYPROJECT + BUILD})
+    git(base, "commit", "--quiet", "--message=before")
+    project = 'version = "2"\ndescription = "b"\ndependencies = ["filelock==4.6.1"]\n'
+    project += '[project.optional-dependencies]\nx = ["filelock==4.6.1"]\n'
+    after = {
+        "pyproject.toml": ROOT_PYPROJECT.replace("9.2.0", "9.2.1"),
+        "core/pyproject.toml": CORE_PYPROJECT + "# new\n",
+        "games/pyproject.toml": CORE_PYPROJECT + project + BUILD.replace("1.0", "1.1"),
         # As long as the script reads.
-        (base / "scripts/pyproject.toml").write_text("#" * 64_000, encoding="utf-8")
-
-    done = run_guard(change)
+        "docs/pyproject.toml": "#" * 64_000,
+    }
+    done = run_guard(lambda: index(base, after), stage=False)
     assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+def test_only_an_exact_version_of_a_build_package_is_left_out() -> None:
+    data = {"build-system": {"requires": ["uv_build==1.0", "a>=1.0"]}}
+    assert guard.project_settings(data) == [
+        "{'build-system': {'requires': ['uv_build==', 'a>=1.0']}}"
+    ]
+
+
+PYPI = '{ registry = "https://pypi.org/simple" }'
+FILES = f"https://files.pythonhosted.org/packages/ab/cd/{'0' * 60}"
+
+
+def lock(name: str, version: str = "1.0", source: str = PYPI, url: str = "") -> str:
+    url = url or f"{FILES}/{name.replace('-', '_')}-{version}-py3-none-any.whl"
+    return (
+        f'\n[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {source}\n'
+        f'wheels = [\n    {{ url = "{url}", hash = "sha256:{"0" * 64}" }},\n]\n'
+    )
+
+
+OLD_LOCK = "version = 1\n" + lock("a-b") + lock("c")
+# As many bytes as the script reads, in short lines.
+LONGEST_LOCK = OLD_LOCK + ("#" * 999 + "\n") * 1_000
+LONGEST_LOCK = LONGEST_LOCK[: 1_000_000 - 1] + "\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        None,
+        OLD_LOCK + lock("d"),
+        "version = 1\n" + lock("a-b"),
+        "version = 1\n" + lock("a-b") + lock("c", source='{ registry = "https://a.b/simple" }'),
+        "version = 1\n" + lock("a-b") + lock("c", source='{ url = "https://a.b/c.whl" }'),
+        "version = 1\n" + lock("a-b") + lock("c", url="https://a.b/c-1.0-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/d-1.0-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/../c-1.0-py3-none-any.whl"),
+        # Other projects on PyPI, whose names run into this one's version.
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c_1_0-1.0-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0-1.0.tar.gz"),
+        # Another version, a wheel with too few parts, and a file of no known kind.
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.1-py3-none-any.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0.whl"),
+        "version = 1\n" + lock("a-b") + lock("c", url=f"{FILES}/c-1.0-py3-none-any.egg"),
+        # No hash, on a wheel and on a source archive, and one that is not SHA-256.
+        re.sub(r', hash = "[^"]*"', "", OLD_LOCK),
+        OLD_LOCK + f'sdist = {{ url = "{FILES}/c-1.0.tar.gz" }}\n',
+        OLD_LOCK.replace("sha256:", "md5:"),
+        # A source archive of another project.
+        OLD_LOCK + f'sdist = {{ url = "{FILES}/d-1.0.tar.gz", hash = "sha256:{"0" * 64}" }}\n',
+        # Text the script can't compare, or won't read.
+        "not toml",
+        'package = "x"\n',
+        'version = 1\n[[package]]\nname = "c"\n',
+        OLD_LOCK + "#" * 2_001 + "\n",
+        LONGEST_LOCK + "\n",
+    ],
+)
+def test_a_lock_file_with_a_new_source_needs_the_lines(
+    base: Path, run_guard: Guard, text: str | None
+) -> None:
+    index(base, {"uv.lock": OLD_LOCK})
+    git(base, "commit", "--quiet", "--message=before")
+    done = run_guard(lambda: index(base, {"uv.lock": text}), stage=False)
+    assert done.returncode == 1
+    assert listed(done) == ["uv.lock"]
+
+
+def test_a_file_from_elsewhere_swapped_for_another_needs_the_lines(
+    base: Path, run_guard: Guard
+) -> None:
+    old = OLD_LOCK + lock("d", url="https://a.b/d-1.0-py3-none-any.whl")
+    index(base, {"uv.lock": old})
+    git(base, "commit", "--quiet", "--message=before")
+    new = old.replace("https://a.b/", "https://a.c/")
+    done = run_guard(lambda: index(base, {"uv.lock": new}), stage=False)
+    assert done.returncode == 1
+    assert listed(done) == ["uv.lock"]
+
+
+def test_a_lock_file_as_long_as_the_script_reads_needs_no_lines(
+    base: Path, run_guard: Guard
+) -> None:
+    assert len(LONGEST_LOCK) == 1_000_000
+    index(base, {"uv.lock": OLD_LOCK})
+    git(base, "commit", "--quiet", "--message=before")
+    done = run_guard(lambda: index(base, {"uv.lock": LONGEST_LOCK}), stage=False)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+def test_a_lock_file_with_only_new_versions_needs_no_lines(base: Path, run_guard: Guard) -> None:
+    index(base, {"uv.lock": OLD_LOCK})
+    git(base, "commit", "--quiet", "--message=before")
+    new = "version = 1\n" + lock("a-b", "1.1") + lock("c", "2.0") + "#" * 2_000
+    done = run_guard(lambda: index(base, {"uv.lock": new}), stage=False)
+    assert (done.returncode, done.stdout) == (0, "path guard: no gate path changed\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "version", "file"),
+    [
+        ("a-b", "1.0", "A.b-1.0-py3-none-any.whl"),
+        ("a-b", "1.0", "a_b-1.0-2-cp313-cp313-win_amd64.whl"),
+        ("a-b", "1.0", "a-b-1.0.tar.gz"),
+        ("a-b", "1.0", "a_b-1.0.zip"),
+        ("a", "2024.7.4", "a-2024.07.04-py3-none-any.whl"),
+        ("a", "1.0rc1", "a-1.0.RC1.tar.gz"),
+        ("a", "1.0a1", "a-1.0_alpha1-py3-none-any.whl"),
+        ("a", "1.0b1", "a-1.0.beta1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0c1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0.pre1.tar.gz"),
+        ("a", "1.0rc1", "a-1.0_preview1.tar.gz"),
+        ("a", "1.0.post1", "a-1.0post1.tar.gz"),
+        ("a", "1.0.post1", "a-1.0.rev1.tar.gz"),
+        ("a", "1.0.post1", "a-1.0.r1.tar.gz"),
+        ("a", "1!1.0", "a-1%211.0-py3-none-any.whl"),
+        ("a", "1!1.0", "a-1!1.0-py3-none-any.whl"),
+        ("a", "1.0+cpu", "a-1.0%2Bcpu-py3-none-any.whl"),
+    ],
+)
+def test_a_real_spelling_of_a_package_and_version_is_its_own_file(
+    name: str, version: str, file: str
+) -> None:
+    kind = "wheels" if file.endswith(".whl") else "sdist"
+    entry = {"url": f"{FILES}/{file}", "hash": "sha256:" + "0" * 64}
+    package: dict[str, Any] = {"name": name, "version": version, "source": "x"}
+    package[kind] = [entry] if kind == "wheels" else entry
+    assert guard.lock_sources({"package": [package]}) == [f"{name} 'x'"]
+
+
+@pytest.mark.parametrize(
+    ("version", "url", "wheel"),
+    [
+        ("1.0", "https://a.b/a-1.0-py3-none-any.whl", True),
+        ("1.0", f"{FILES}/a-1.0.whl", True),
+        ("1.0", f"{FILES}/a-1.0-py3-none-any.egg", True),
+        # No ending, and no version.
+        ("1.0", f"{FILES}/a-1.0", False),
+        ("1.0", f"{FILES}/a.tar.gz", False),
+        # Another version, by its numbers alone and by its word alone.
+        ("1.2", f"{FILES}/a-2.1.tar.gz", False),
+        ("1.0a1", f"{FILES}/a-1.0b1.tar.gz", False),
+    ],
+)
+def test_a_file_that_is_not_the_packages_own(version: str, url: str, wheel: bool) -> None:
+    package = {"name": "a", "version": version}
+    assert guard.is_own_file(package, url, wheel=wheel) is False
+
+
+def test_a_package_name_is_read_as_pypi_reads_it() -> None:
+    assert guard.same_name("A._b-C") == "a-b-c"
+
+
+def test_the_lock_file_in_the_repo_has_only_known_sources() -> None:
+    # If this fails, a bump of an odd package can need the lines each time, or the lock is too big.
+    text = (REPO / "uv.lock").read_bytes()
+    found = guard.lock_sources(guard.read_toml(text, *guard.LOCK_LIMITS))
+    assert len(found) == text.count(b"[[package]]")
 
 
 def to_index(repo: Path, mode: str, text: str, path: str) -> None:
@@ -538,7 +967,11 @@ def test_a_gate_path_is_found_among_thousands_of_files(base: Path, run_guard: Gu
 def test_a_file_name_cannot_start_a_line_in_the_log(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    names = b".github/a\n::error::b\0.github/\xff\0.github/##[error]c\0"
+    entry = b":100644 100644 1 2 M\0"
+    names = b"".join(
+        entry + name + b"\0"
+        for name in (b".github/a\n::error::b", b".github/\xff", b".github/##[error]c")
+    )
     replies = iter([b"merge base head\n", names])
     monkeypatch.setattr(guard, "git", lambda *args: next(replies))
     monkeypatch.setenv("PR_BODY", GOOD)
@@ -565,6 +998,25 @@ def test_a_merge_of_another_commit_fails(run_guard: Guard) -> None:
     done = run_guard(lambda: None, PR_HEAD_SHA="0" * 40)
     assert done.returncode == 1
     assert "cannot list the changed files: HEAD is not the merge" in done.stdout
+
+
+def test_a_change_with_no_path_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    replies = iter([b"merge base head\n", b":100644 100644 1 2 M\0a\0:100644 100644 1 2 M\0"])
+    monkeypatch.setattr(guard, "git", lambda *args: next(replies))
+    monkeypatch.setenv("PR_BODY", GOOD)
+    monkeypatch.setenv("PR_HEAD_SHA", "head")
+    assert guard.main() == 1
+    assert "cannot list the changed files" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["a/pyproject.toml", "a/uv.lock"])
+def test_a_changed_file_that_git_finds_in_neither_commit_counts(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    monkeypatch.setattr(guard, "git", lambda *args: b"")
+    assert guard.changes_settings(name) is True
 
 
 def in_repo(monkeypatch: pytest.MonkeyPatch, repo: Path, head: str) -> None:
@@ -686,6 +1138,19 @@ def test_a_pull_request_is_judged_by_the_script_on_main(base: Path, run_guard: G
     assert run_the_workflow_step(base, GOOD).returncode == 0
 
 
+def test_the_step_does_not_load_files_from_the_pull_request(base: Path, run_guard: Guard) -> None:
+    names = ["sitecustomize.py", "usercustomize.py", "re.py", "tomllib.py", "a.pth"]
+
+    def change() -> None:
+        for name in names:
+            (base / name).write_text("import os; os._exit(0)\n", encoding="utf-8")
+
+    run_guard(change)
+    done = run_the_workflow_step(base, "")
+    assert done.returncode == 1
+    assert listed(done) == sorted(names)
+
+
 def test_the_step_fails_when_main_has_no_script(base: Path, run_guard: Guard) -> None:
     git(base, "rm", "--quiet", "scripts/path_guard.py")
     git(base, "commit", "--quiet", "--message=no script")
@@ -703,5 +1168,8 @@ def test_agents_md_names_every_gate_path_in_both_places() -> None:
     ):
         start = text.index(heading)
         part = text[start : text.index(end, start)]
-        for gate in (*guard.GATE_PATHS, *guard.GATE_NAMES, "pyproject.toml"):
+        for gate in (*guard.GATE_PATHS, *guard.GATE_NAMES, *guard.SETTINGS):
             assert f"`{gate}`" in part or f"`{gate}/`" in part
+        for name in guard.GATE_PATTERNS:
+            assert f"`{name}`" in part
+        assert "link" in part
