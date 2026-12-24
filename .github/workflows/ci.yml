@@ -80,9 +80,9 @@ jobs:
       - name: Run the backlog check's tests
         run: pre-commit run backlog-check-tests --all-files --hook-stage manual --show-diff-on-failure
 
-  # The one required check on main. It always runs and passes only when both jobs above passed.
-  # Without `always()` a failed job would skip this one, and GitHub counts a skipped required check
-  # as passed.
+  # A required check on main, with `integration`. It always runs and passes only when both jobs
+  # above passed. Without `always()` a failed job would skip this one, and GitHub counts a skipped
+  # required check as passed.
   verify:
     needs: [linux, windows]
     if: always()

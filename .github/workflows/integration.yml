@@ -3,7 +3,7 @@ name: integration
 # Runs the integration tests, which start a real Mindustry server, on GitHub's runner instead of a
 # contributor's machine. Runs on every pull request into main. When the pull request changes only
 # docs, as the base branch's scripts/integration_needed.py decides, the job passes without running
-# the tests, and says so in the job summary. It is not a required check yet.
+# the tests, and says so in the job summary. It is a required check on main, with `verify`.
 #
 # A push to main runs the tests too, even when it changed only docs. So if a pull request skipped
 # the tests by mistake and broke one, the run on main fails soon after the merge.
@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-  # Do not add a `paths:` filter: once this is a required check, a pull request the filter leaves
+  # Do not add a `paths:` filter: because this is a required check, a pull request the filter leaves
   # out would wait for it forever.
   pull_request:
     branches: [main]
