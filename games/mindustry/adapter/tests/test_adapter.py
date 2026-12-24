@@ -20,6 +20,7 @@ from bulwark_core.adapter import (
 )
 from bulwark_mindustry import adapter, client, envelope
 from bulwark_mindustry.adapter import MindustryAdapter
+from bulwark_mindustry.scoring import MindustryScorer
 
 
 def observation(tick: int, episode: int = 1) -> dict[str, Any]:
@@ -185,6 +186,26 @@ def test_reset_sends_the_map_seed_and_settings_and_returns_the_resolved_settings
 
 def test_reset_fills_in_the_default_mode(game: FakeGame) -> None:
     assert MindustryAdapter(game).reset("Fork", 1, {}).settings == {"mode": "survival"}
+
+
+def test_a_reset_with_ground_hands_out_the_ground_and_an_observe_with_it_is_refused(
+    game: FakeGame,
+) -> None:
+    ground = {"width": 1, "height": 1, "items": [], "tiles": "AQ=="}
+    raw = {**handed_out(0), "ground": ground, "episode": 1}
+    settings = {"mode": "survival", "ground": True}
+    replies = {
+        "reset": {"map": "Fork", "seed": 1, "settings": settings, "observation": raw},
+        "observe": raw,
+    }
+    game.call = lambda method, params=None: replies[method]  # type: ignore[method-assign]
+    mindustry = MindustryAdapter(game)
+    first = mindustry.reset("Fork", 1, {"ground": True})
+    assert first.settings == settings
+    assert json.loads(first.observation) == {**handed_out(0), "ground": ground}
+    assert MindustryScorer().score(first.observation) == (0, 1100.0)
+    with pytest.raises(envelope.ProtocolError, match="must be an object with the members"):
+        mindustry.observe()
 
 
 def test_an_observation_is_compact_utf8_json_with_its_members_in_order(
