@@ -1,7 +1,7 @@
 # Who owns each surface. This file records ownership. It is not a merge
 # gate by itself, since a sole owner cannot approve their own pull request. Branch protection
-# requires a pull request and the strict `verify` check; code-owner review is off. A required path
-# guard for the paths below is backlog item BW-2.
+# requires a pull request and the strict `verify` and `integration` checks; code-owner review is
+# off. A required path guard for the paths below is backlog item BW-2.
 #
 # Every path below runs code without a person starting it, or changes what checks run. The gate
 # paths are listed in AGENTS.md, "Who merges a pull request", point 3. A pull request may be merged by
