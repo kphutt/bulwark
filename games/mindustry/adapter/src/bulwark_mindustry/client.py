@@ -380,7 +380,8 @@ class BridgeClient:
         """Load a map by name, seed the game's random sources, and return the first observation.
 
         The game starts paused at tick 0. The plugin refuses a map the server does not have, a
-        seed outside 0 to MAX_SEED, and any setting but `mode`, which raises RemoteError.
+        seed outside 0 to MAX_SEED, and any setting but `mode` and `ground`, which raises
+        RemoteError. With `ground` set to true, the observation holds the map's ground.
         """
         params: dict[str, Any] = {"map": map_name, "seed": seed}
         if settings is not None:

@@ -154,11 +154,9 @@ An error reply is for a request the plugin could not run. A game action the game
 
 This version sends no binary data. Every body is JSON.
 
-The bridge plans an optional map grid, a packed array of floor, ore and wall for each tile. It fits the framing as it stands: the grid goes inside the JSON body as a base64 string. That costs a third more bytes than the raw array and needs no change to either end's frame reader.
+The map's [ground](#ground) is a packed array, one byte for each tile. It fits the framing as it stands: the grid goes inside the JSON body as a base64 string. That costs a third more bytes than the raw array and needs no change to either end's frame reader.
 
 This version rules out raw binary frames. The [Framing](#framing) rules say every body is one JSON value, and the [Connection](#connection) rules say the plugin sends one reply per request. Sending the grid as raw frames after a reply would change both rules, so it would be a new version of this page and of both ends.
-
-The grid's layers and encoding are not settled. When they are, they get their own section here.
 
 ## Messages
 
@@ -208,10 +206,11 @@ The settings:
 | Setting | Type | Default | Rule |
 |---|---|---|---|
 | `mode` | string | `"survival"` | The game mode: `"survival"`, `"attack"` or `"sandbox"`. The map's own rules apply on top of the mode, as the server's `host` command applies them. `"attack"` needs a map with a core of the wave team |
+| `ground` | boolean | `false` | Whether the first observation carries the map's [ground](#ground): where a conveyor fits and where a drill would find ore |
 
 The settings are few on purpose. Each one is an input a run record must carry, and each one is checked. Anything else a run needs, the map's own rules set. `pvp` and `editor`, Mindustry's other modes, are left out: a run has one agent on one team, and the editor is not a game.
 
-Any other member in `params` or in `settings` gets a `-32602` error reply, and so does a missing `map` or `seed`, a `seed` out of range or not written as an integer, and a `mode` not in the list. A map the server does not have gets a `-32602` error reply whose message names the server's built-in maps. The reply's message says which rule the request broke. A refused reset changes nothing: the map that was loaded stays loaded, at the tick it was at.
+Any other member in `params` or in `settings` gets a `-32602` error reply, and so does a missing `map` or `seed`, a `seed` out of range or not written as an integer, a `mode` not in the list, and a `ground` that is not `true` or `false`. A map the server does not have gets a `-32602` error reply whose message names the server's built-in maps. The reply's message says which rule the request broke. A refused reset changes nothing: the map that was loaded stays loaded, at the tick it was at.
 
 `result`:
 
@@ -219,7 +218,7 @@ Any other member in `params` or in `settings` gets a `-32602` error reply, and s
 |---|---|---|
 | `map` | string | The map's name, as the request gave it |
 | `seed` | integer | The seed, as the request gave it |
-| `settings` | object | Every setting, with each default filled in, in the order the settings table lists them |
+| `settings` | object | Every setting, with each default filled in, in the order the settings table lists them. `ground` is the one exception: it is there, as `true`, only when it was asked for, so a reset that does not ask for it writes the bytes it always did |
 | `observation` | object | The map's first observation, at tick 0, the same object [observe](#observe) replies with |
 
 The `map`, `seed` and `settings` are the run record's fields of the same names in [decision 0004](../../docs/decisions/0004-a-json-run-record-and-a-json-lines-event-log.md), and the reply's `settings` holds the resolved settings that decision asks for. Its seed range is this one.
@@ -371,6 +370,7 @@ Reads the game's state: the tick, the wave timer and the waves to come, the core
 | `core` | object or null | The team's core and its items. See [Core](#core). It is `null` when the team has no core left |
 | `buildings` | array | Every building on the map, of every team, the core included. See [Buildings](#buildings) |
 | `units` | array | Every unit on the map, of every team. See [Units on the map](#units-on-the-map) |
+| `ground` | object | Only in the first observation of a [reset](#reset) with the `ground` setting. It comes just before `episode`. See [Ground](#ground) |
 | `episode` | integer | Which map load this is. See [Episode](#episode) |
 
 ```json
@@ -481,6 +481,39 @@ A unit can be just past the edge of the map. On the server, `UnitComp.update` cl
 The units come sorted by position, row by row like the buildings: by `y` first, then by `x`, each from the lowest. Units at the same position come sorted by `type`, then by `team`, each by its name, then by `health`, from the lowest. Units can share a position, and the air units of one wave spawn on exactly the same spot. Two units that tie on every field are the same text in the reply, so whichever comes first, the bytes are the same. The order never depends on the order the units spawned in, or on the ids the game gives them.
 
 A unit that another unit or a block carries as a payload is not on the map, so it is not listed.
+
+#### Ground
+
+The reply of a `reset` with the `ground` setting holds the map's ground in its observation: for every tile, whether the game would take a conveyor there, and which item the tile yields to a drill. Without it, a player has no way to find where ore lies or where building is allowed, short of the server's console. An [observe](#observe) never has it, so a player that wants it keeps it from its first observation.
+
+The grid does not give:
+
+- where enemies come from, or the paths they take
+- the core's size. The [core](#core) member gives its block and its tile, not how many tiles wide it is
+- any change to the ground after the start. It is the map at tick 0, and nothing sends it again
+
+| Field | Type | Rule |
+|---|---|---|
+| `width`, `height` | integer | The map's size in tiles |
+| `items` | array of strings | The items some tile yields, in the game's item order. A map with no ore and no sand lists none |
+| `tiles` | string | `width` times `height` bytes as base64 with padding, no line breaks. Tile `(x, y)` is byte `y * width + x`: rows run from the bottom, the way tile coordinates do |
+
+Each byte holds the open flag in bit 0, and the item in bits 1 to 7: `0` for none, or an index into `items` plus one. So `byte & 1` says open, and `byte >> 1` is the item.
+
+- Open is the game's own `Build.validPlace` for a conveyor of the player's team, which is the question [place](#place) asks. It is `false` under the map's walls, on deep water and under the core. It can be `true` under a building the map starts with that a conveyor may replace: 41 of the conveyors on Archipelago stand on open tiles. The [buildings](#buildings) member names every one. The game also turns down tiles for other reasons, such as the area a map closes off, and open says no for those too. A bigger block needs every tile under it, and can have rules of its own, so an open tile does not promise that it fits.
+- The item is `Tile.drop()`: the ore on the tile if it has one, else the item the floor itself yields, such as sand.
+- A drill mines one item, picked from the tiles under it by `Drill.countOre`. Tiles whose item is too hard for the drill do not count. Sand comes last: the drill takes it only when nothing else it can mine is under it, even if most of its tiles yield sand. Among the other items, the one on the most tiles wins, and a tie goes to the later one in the game's item order. A mechanical drill covers 2 by 2 tiles, and other drills cover more.
+- Under a wall the item is whatever the game says, and open is `false`.
+
+Open is read when the map loads, before the player builds anything. Later buildings do not change it, so a player checks its own plans against what it has built.
+
+The grid costs 1.33 bytes a tile in base64. On the 18 built-in maps that is 50,000 bytes on Glacier (150 by 250 tiles) up to 333,336 on Archipelago (500 by 500), against the [largest body](#framing) of 16 MiB. A run logs its first observation once, so its log grows by about the same. On those maps the median reset, of three at each of two seeds, took 0.04 to 0.17 s without the grid and at most 0.03 s more with it. Zlib packs the same bytes to between 1.1 KB (Domain) and 11.7 KB (Mud Flats) before base64, and a later version can send that if a player needs it in every observation.
+
+```json
+{"width": 3, "height": 2, "items": ["copper", "sand"], "tiles": "AQMAAAUD"}
+```
+
+That grid reads, from the bottom row: open, open on copper, shut; then shut, open on sand, open on copper.
 
 #### Where each value comes from
 

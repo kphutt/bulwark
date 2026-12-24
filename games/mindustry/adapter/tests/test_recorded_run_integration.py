@@ -31,9 +31,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any
 
 import pytest
 
@@ -104,7 +107,12 @@ class Recorded:
 
 
 def record(
-    port: int, agent: Agent, runs_dir: Path, map_name: str = MAP, loop: LoopSettings = LOOP
+    port: int,
+    agent: Agent,
+    runs_dir: Path,
+    map_name: str = MAP,
+    loop: LoopSettings = LOOP,
+    settings: Mapping[str, Any] = MappingProxyType({}),
 ) -> Recorded:
     """Record one run of `map_name` at seed 0 with `agent`, from the checkout this file is in."""
     top = Path(git(Path(__file__).parent, "rev-parse", "--show-toplevel").decode().strip())
@@ -126,7 +134,7 @@ def record(
                 scorer=MindustryScorer(),
                 map=map_name,
                 seed=SEED,
-                settings={},
+                settings=settings,
                 loop=loop,
                 record=recording,
             )
@@ -203,6 +211,17 @@ def test_a_run_that_sends_no_actions_replays_every_entry(
     replayed = replay(mindustry_server.port, idle.folder)
     assert replayed.mismatch is None
     assert replayed.checked == len(read_events(idle.folder).entries)
+
+
+def test_a_run_that_asks_for_the_ground_logs_it_once_and_replays_every_entry(
+    mindustry_server: RunningServer, tmp_path: Path
+) -> None:
+    loop = LoopSettings(steps_per_decision=600, max_steps=1_200)
+    run = record(mindustry_server.port, IdleAgent(), tmp_path, loop=loop, settings={"ground": True})
+    assert read_run(run.folder).settings["adapter"] == {"mode": "survival", "ground": True}
+    # The log holds each observation as a string of JSON, so the quotes in it are escaped.
+    assert (run.folder / "events.jsonl").read_text(encoding="utf-8").count(r"\"ground\"") == 1
+    assert replay(mindustry_server.port, run.folder).mismatch is None
 
 
 def test_a_scripted_run_replays_every_entry(

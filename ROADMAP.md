@@ -22,5 +22,5 @@ These are in no particular order, because the order isn't decided yet.
 
 - A command that runs an agent, records the run and prints its score.
 - A first agent driven by a language model.
-- Richer observations and commands for Mindustry: the map grid, enemy paths, a command that sets a block's options, and game facts such as block costs.
+- Richer observations and commands for Mindustry: enemy paths, a command that sets a block's options, and game facts such as block costs.
 - A second game pack. It will show how well the core works for another game. Code in the Mindustry pack that both packs need will move into the core.

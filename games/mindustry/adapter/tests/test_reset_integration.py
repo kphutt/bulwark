@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from bulwark_mindustry import client, envelope, maps, server
+from bulwark_mindustry import benchmark, client, envelope, maps, server
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -433,3 +433,55 @@ def test_each_test_map_resets_twice_to_the_same_first_observation(
     assert first["observation"]["tick"] == 0
     assert first["observation"]["core"] is not None
     assert_only_the_episode_moved_on(first, second)
+
+
+# The ground setting. The server's own console is the second source: it asks the game about each
+# tile with its own script, so a mistake in the plugin's Ground class does not repeat there.
+
+GROUND_SCRIPT = (
+    "(function () { var open = '', item = ''; "
+    "for (var y = 0; y < Vars.world.height(); y++) "
+    "for (var x = 0; x < Vars.world.width(); x++) { "
+    "var drop = Vars.world.tile(x, y).drop(); "
+    "open += Build.validPlace(Blocks.conveyor, Vars.state.rules.defaultTeam, x, y, 0) ? '1' : '0'; "
+    "item += drop == null ? '-' : String.fromCharCode(65 + drop.id); } "
+    "Log.info('bulwark-ground ' + open + ' ' + item + ' ' + "
+    "Vars.content.items().toString(',') + ' end'); })()"
+)
+
+
+def test_a_reset_without_the_ground_setting_has_no_ground(slow_bridge: BridgeClient) -> None:
+    result = raw_reset(slow_bridge, {"map": MAP, "seed": 0})
+    assert result["settings"] == {"mode": "survival"}
+    assert "ground" not in result["observation"]
+    result = raw_reset(slow_bridge, {"map": MAP, "seed": 0, "settings": {"ground": False}})
+    assert result["settings"] == {"mode": "survival"}
+    assert "ground" not in result["observation"]
+
+
+def test_a_ground_setting_that_is_not_a_boolean_is_refused(slow_bridge: BridgeClient) -> None:
+    with pytest.raises(client.RemoteError, match="ground must be true or false"):
+        raw_reset(slow_bridge, {"map": MAP, "seed": 0, "settings": {"ground": "yes"}})
+
+
+@pytest.mark.parametrize("map_name", ["Maze", "Fork", "Glacier"])
+def test_the_ground_matches_the_games_own_answer_tile_for_tile(
+    mindustry_server: RunningServer, slow_bridge: BridgeClient, map_name: str
+) -> None:
+    result = slow_bridge.reset(map_name, 0, {"ground": True})
+    assert result.settings == {"mode": "survival", "ground": True}
+    ground = result.observation.ground
+    assert ground is not None
+    seen = len(mindustry_server.log)
+    benchmark.run_console_script(mindustry_server.process, mindustry_server.log, GROUND_SCRIPT)
+    line = next(line for line in mindustry_server.log[seen:] if "bulwark-ground " in line)
+    open_text, item_text, names = line.split("bulwark-ground ", 1)[1].split(" end")[0].split(" ")
+    game_items = names.split(",")
+    assert len(open_text) == len(item_text) == ground.width * ground.height
+    for y in range(ground.height):
+        for x in range(ground.width):
+            at = y * ground.width + x
+            assert ground.is_open(x, y) == (open_text[at] == "1"), (x, y)
+            letter = item_text[at]
+            expected = None if letter == "-" else game_items[ord(letter) - 65]
+            assert ground.item_at(x, y) == expected, (x, y)
