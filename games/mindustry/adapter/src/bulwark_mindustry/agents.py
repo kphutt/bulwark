@@ -8,9 +8,9 @@ they run through the core loop like any other agent.
 
 `IdleAgent` sends no actions. It is the do-nothing baseline a scripted run is compared with.
 
-`ScriptedAgent` defends the core with what a map with no copper ore allows. Maze, the map it is
-laid out for, has sand and no copper ore, so no drill can mine copper and no turret can get ammo:
-the 200 copper the core starts with is all there will ever be. Two things still fight.
+`ScriptedAgent` defends the core with the 200 copper it starts with. Maze, the map it is laid out
+for, has copper ore, but an observation does not say where, and the agent does not mine it. So it
+builds no drills and no turrets, and gets no more copper. Two things still fight.
 
 - The builder. The plugin makes one builder unit, of the core's own unit type, with the first
   accepted `place`, and again with the next accepted `place` after it dies. It shoots at enemies in
