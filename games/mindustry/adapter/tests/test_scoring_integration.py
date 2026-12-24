@@ -11,7 +11,7 @@ import json
 import pytest
 
 from bulwark_mindustry import server
-from bulwark_mindustry.adapter import MindustryAdapter
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS, MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
 from bulwark_mindustry.scoring import MindustryScorer
 
@@ -26,7 +26,7 @@ def test_the_scorer_reads_a_real_observation_before_and_after_a_wave(
     mindustry_server: RunningServer,
 ) -> None:
     scorer = MindustryScorer()
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         mindustry = MindustryAdapter(bridge)
         try:
             first = mindustry.reset(MAP, 0, {}).observation

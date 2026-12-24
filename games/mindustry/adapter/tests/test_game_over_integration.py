@@ -20,7 +20,7 @@ import pytest
 from bulwark_core.adapter import EpisodeEndedError, Outcome, StepResult
 from bulwark_core.loop import LoopSettings, run_episode
 from bulwark_mindustry import adapter, client, server
-from bulwark_mindustry.adapter import MindustryAdapter
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS, MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
 from bulwark_mindustry.scoring import MindustryScorer
 
@@ -71,7 +71,7 @@ def game_tick(mindustry_server: RunningServer) -> int:
 @pytest.fixture
 def fresh(mindustry_server: RunningServer) -> Iterator[BridgeClient]:
     """A connection on a fresh reset of the launcher's map, reset again after the test."""
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         bridge.reset(MAP, 0)
         try:
             yield bridge
@@ -199,7 +199,7 @@ def test_a_game_over_with_no_winner_counts_as_won_by_derelict(
 def test_the_adapter_reports_no_outcome_for_a_game_over_with_no_winner(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         mindustry = MindustryAdapter(bridge)
         try:
             mindustry.reset(MAP, 0, {})
@@ -232,7 +232,9 @@ class RecordingBridge(BridgeClient):
 def test_the_adapter_ends_the_episode_on_the_game_over_before_the_next_map(
     mindustry_server: RunningServer,
 ) -> None:
-    with RecordingBridge.connect(mindustry_server.port, timeout=120) as bridge:
+    with RecordingBridge.connect(
+        mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS
+    ) as bridge:
         mindustry = MindustryAdapter(bridge)
         try:
             mindustry.reset(MAP, 0, {})
@@ -280,7 +282,7 @@ class Saboteur:
 def test_the_core_loop_runs_until_the_core_falls_and_reports_the_loss(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         mindustry = MindustryAdapter(bridge)
         try:
             episode = run_episode(

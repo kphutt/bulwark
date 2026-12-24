@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from bulwark_mindustry import repeat, server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -33,7 +34,7 @@ WAVES = 5
 def test_two_runs_of_one_seed_match_at_every_step_through_five_waves(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=repeat.CALL_TIMEOUT_SECONDS) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         try:
             first, second = (
                 repeat.play(bridge, repeat.MAP, SEED, repeat.ACTIONS, repeat.TICKS, STEP_TICKS)
