@@ -42,7 +42,7 @@ All three use survival, the mode the test runs play. Attack mode is not an optio
 
 `ScriptedAgent` in `bulwark_mindustry.agents` is the baseline that later agents are measured against. `IdleAgent`, next to it, sends no actions.
 
-Maze has copper ore, and the nearest that a drill can stand on is about 14 tiles east of the core. The agent does not mine it. An observation does not say where the ore is, so the agent builds no drills and no turrets, and the 200 copper the core starts with is all it ever has. It works with two things that cost almost nothing:
+Maze has copper ore, and the run's seed decides where it lies. At seed 0, the nearest that a drill can stand on is about 15 tiles east of the core. The agent does not mine it. An observation does not say where the ore is, so the agent builds no drills and no turrets, and the 200 copper the core starts with is all it ever has. It works with two things that cost almost nothing:
 
 - **The builder.** The plugin makes one builder unit with the first accepted `place`, and a new one after it dies. Its gun reaches farther than a dagger's.
 - **A wall shield.** In the runs measured, a dagger with a building of the agent's team in range stopped there and shot it. Three large copper walls east of the core stop the daggers there, out of range of the core and of the builder parked behind the shield, and the builder shoots them.
