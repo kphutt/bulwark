@@ -26,9 +26,10 @@ score. The server's start and stop are left out, and the reset's seconds are pri
 A play's ticks are the final observation's `tick`.
 
 After the last play it prints each play, the median and the range, the share of the time in each
-kind of call, the slowest full step, the lowest step-only rate and the machine. It prints an error
-and no speed if a call fails, a play does not end in a game over with an outcome and a final
-observation, a play reaches MAX_GAME_TICKS, or two plays differ in their ticks or `waves_run`.
+kind of call, the lowest step-only rate of a play and the machine. It prints an error and no speed
+if a call fails, a play does not end in a game over with an outcome and a final observation, a play
+reaches MAX_GAME_TICKS, or two plays differ in their ticks or `waves_run`. An action the plugin
+refuses is part of the game: it is timed like any other call.
 """
 
 from __future__ import annotations
@@ -282,34 +283,28 @@ def run_console_script(process: subprocess.Popen[str], log: list[str], script: s
 
 @dataclass(frozen=True)
 class TimedCall:
-    """One bridge call: its method, its seconds, the clock when it returned, and its reply.
-
-    The reply is None if the call raised an error.
-    """
+    """One bridge call: its method, its seconds, and the clock when it returned."""
 
     method: str
     seconds: float
     returned_at: float
-    reply: Any
 
 
 class TimedBridge:
-    """Passes each call on to a bridge, and keeps how long it took and what came back."""
+    """Passes each call on to a bridge, and keeps how long it took."""
 
     def __init__(self, bridge: Bridge) -> None:
         self._bridge = bridge
         self.calls: list[TimedCall] = []
 
     def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
-        reply: Any = None
         start = time.perf_counter()
         try:
-            reply = self._bridge.call(method, params)
-            return reply
+            return self._bridge.call(method, params)
         finally:
             # A call the plugin refuses takes time too, so it is kept like any other.
             end = time.perf_counter()
-            self.calls.append(TimedCall(method, end - start, end, reply))
+            self.calls.append(TimedCall(method, end - start, end))
 
     def close(self) -> None:
         self._bridge.close()
@@ -371,8 +366,6 @@ def play_scripted_game(bridge: Bridge, number: int) -> Play:
         raise InvalidGameError(f"play {number} did not end in a game over with an outcome")
     if episode.final_observation is None:
         raise InvalidGameError(f"play {number} ended with no final observation")
-    if episode.decisions < 2:
-        raise InvalidGameError(f"play {number} ended in its first step, so it has no full step")
     final = client.parse_observation(
         envelope.decode_json(episode.final_observation, "the final observation"),
         with_episode=False,
@@ -413,24 +406,6 @@ def play_scripted_games(runs: int) -> list[Play]:
     return plays
 
 
-def slowest_step(plays: Sequence[Play]) -> tuple[float, int, int]:
-    """Return the slowest full step's ticks per second, its play's number and its end tick.
-
-    The last step of each play is left out: the game ended in it, so it can be a few ticks and
-    one wait.
-    """
-    steps = [
-        (
-            ticks_per_second(GAME_STEP_TICKS, call.seconds),
-            number,
-            client.parse_step_result(call.reply).tick,
-        )
-        for number, play in enumerate(plays, start=1)
-        for call in [call for call in play.calls if call.method == "step"][:-1]
-    ]
-    return min(steps)
-
-
 def describe_plays(plays: Sequence[Play]) -> list[str]:
     """Return the report on the plays, line by line."""
     lines = [
@@ -462,13 +437,13 @@ def describe_plays(plays: Sequence[Play]) -> list[str]:
         rest -= spent
         lines.append(f"time in {name}: {spent / total:.1%}, calls: {count:,}")
     lines.append(f"time in everything else: {rest / total:.1%}")
-    rate, number, tick = slowest_step(plays)
-    lines.append(
-        f"slowest full {GAME_STEP_TICKS}-tick step: {rate:,.0f} ticks per second, "
-        f"in play {number}, ending at tick {tick:,}"
-    )
     rate, number = min((play.step_rate, number) for number, play in enumerate(plays, start=1))
-    lines.append(f"lowest step-only rate of a play: {rate:,.0f} ticks per second, in play {number}")
+    slowest = plays[number - 1]
+    spent, count = seconds_in(slowest.calls, ("step",))
+    lines.append(
+        f"lowest step-only rate of a play: {rate:,.0f} ticks per second, in play {number} "
+        f"({slowest.ticks:,} ticks in {spent:.2f} s over {count:,} steps)"
+    )
     return lines
 
 

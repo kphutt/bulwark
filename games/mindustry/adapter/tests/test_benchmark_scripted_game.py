@@ -200,8 +200,7 @@ def test_the_report_gives_the_numbers_worked_out_by_hand(
     #   play 2: steps 5.75 s, in all 7.50 s,  200 ticks per second, 1,500 / 5.75 = 261 step-only
     #   play 3: steps 4.50 s, in all 6.25 s,  240 ticks per second, 1,500 / 4.50 = 333 step-only
     # In all 18.75 s: steps 13.50 (72%), observes 2.25 (12%), places 1.125 (6%), the rest 1.875
-    # (10%). The slowest full step is the 2.00 s one: 600 / 2.00 = 300. The last steps, of 300
-    # ticks, are slower than that in plays 2 and 3 but do not count.
+    # (10%).
     bridges = [
         ScriptedBridge(clock, [0.5, 2.0, 0.75], reset=1.5),
         ScriptedBridge(clock, [0.5, 1.5, 3.75], reset=2.5),
@@ -222,25 +221,24 @@ def test_the_report_gives_the_numbers_worked_out_by_hand(
         "time in observe: 12.0%, calls: 9",
         "time in actions: 6.0%, calls: 6",
         "time in everything else: 10.0%",
-        "slowest full 600-tick step: 300 ticks per second, in play 1, ending at tick 1,200",
-        "lowest step-only rate of a play: 261 ticks per second, in play 2",
+        "lowest step-only rate of a play: 261 ticks per second, in play 2 "
+        "(1,500 ticks in 5.75 s over 3 steps)",
         "CPU: stand-in",
     ]
 
 
 def test_the_report_writes_large_numbers_with_commas() -> None:
-    def step(tick: int, seconds: float) -> TimedCall:
-        return TimedCall("step", seconds, 0.0, {"tick": tick, "game_over": False, "winner": None})
-
-    # A thousand steps of 1/16 s, each a rate of 9,600, and a slower one of 1/8 s at the start.
-    calls = (step(600, 0.125), *(step(600 * n, 0.0625) for n in range(2, 1_002)))
-    play = Play(ticks=600_600, seconds=60.0, reset_seconds=1.0, waves_run=9, calls=calls)
+    # 1,001 steps of 1/16 s are 62.5625 s: 83.4% of 75 s, and 600,600 / 62.5625 = 9,600.
+    calls = (TimedCall("step", 0.0625, 0.0),) * 1_001
+    play = Play(ticks=600_600, seconds=75.0, reset_seconds=1.0, waves_run=9, calls=calls)
     lines = benchmark.describe_plays([play])
-    assert lines[0].startswith("play 1: 600,600 ticks in 60.00 s, 10,010 ticks per second, ")
-    assert lines[1].endswith(": 10,010 ticks per second (range 10,010 to 10,010)")
-    assert lines[3] == "time in step: 104.4%, calls: 1,001"
-    assert lines[7].startswith("slowest full 600-tick step: 4,800 ticks per second, in play 1, ")
-    assert lines[8].startswith("lowest step-only rate of a play: 9,590 ticks per second")
+    assert lines[0].startswith("play 1: 600,600 ticks in 75.00 s, 8,008 ticks per second, ")
+    assert lines[1].endswith(": 8,008 ticks per second (range 8,008 to 8,008)")
+    assert lines[3] == "time in step: 83.4%, calls: 1,001"
+    assert lines[7:] == [
+        "lowest step-only rate of a play: 9,600 ticks per second, in play 1 "
+        "(600,600 ticks in 62.56 s over 1,001 steps)"
+    ]
 
 
 # ---- how a play runs ----
@@ -281,21 +279,39 @@ def test_a_win_is_a_valid_play(clock: Clock) -> None:
     assert play.ticks == 1_500
 
 
-def test_a_play_whose_second_step_ends_it_is_valid(clock: Clock) -> None:
-    play = benchmark.play_scripted_game(ScriptedBridge(clock, [0.5, 0.25], ends_at=700), 1)
-    assert benchmark.slowest_step([play]) == (1_200.0, 1, 600)
+def test_a_play_that_ends_in_its_first_step_is_valid(clock: Clock) -> None:
+    play = benchmark.play_scripted_game(ScriptedBridge(clock, [0.5], ends_at=300), 1)
+    assert (play.ticks, play.step_rate) == (300, 600.0)
+
+
+@pytest.mark.parametrize("as_error", [False, True])
+def test_a_refused_action_is_timed_and_the_play_still_counts(clock: Clock, as_error: bool) -> None:
+    class Refusing(ScriptedBridge):
+        def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
+            reply = super().call(method, params)
+            if method != "place":
+                return reply
+            if as_error:
+                raise client.RemoteError(
+                    1, envelope.ErrorObject(envelope.INVALID_PARAMS, "Out of range.", None)
+                )
+            return {"accepted": False, "reason": "The tile is taken."}
+
+    play = benchmark.play_scripted_game(Refusing(clock, [0.5, 0.5, 0.5]), 1)
+    assert play.ticks == 1_500
+    assert benchmark.seconds_in(play.calls, benchmark.ACTION_METHODS) == (0.375, 2)
 
 
 # ---- the wrapper and the split ----
 
 
-def test_the_wrapper_passes_calls_on_and_keeps_method_seconds_and_reply(clock: Clock) -> None:
+def test_the_wrapper_passes_calls_on_and_keeps_method_and_seconds(clock: Clock) -> None:
     bridge = ScriptedBridge(clock, [2.0], ends_at=None)
     timed = benchmark.TimedBridge(bridge)
     reply = timed.call("step", {"ticks": 600})
     assert reply == {"tick": 600, "game_over": False, "winner": None}
     assert bridge.calls == [("step", {"ticks": 600})]
-    assert timed.calls == [TimedCall("step", 2.0, 102.0, reply)]
+    assert timed.calls == [TimedCall("step", 2.0, 102.0)]
     timed.close()
     assert bridge.closed
 
@@ -309,20 +325,19 @@ def test_the_wrapper_keeps_a_call_that_raised_and_raises_its_error(clock: Clock)
     timed = benchmark.TimedBridge(Refusing(clock, []))
     with pytest.raises(ConnectionResetError, match="gone"):
         timed.call("place")
-    assert timed.calls == [TimedCall("place", 0.5, 100.5, None)]
+    assert timed.calls == [TimedCall("place", 0.5, 100.5)]
 
 
 def test_the_split_leaves_out_the_reset_and_the_calls_before_it() -> None:
     hello, reset, step, observe = (
-        TimedCall(method, 1.0, 0.0, None) for method in ("hello", "reset", "step", "observe")
+        TimedCall(method, 1.0, 0.0) for method in ("hello", "reset", "step", "observe")
     )
     assert benchmark.split_at_reset([hello, reset, step, observe]) == (reset, (step, observe))
 
 
 def test_place_remove_and_rotate_are_actions_and_an_unknown_call_is_everything_else() -> None:
-    def call(method: str, seconds: float, tick: int = 0) -> TimedCall:
-        reply = {"tick": tick, "game_over": False, "winner": None}
-        return TimedCall(method, seconds, 0.0, reply)
+    def call(method: str, seconds: float) -> TimedCall:
+        return TimedCall(method, seconds, 0.0)
 
     calls = (
         call("place", 1.0),
@@ -330,8 +345,8 @@ def test_place_remove_and_rotate_are_actions_and_an_unknown_call_is_everything_e
         call("rotate", 4.0),
         call("other", 8.0),
         call("observe", 16.0),
-        call("step", 32.0, 600),
-        call("step", 32.0, 1_200),
+        call("step", 32.0),
+        call("step", 32.0),
     )
     play = Play(ticks=1_200, seconds=100.0, reset_seconds=1.0, waves_run=9, calls=calls)
     assert benchmark.describe_plays([play])[3:7] == [
@@ -382,14 +397,6 @@ def test_a_game_over_with_no_final_observation_is_refused(
     )
     Servers(monkeypatch, clock, [bridge])
     assert run_refused(capsys, 1) == "error: play 1 ended with no final observation\n"
-
-
-def test_a_game_over_in_the_first_step_is_refused(
-    monkeypatch: pytest.MonkeyPatch, clock: Clock, capsys: pytest.CaptureFixture[str]
-) -> None:
-    Servers(monkeypatch, clock, [ScriptedBridge(clock, [0.5], ends_at=300)])
-    message = "error: play 1 ended in its first step, so it has no full step\n"
-    assert run_refused(capsys, 1) == message
 
 
 @pytest.mark.parametrize(("ends_at", "waves"), [(1_501, 9), (1_500, 8)])
