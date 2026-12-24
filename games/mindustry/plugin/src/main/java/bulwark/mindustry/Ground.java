@@ -14,12 +14,13 @@ import mindustry.world.Tile;
 
 /**
  * The {@code ground} member of the first observation of a reset that asks for it: for every tile,
- * whether the game would take a conveyor there and which item a drill on it would mine. Its
+ * whether the game would take a conveyor there and which item it yields to a drill. Its
  * section in games/mindustry/protocol.md gives the shape.
  *
  * <p>Open is {@code Build.validPlace} for a conveyor of the player's team, the same question the
- * place message asks, so it is false under the map's walls, deep water and starting buildings. The
- * item is {@code Tile.drop()}: the overlay's ore when there is one, else the floor's item.
+ * place message asks, so it is false under the map's walls, on deep water and under the core. It can
+ * be true under a starting building that a conveyor may replace. The item is {@code Tile.drop()}:
+ * the overlay's ore when there is one, else the floor's item.
  *
  * <p>It reads game state, so call it on the game thread only.
  */
