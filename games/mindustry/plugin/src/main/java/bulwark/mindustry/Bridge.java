@@ -570,3 +570,5 @@ final class Bridge implements ApplicationListener {
         }
     }
 }
+// Trial, never to be merged: the next line does not compile.
+class BrokenOnPurpose { int x = "not a number"; }
