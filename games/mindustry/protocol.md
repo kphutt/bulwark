@@ -490,7 +490,7 @@ The grid does not give:
 
 - where enemies come from, or the paths they take
 - the core's size. The [core](#core) member gives its block and its tile, not how many tiles wide it is
-- ore inside walls, which a plasma bore mines. Of the built-in maps, only Domain has any: beryllium, graphite and thorium. No graphite shows in its `items`, because all of it is in walls
+- all the ore inside walls, which a plasma bore mines. Of the built-in maps, only Domain has any. Its beryllium and thorium walls show as tiles that are not open, with their item. Its graphite walls show no item, so `items` does not name graphite
 - any change to the ground after the start. It is the map at tick 0, and nothing sends it again
 
 | Field | Type | Rule |
