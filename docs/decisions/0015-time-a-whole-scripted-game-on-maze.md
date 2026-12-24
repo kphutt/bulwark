@@ -80,7 +80,7 @@ The bridge doc adds that the two are not a before and after. One is Fork with wa
 | The lowest step-only rate is 8,400 or more | The 120 s read timeout still holds in a game this busy. The architecture doc says so and gives the figure |
 | The lowest step-only rate is below 8,400 | The architecture doc gives the figure, with the frame waits it holds. It says that 120 s was checked against idle steps of 10,000 ticks only, and that this run can't tell whether it covers a 1,000,000-tick request in a busy game. The pull request proposes a row to time one. The timeout stays |
 
-The second row does not say that 120 s is too short, because the run cannot show that: frame waits lower the rate of a 600-tick step, and a 1,000,000-tick request pays them only once. They never raise it, so the first row is safe. The game measured here is not at risk in either case: a 600-tick step reaches 120 s only below 5 ticks per second.
+The below-8,400 row does not say that 120 s is too short, because the run cannot show that: frame waits lower the rate of a 600-tick step, and a 1,000,000-tick request pays them only once. They never raise it, so the 8,400-or-more row is safe. The game measured here is not at risk in either case: a 600-tick step reaches 120 s only below 5 ticks per second.
 
 ## The second pull request
 
@@ -101,7 +101,7 @@ Accepted decision records stay as they are. It uses the standard library and the
 - 2026-12-24. Decision: 600 steps per decision. Data: the pack README and the project's metric use it, and the 9 waves were measured with it. Cost accepted: the rate holds for that step length only. Revisit: if the metric's settings change.
 - 2026-12-24. Decision: a cap of 120,000 steps. Data: `test_recorded_run_integration.py` uses it, and the game ends by tick 73,200. Cost accepted: a play that reaches it is invalid. Revisit: if the agent outlasts it.
 - 2026-12-24. Decision: a fresh server for each play, and no warm-up play. Data: the bridge doc found that the first timed step of a server is often the slowest, so a warmed-up server would flatter the time of a first game. Cost accepted: nine server starts, and a number that is lower than a warm server's. Revisit: if games are usually played many to a server.
-- 2026-12-24. Decision: 8,400 ticks per second is the line for the read timeout. Data: 1,000,000 ticks in 120 s is 8,333, from `MAX_STEP_TICKS` and `STEP_READ_TIMEOUT_SECONDS`. At 8,400 they take 119.1 s, which leaves room for the waits. Cost accepted: a result below the line settles nothing about the timeout. Revisit: if either value changes.
+- 2026-12-24. Decision: 8,400 ticks per second is the line for the read timeout. Data: 1,000,000 ticks in 120 s is 8,333, from `MAX_STEP_TICKS` and `STEP_READ_TIMEOUT_SECONDS`. At 8,400 they take about 119.0 s, which leaves room for the waits. Cost accepted: a result below the line settles nothing about the timeout. Revisit: if either value changes.
 - 2026-12-24. Dial (calibrate, then fix): plays in a run = 9. Lives: `RUNS` in `benchmark.py`. Moves on: a range wider than half the median, which asks for more plays in a later measurement, never in this one. Adjusted by: an agent, in a pull request. Fixes when: the first valid run.
 - 2026-12-24. Dial (calibrate, then fix): the most CPU in use before the start = 5%. Lives: this record. Moves on: a machine that cannot get under it with nothing else open, or an invalid run traced to other work. Adjusted by: whoever does the run, before it starts, with the reason in the pull request. Fixes when: the first valid run.
 
