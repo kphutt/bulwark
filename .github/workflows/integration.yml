@@ -27,8 +27,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-  # Do not add a `paths:` filter: because this is a required check, a pull request the filter leaves
-  # out would wait for it forever.
+  # Do not add a `paths:` filter: this is a required check, so a pull request the filter leaves out
+  # would wait for it forever.
   pull_request:
     branches: [main]
 
