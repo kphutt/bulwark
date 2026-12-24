@@ -3,8 +3,10 @@
 import base64
 import copy
 import json
+import re
 import socket
 from collections.abc import Iterator
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -509,10 +511,22 @@ def test_the_ground_also_reads_in_an_observation_without_episode() -> None:
     assert ground.item_at(2, 1) == "copper"
 
 
+def test_a_result_that_is_not_an_object_is_refused() -> None:
+    with pytest.raises(envelope.ProtocolError, match="result must be an object, got None"):
+        client.parse_observation(None, first=True)
+
+
+def test_the_ground_cannot_be_changed() -> None:
+    ground = read_first(with_ground(sample(), ground_sample())).ground
+    assert ground is not None
+    with pytest.raises(FrozenInstanceError):
+        ground.width = 4  # type: ignore[misc]
+
+
 def test_a_tile_outside_the_ground_is_not_open_and_holds_nothing() -> None:
     ground = read_first(with_ground(sample(), ground_sample())).ground
     assert ground is not None
-    for x, y in [(-1, 0), (0, -1), (3, 0), (0, 2)]:
+    for x, y in [(-1, 0), (1, -1), (3, 1), (0, 2)]:
         assert not ground.is_open(x, y)
         assert ground.item_at(x, y) is None
 
@@ -520,32 +534,51 @@ def test_a_tile_outside_the_ground_is_not_open_and_holds_nothing() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"width": 0}, "width"),
-        ({"height": True}, "height"),
-        ({"items": "copper"}, "items"),
-        ({"items": ["copper", 4]}, "items"),
-        ({"items": ["copper", "copper"]}, "items"),
-        ({"tiles": "not base64!"}, "tiles"),
-        ({"tiles": base64.b64encode(b"\x00" * 5).decode()}, "tiles"),
-        ({"tiles": base64.b64encode(bytes([0, 0, 0, 0, 0, 0b111])).decode()}, "tiles"),
+        ({"width": 0}, "ground width must be a whole number of 1 or more, got 0"),
+        ({"width": "3"}, "ground width must be a whole number of 1 or more, got '3'"),
+        ({"height": True}, "ground height must be a whole number of 1 or more, got True"),
+        ({"items": "copper"}, "ground items must be an array, got 'copper'"),
+        (
+            {"items": ["copper", 4]},
+            "ground items must be a list of distinct item names, got ['copper', 4]",
+        ),
+        (
+            {"items": ["copper", "copper"]},
+            "ground items must be a list of distinct item names, got ['copper', 'copper']",
+        ),
+        (
+            {"items": ["copper", ""]},
+            "ground items must be a list of distinct item names, got ['copper', '']",
+        ),
+        ({"tiles": 5}, "ground tiles must be a base64 string, got 5"),
+        # Six good bytes with a stray sign inside, which a lenient reader would skip.
+        ({"tiles": "AQMA!AAUD"}, "ground tiles must be a base64 string, got 'AQMA!AAUD'"),
+        (
+            {"tiles": base64.b64encode(b"\x00" * 5).decode()},
+            "ground tiles must be 6 bytes (3 by 2), got 5",
+        ),
+        (
+            {"tiles": base64.b64encode(bytes([0, 0, 0, 0, 0, 0b111])).decode()},
+            "ground tiles must be item indexes up to 2, got 'a larger one'",
+        ),
     ],
 )
 def test_a_malformed_ground_is_refused(change: dict[str, Any], message: str) -> None:
     ground = {**ground_sample(), **change}
-    with pytest.raises(envelope.ProtocolError, match=message):
+    with pytest.raises(envelope.ProtocolError, match=re.escape(message) + "$"):
         read_first(with_ground(sample(), ground))
 
 
 def test_a_ground_with_a_member_out_of_order_is_refused() -> None:
     ground = ground_sample()
     swapped = {"height": ground["height"], "width": ground["width"], **ground}
-    with pytest.raises(envelope.ProtocolError, match="ground"):
+    with pytest.raises(envelope.ProtocolError, match="observation's ground must be an object with"):
         read_first(with_ground(sample(), swapped))
 
 
 @pytest.mark.parametrize("ground", [None, [], "AQ=="])
 def test_a_ground_that_is_not_an_object_is_refused(ground: Any) -> None:
-    with pytest.raises(envelope.ProtocolError, match="ground"):
+    with pytest.raises(envelope.ProtocolError, match="observation's ground must be an object, got"):
         read_first(with_ground(sample(), ground))
 
 
@@ -562,5 +595,6 @@ def test_an_observe_reply_with_ground_is_refused_even_at_tick_zero(
 def test_a_recorded_observation_with_ground_after_tick_zero_is_refused() -> None:
     result = {**with_ground(sample(), ground_sample()), "tick": 1}
     del result["episode"]
-    with pytest.raises(envelope.ProtocolError, match="ground must be left out after tick 0"):
+    message = r"ground must be left out after tick 0, got 'it at tick 1'$"
+    with pytest.raises(envelope.ProtocolError, match=message):
         client.parse_observation(result, with_episode=False)

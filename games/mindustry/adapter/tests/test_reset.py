@@ -86,25 +86,35 @@ def test_the_ground_setting_reads_when_the_first_observation_has_ground() -> Non
     assert parsed.observation.ground is not None
 
 
-@pytest.mark.parametrize(
-    "settings",
-    [
-        {"mode": "survival", "ground": False},
-        {"mode": "survival", "ground": 1},
-        {"ground": True, "mode": "survival"},
-    ],
-)
-def test_a_ground_setting_that_is_not_true_or_out_of_order_is_refused(settings: Any) -> None:
+@pytest.mark.parametrize("ground", [False, 1])
+def test_a_ground_setting_that_is_not_true_is_refused(ground: Any) -> None:
+    result = reset_result()
+    result["settings"] = settings = {"mode": "survival", "ground": ground}
+    message = f"the reset result's settings has ground only when it is true, got {settings!r}"
+    with pytest.raises(envelope.ProtocolError, match=f"^{re.escape(message)}$"):
+        client.parse_reset_result(result)
+
+
+@pytest.mark.parametrize("settings", [{"ground": True, "mode": "survival"}, ["mode"]])
+def test_settings_out_of_order_or_not_an_object_are_refused(settings: Any) -> None:
     result = reset_result()
     result["settings"] = settings
-    with pytest.raises(envelope.ProtocolError, match="settings"):
+    message = (
+        "the reset result's settings must be an object with the member mode, and ground after it "
+        f"when ground was asked for, got {settings!r}"
+    )
+    with pytest.raises(envelope.ProtocolError, match=f"^{re.escape(message)}$"):
         client.parse_reset_result(result)
 
 
 def test_a_ground_setting_without_ground_in_the_observation_is_refused() -> None:
     result = reset_result()
-    result["settings"] = {"mode": "survival", "ground": True}
-    with pytest.raises(envelope.ProtocolError, match="ground"):
+    result["settings"] = settings = {"mode": "survival", "ground": True}
+    message = (
+        "the reset result's observation has ground exactly when its settings do, "
+        f"got settings {settings!r}"
+    )
+    with pytest.raises(envelope.ProtocolError, match=f"^{re.escape(message)}$"):
         client.parse_reset_result(result)
 
 
@@ -116,7 +126,7 @@ def test_ground_in_the_observation_without_the_setting_is_refused() -> None:
         "ground": {"width": 1, "height": 1, "items": [], "tiles": "AQ=="},
         "episode": obs["episode"],
     }
-    with pytest.raises(envelope.ProtocolError, match="ground"):
+    with pytest.raises(envelope.ProtocolError, match="has ground exactly when its settings do"):
         client.parse_reset_result(result)
 
 
