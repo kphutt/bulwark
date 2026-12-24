@@ -490,6 +490,7 @@ The grid does not give:
 
 - where enemies come from, or the paths they take
 - the core's size. The [core](#core) member gives its block and its tile, not how many tiles wide it is
+- ore inside walls, which a plasma bore mines. Of the built-in maps, only Domain has any: beryllium, graphite and thorium. No graphite shows in its `items`, because all of it is in walls
 - any change to the ground after the start. It is the map at tick 0, and nothing sends it again
 
 | Field | Type | Rule |
@@ -507,7 +508,7 @@ Each byte holds the open flag in bit 0, and the item in bits 1 to 7: `0` for non
 
 Open is read when the map loads, before the player builds anything. Later buildings do not change it, so a player checks its own plans against what it has built.
 
-The grid costs 1.33 bytes a tile in base64. On the 18 built-in maps that is 50,000 bytes on Glacier (150 by 250 tiles) up to 333,336 on Archipelago (500 by 500), against the [largest body](#framing) of 16 MiB. A run logs its first observation once, so its log grows by about the same. On those maps the median reset, of three at each of two seeds, took 0.04 to 0.17 s without the grid and at most 0.03 s more with it. Zlib packs the same bytes to between 1.1 KB (Domain) and 11.7 KB (Mud Flats) before base64, and a later version can send that if a player needs it in every observation.
+The grid costs 1.33 bytes a tile in base64. On the 18 built-in maps that is 50,000 bytes on Glacier (150 by 250 tiles) up to 333,336 on Archipelago (500 by 500), against the [largest body](#framing) of 16 MiB. A run logs its first observation once, so its log grows by about the same. On those maps the median reset, of three at each of two seeds, took 0.04 to 0.17 s without the grid and at most 0.03 s more with it. Zlib at level 9 packs the same bytes to between 2.8 KB (Triad) and 12.3 KB (Mud Flats) at those seeds, before base64, and a later version can send that if a player needs it in every observation.
 
 ```json
 {"width": 3, "height": 2, "items": ["copper", "sand"], "tiles": "AQMAAAUD"}
