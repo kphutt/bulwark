@@ -747,7 +747,8 @@ def parse_observation(
 
     Only a reset's own observation can hold `ground`, which `first=True` allows. An observation
     the adapter handed out may be that one, so `with_episode=False` allows it too. Either way it
-    is refused after tick 0.
+    is refused after tick 0. The plugin does not send `ground` yet, so protocol.md does not
+    describe it: `Ground` and `_parse_ground` do.
 
     It checks the shape games/mindustry/protocol.md gives, member order included, since a
     seeded run's observations are compared byte for byte. It also checks the orders the reference
