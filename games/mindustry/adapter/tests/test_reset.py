@@ -95,9 +95,10 @@ def test_a_ground_setting_that_is_not_true_is_refused(ground: Any) -> None:
         client.parse_reset_result(result)
 
 
-def test_a_ground_setting_out_of_order_is_refused() -> None:
+@pytest.mark.parametrize("settings", [{"ground": True, "mode": "survival"}, ["mode"]])
+def test_settings_out_of_order_or_not_an_object_are_refused(settings: Any) -> None:
     result = reset_result()
-    result["settings"] = settings = {"ground": True, "mode": "survival"}
+    result["settings"] = settings
     message = (
         "the reset result's settings must be an object with the member mode, and ground after it "
         f"when ground was asked for, got {settings!r}"

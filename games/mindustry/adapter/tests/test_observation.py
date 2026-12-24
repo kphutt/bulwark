@@ -511,6 +511,11 @@ def test_the_ground_also_reads_in_an_observation_without_episode() -> None:
     assert ground.item_at(2, 1) == "copper"
 
 
+def test_a_result_that_is_not_an_object_is_refused() -> None:
+    with pytest.raises(envelope.ProtocolError, match="result must be an object, got None"):
+        client.parse_observation(None, first=True)
+
+
 def test_the_ground_cannot_be_changed() -> None:
     ground = read_first(with_ground(sample(), ground_sample())).ground
     assert ground is not None
@@ -530,6 +535,7 @@ def test_a_tile_outside_the_ground_is_not_open_and_holds_nothing() -> None:
     ("change", "message"),
     [
         ({"width": 0}, "ground width must be a whole number of 1 or more, got 0"),
+        ({"width": "3"}, "ground width must be a whole number of 1 or more, got '3'"),
         ({"height": True}, "ground height must be a whole number of 1 or more, got True"),
         ({"items": "copper"}, "ground items must be an array, got 'copper'"),
         (
@@ -539,6 +545,10 @@ def test_a_tile_outside_the_ground_is_not_open_and_holds_nothing() -> None:
         (
             {"items": ["copper", "copper"]},
             "ground items must be a list of distinct item names, got ['copper', 'copper']",
+        ),
+        (
+            {"items": ["copper", ""]},
+            "ground items must be a list of distinct item names, got ['copper', '']",
         ),
         ({"tiles": 5}, "ground tiles must be a base64 string, got 5"),
         # Six good bytes with a stray sign inside, which a lenient reader would skip.
