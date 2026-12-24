@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge
 
-This is the bridge for the Mindustry game pack. The plugin and the Python adapter are built, and the [protocol reference](../../games/mindustry/protocol.md) describes every message the plugin answers. Two parts of the observation are still a plan: the enemy paths and the map grid. [Observation contents](#observation-contents) covers both.
+This is the bridge for the Mindustry game pack. The plugin and the Python adapter are built, and the [protocol reference](../../games/mindustry/protocol.md) describes every message the plugin answers. One part of the observation is still a plan: the enemy paths, which [Observation contents](#observation-contents) covers.
 
 ## What the bridge is for
 
