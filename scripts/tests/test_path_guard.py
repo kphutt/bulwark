@@ -102,7 +102,7 @@ GATE_EXAMPLES = (
     "docs/b.egg-info",
     # Environments and caches that a check would use again.
     ".venv/pyvenv.cfg",
-    ".venv-core/pyvenv.cfg",
+    ".venv-core/a.txt",
     "core/.venv",
     "core/tests/sub/pyvenv.cfg",
     "core/tests/sub/conda-meta/history",
