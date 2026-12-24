@@ -66,6 +66,16 @@ final class Observation {
      * @throws Methods.CallError if no map is loaded
      */
     static Map<String, Object> read() throws Methods.CallError {
+        return read(false);
+    }
+
+    /**
+     * The observation of the loaded map, with the {@code ground} member before {@code episode} when
+     * {@code withGround} is set.
+     *
+     * @throws Methods.CallError if no map is loaded
+     */
+    static Map<String, Object> read(boolean withGround) throws Methods.CallError {
         if (!Vars.state.isGame()) {
             throw new Methods.CallError(Clock.NO_GAME, "No map is loaded, so there is nothing to observe.");
         }
@@ -78,6 +88,9 @@ final class Observation {
         result.put("core", core == null ? Json.NULL : core(core));
         result.put("buildings", buildings());
         result.put("units", units());
+        if (withGround) {
+            result.put("ground", Ground.read());
+        }
         result.put("episode", Episode.current());
         return result;
     }

@@ -163,7 +163,7 @@ class Unit:
 
 @dataclass(frozen=True)
 class Ground:
-    """What a map's ground is like when it loads: where a conveyor would go, and where ore lies.
+    """What a map's ground is like when it loads: where a belt would go, and where ore lies.
 
     It does not say where enemies come from, how big the core is, or what changes later.
 
@@ -178,7 +178,7 @@ class Ground:
     tiles: bytes
 
     def is_open(self, x: int, y: int) -> bool:
-        """Whether the game would take a conveyor on this tile when the map loaded."""
+        """Whether the game would take a belt on this tile when the map loaded."""
         return self._in(x, y) and bool(self.tiles[y * self.width + x] & 1)
 
     def item_at(self, x: int, y: int) -> str | None:
@@ -380,7 +380,8 @@ class BridgeClient:
         """Load a map by name, seed the game's random sources, and return the first observation.
 
         The game starts paused at tick 0. The plugin refuses a map the server does not have, a
-        seed outside 0 to MAX_SEED, and any setting but `mode`, which raises RemoteError.
+        seed outside 0 to MAX_SEED, and any setting but `mode` and `ground`, which raises
+        RemoteError. With `ground` set to true, the observation holds the map's ground.
         """
         params: dict[str, Any] = {"map": map_name, "seed": seed}
         if settings is not None:
@@ -747,8 +748,7 @@ def parse_observation(
 
     Only a reset's own observation can hold `ground`, which `first=True` allows. An observation
     the adapter handed out may be that one, so `with_episode=False` allows it too. Either way it
-    is refused after tick 0. The plugin does not send `ground` yet, so protocol.md does not
-    describe it: `Ground` and `_parse_ground` do.
+    is refused after tick 0.
 
     It checks the shape games/mindustry/protocol.md gives, member order included, since a
     seeded run's observations are compared byte for byte. It also checks the orders the reference

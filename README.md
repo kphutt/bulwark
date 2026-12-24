@@ -25,7 +25,7 @@ The game waits while the agent decides. Then it runs a set number of ticks, each
 
 The 9 waves are one map and one seed. An agent that sends no actions runs 2 on Maze. The [pack README](games/mindustry/README.md#the-scripted-agent) has the settings.
 
-Not built yet: a language-model player, a command that runs an agent, the map grid and enemy paths in the observation, game knowledge such as block costs, and a second game pack.
+Not built yet: a language-model player, a command that runs an agent, enemy paths in the observation, game knowledge such as block costs, and a second game pack.
 
 ## Is this for you?
 

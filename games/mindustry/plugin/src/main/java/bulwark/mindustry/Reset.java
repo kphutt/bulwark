@@ -45,7 +45,7 @@ final class Reset {
     static final String DEFAULT_MODE = "survival";
 
     /** The reset's params, checked. */
-    record Params(String map, long seed, String mode) {}
+    record Params(String map, long seed, String mode, boolean ground) {}
 
     private Reset() {}
 
@@ -69,7 +69,7 @@ final class Reset {
             throw invalid("reset needs a seed param.");
         }
         long seed = seed(params.get("seed"));
-        return new Params(map, seed, mode(params.get("settings")));
+        return new Params(map, seed, mode(params.get("settings")), ground(params.get("settings")));
     }
 
     /** The {@code seed} param: an integer from 0 to {@link #MAX_SEED}. */
@@ -102,7 +102,7 @@ final class Reset {
             throw invalid("settings must be an object.");
         }
         for (Object name : map.keySet()) {
-            if (!name.equals("mode")) {
+            if (!name.equals("mode") && !name.equals("ground")) {
                 throw invalid("settings has an unknown member \"" + Protocol.echo((String) name) + "\".");
             }
         }
@@ -113,6 +113,20 @@ final class Reset {
             throw invalid("mode must be one of " + String.join(", ", MODES) + ".");
         }
         return mode;
+    }
+
+    /**
+     * The {@code ground} setting: whether the first observation carries the map's ground. It is
+     * false when the settings leave it out.
+     */
+    static boolean ground(Object settings) throws Methods.CallError {
+        if (!(settings instanceof Map<?, ?> map) || !map.containsKey("ground")) {
+            return false;
+        }
+        if (!(map.get("ground") instanceof Boolean ground)) {
+            throw invalid("ground must be true or false.");
+        }
+        return ground;
     }
 
     /**
@@ -179,11 +193,15 @@ final class Reset {
 
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("mode", params.mode());
+        if (params.ground()) {
+            // Left out when false, so a reset that does not ask for it writes the bytes it always did.
+            settings.put("ground", true);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("map", map.plainName());
         result.put("seed", params.seed());
         result.put("settings", settings);
-        result.put("observation", Observation.read());
+        result.put("observation", Observation.read(params.ground()));
         return result;
     }
 

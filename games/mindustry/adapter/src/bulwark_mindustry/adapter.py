@@ -253,7 +253,8 @@ class MindustryAdapter:
         return CAPABILITIES
 
     def reset(self, map: str, seed: int, settings: Mapping[str, Any]) -> ResetResult:
-        """Start an episode on a built-in map. The only setting is `mode`, survival by default.
+        """Start an episode on a built-in map. The settings are `mode`, survival by default,
+        and `ground`, which puts the map's ground in this first observation when it is true.
 
         A map, seed or setting the plugin refuses raises client.RemoteError.
         """

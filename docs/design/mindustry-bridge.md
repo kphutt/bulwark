@@ -6,7 +6,7 @@ created: 2026-11-10
 
 # Mindustry bridge
 
-This is the bridge for the Mindustry game pack. The plugin and the Python adapter are built, and the [protocol reference](../../games/mindustry/protocol.md) describes every message the plugin answers. Two parts of the observation are still a plan: the enemy paths and the map grid. [Observation contents](#observation-contents) covers both.
+This is the bridge for the Mindustry game pack. The plugin and the Python adapter are built, and the [protocol reference](../../games/mindustry/protocol.md) describes every message the plugin answers. One part of the observation is still a plan: the enemy paths, which [Observation contents](#observation-contents) covers.
 
 ## What the bridge is for
 
@@ -300,7 +300,7 @@ The extra 0.35 is one tick's heal. On Fork, with the blocks put down by a script
 
 - Each message is a 4-byte, big-endian length prefix, then a JSON body in UTF-8.
 - Requests and replies pair one to one, in order.
-- The map grid is planned, as an optional, compact part of an observation. It will send the tile map as one packed array instead of one JSON object per tile.
+- The map grid is an optional part of the first observation. It sends the tile map as one packed array instead of one JSON object per tile.
 
 The [protocol reference](../../games/mindustry/protocol.md) is the wire contract: the framing, the request and reply envelope, the error reply, and a section for each message.
 
@@ -347,9 +347,9 @@ The observation is rich from the first version, because an agent defending again
 | Buildings | Every building: type, position, rotation, health, team |
 | Resources | The items in the core, by type and amount |
 | Core | The core's health and position |
-| Map grid | Optional: floor, ore and wall for each tile |
+| Map grid | Optional, first observation only: for each tile, whether a belt fits and which item it yields |
 
-The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The buildings are read from the map's tiles, so every building is listed, including a wall, whose block never updates, and an idle conveyor, which the game stops updating while it has nothing to do. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The enemy paths and the map grid are still a plan.
+The core, resources, buildings, units and waves are built, in the plugin's `Observation` class. The waves include the enemies in each of the next 10 waves. The buildings are read from the map's tiles, so every building is listed, including a wall, whose block never updates, and an idle conveyor, which the game stops updating while it has nothing to do. The [protocol reference](../../games/mindustry/protocol.md#observe) has the `observe` message, its units of measure, where in Mindustry each value comes from, and how big a reply can get. The map grid is built too, in the `Ground` class. The enemy paths are still a plan.
 
 ## How construction works
 
