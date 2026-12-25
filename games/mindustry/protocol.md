@@ -248,7 +248,7 @@ The observation in that reply is cut short for reading: its `coming` list holds 
 The plugin runs these steps on the game thread, in this order, in Mindustry v160.8. The [bridge doc](../../docs/design/mindustry-bridge.md#seeding) lists every random source in the game and says why each one is or is not here.
 
 1. It checks the params and finds the map. In attack mode, it checks that the map has a core of the wave team. A request that fails a check is refused here, before anything changes.
-2. It ends any step, pauses the game and runs `Logic.reset`, which unloads the old map.
+2. It runs `Logic.reset`, which unloads the old map.
 3. It sets the game's counters and seeds, as the next table lists, before the map loads, because loading a map can draw random numbers.
 4. It loads the map with `World.loadMap`, applies the mode and the map's rules, and starts the game with `Logic.play`, the way the `host` command does. It does not open the game's own network port, which `host` does. The bridge needs none.
 5. It seeds the physics worlds that the map's load made, pauses the game, and reads the observation.
@@ -611,6 +611,7 @@ A plan is refused, and its reason says so, when:
 | Reason | Example |
 |---|---|
 | The team has no core | `The team has no core, so no unit can build.` |
+| The core's unit cannot build. No core in the base game has such a unit, so this is for a modded core | `The core's unit, <unit>, cannot build.` |
 | The block is not one the team can build on this map, such as a hidden or banned block | `build1 is not a block the team can build on this map.` |
 | The block would reach past the edge of the map | `duo at (32767, 0) would reach past the edge of the map.` |
 | A tile the block would cover holds a building or a wall it cannot replace | `duo at (145, 51) would overlap core-foundation at (145, 51).` |
