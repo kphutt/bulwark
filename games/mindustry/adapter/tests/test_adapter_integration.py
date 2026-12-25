@@ -18,7 +18,7 @@ import pytest
 
 from bulwark_core.adapter import ActionResult, EpisodeEndedError, StepResult
 from bulwark_mindustry import client, server
-from bulwark_mindustry.adapter import MindustryAdapter
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS, MindustryAdapter
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -51,7 +51,7 @@ def episode(mindustry_server: RunningServer) -> Iterator[tuple[MindustryAdapter,
     """An adapter in an episode on the launcher's map. The read timeout covers a step of the
     bridge's largest count. A reset afterwards leaves the launcher's map, whether or not a map
     is loaded."""
-    bridge = RecordingBridge.connect(mindustry_server.port, timeout=120)
+    bridge = RecordingBridge.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS)
     mindustry = MindustryAdapter(bridge)
     try:
         mindustry.reset(MAP, 0, {})
@@ -118,7 +118,7 @@ def test_a_step_after_another_connection_loaded_a_map_past_the_tick_runs_no_tick
 ) -> None:
     mindustry, bridge = episode
     assert mindustry.step(50) == StepResult(ended=False)
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as other:
         other.reset(MAP, 1)
         # The new map is past the tick the adapter's episode is at, so no tick check can tell.
         new_tick = other.step(200).tick
@@ -171,7 +171,7 @@ def test_each_action_sent_after_another_connection_reset_the_map_is_refused(
     action: bytes,
 ) -> None:
     mindustry, bridge = episode
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as other:
         other.reset(MAP, 1)
     bridge.record.clear()
     with pytest.raises(EpisodeEndedError, match="map changed"):
@@ -187,7 +187,7 @@ def test_a_step_keeps_the_episode_and_a_reset_adds_one(
     assert first is not None
     assert mindustry.step(5) == StepResult(ended=False)
     assert bridge.observe().episode == first
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as other:
         assert other.reset(MAP, 2).observation.episode == first + 1
 
 
@@ -197,7 +197,7 @@ def test_a_refused_action_changes_nothing_on_the_new_map(
     _, bridge = episode
     stale = bridge.observe().episode
     assert stale is not None
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as other:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as other:
         other.reset(MAP, 1)
         before = other.observe()
         with pytest.raises(client.RemoteError) as caught:
@@ -227,7 +227,7 @@ def test_an_episode_observes_acts_and_steps_on_the_real_game(
 
 
 def test_a_server_numbers_its_first_map_episode_one(fresh_server: RunningServer) -> None:
-    with BridgeClient.connect(fresh_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(fresh_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         wait_for_a_step(bridge)
         assert bridge.observe().episode == 1
         assert bridge.reset(MAP, 0).observation.episode == 2

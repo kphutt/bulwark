@@ -17,6 +17,7 @@ from collections.abc import Iterator
 import pytest
 
 from bulwark_mindustry import server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -93,7 +94,7 @@ def weight_at(mindustry_server: RunningServer, cost: int, x: int, y: int) -> int
 @pytest.fixture
 def fresh(mindustry_server: RunningServer) -> Iterator[BridgeClient]:
     """A connection on a fresh reset of the launcher's map, reset again after the test."""
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         bridge.reset(MAP, 0)
         try:
             yield bridge

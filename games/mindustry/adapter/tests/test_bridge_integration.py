@@ -17,6 +17,7 @@ import time
 import pytest
 
 from bulwark_mindustry import client, envelope, framing, server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS
 from bulwark_mindustry.client import BridgeClient
 from bulwark_mindustry.envelope import Reply
 
@@ -436,8 +437,8 @@ def test_a_step_holds_requests_on_other_connections_until_it_ends(
     # is left that way, because the fresh_map fixture gives each test that steps a new map.
     ticks = 20_000
     with (
-        BridgeClient.connect(mindustry_server.port, timeout=120) as first,
-        BridgeClient.connect(mindustry_server.port, timeout=120) as second,
+        BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as first,
+        BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as second,
     ):
         first.observe()
         second.observe()
@@ -648,7 +649,7 @@ def test_observe_runs_no_ticks_and_repeats_exactly(bridge: BridgeClient) -> None
 def test_the_wave_number_rises_by_one_when_the_countdown_runs_out(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         before = bridge.observe()
         assert before.wave.counting, before.wave
         countdown = before.wave.countdown_ticks
@@ -774,7 +775,7 @@ def step_into_the_wave(bridge: BridgeClient) -> tuple[client.Observation, client
 def test_the_first_wave_brings_the_enemies_the_coming_list_named(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         # A fresh map, so the wave is the first and no unit is on the field yet.
         host(mindustry_server, bridge, server.DEFAULT_MAP)
         before, after = step_into_the_wave(bridge)
@@ -802,7 +803,7 @@ def test_the_first_wave_brings_the_enemies_the_coming_list_named(
 def test_the_coming_list_counts_flyers_teams_and_spawn_filters(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         host(mindustry_server, bridge, server.DEFAULT_MAP)
         try:
             # Five groups in place of Fork's own: 3 flares, a dagger on the sharded team, a
@@ -867,7 +868,7 @@ def test_units_come_in_the_same_order_whatever_order_they_spawned_in(
 def test_with_waves_off_the_list_still_names_what_a_forced_wave_spawns(
     mindustry_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         host(mindustry_server, bridge, server.DEFAULT_MAP)
         try:
             # With waves off, WaveSpawner spawns no ground units at the map's spawn points, but
