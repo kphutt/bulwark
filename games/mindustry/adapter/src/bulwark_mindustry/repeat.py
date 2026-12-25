@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from bulwark_mindustry import benchmark, client, envelope, framing, server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS
 from bulwark_mindustry.client import BridgeClient
 
 MAP = "Fork"
@@ -49,7 +50,6 @@ shorter steps make a run take longer."""
 SEEDS = (1, 2, 3)
 SERVERS = 2
 RUNS_PER_SERVER = 2
-CALL_TIMEOUT_SECONDS = 120.0
 MAX_DIFFERENCES = 12
 """How many differing fields a report lists at the first step where two runs differ."""
 
@@ -363,7 +363,7 @@ def serve_runs(map_name: str, seeds: Sequence[int], runs: int, ticks: int, step:
     process, log = benchmark._start(map_name)
     try:
         port = benchmark._wait_for_port(process, log)
-        with BridgeClient.connect(port, timeout=CALL_TIMEOUT_SECONDS) as bridge:
+        with BridgeClient.connect(port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
             bridge.hello()
             return [
                 play(bridge, map_name, seed, ACTIONS, ticks, step)

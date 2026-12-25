@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from bulwark_mindustry import envelope, repeat
+from bulwark_mindustry import adapter, benchmark, client, envelope, repeat
 from bulwark_mindustry.repeat import Action, Divergence, Run, Step
 
 
@@ -426,3 +426,29 @@ def test_two_runs_on_different_episodes_of_one_game_do_not_diverge() -> None:
 def test_without_episode_drops_only_that_member_and_keeps_the_order() -> None:
     assert list(repeat.without_episode({"tick": 1, "episode": 2, "units": []})) == ["tick", "units"]
     assert repeat.without_episode([1]) == [1]
+
+
+def test_serving_runs_connects_with_the_adapters_step_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[tuple[int, float]] = []
+    stopped: list[str] = []
+
+    def connect(port: int, timeout: float) -> Any:
+        opened.append((port, timeout))
+        raise ConnectionRefusedError
+
+    # Not the constant's own value, so a copy of the number in repeat.py would show.
+    monkeypatch.setattr(repeat, "STEP_READ_TIMEOUT_SECONDS", 7.5)
+    monkeypatch.setattr(benchmark, "_start", lambda map_name: (map_name, []))
+    monkeypatch.setattr(benchmark, "_wait_for_port", lambda process, log: 6_999)
+    monkeypatch.setattr(benchmark, "_stop", stopped.append)
+    monkeypatch.setattr(client.BridgeClient, "connect", connect)
+    with pytest.raises(ConnectionRefusedError):
+        repeat.serve_runs("Fork", [1], 1, 60, 30)
+    assert opened == [(6_999, 7.5)]
+    assert stopped == ["Fork"]
+
+
+def test_the_step_timeout_is_the_adapters() -> None:
+    assert vars(repeat)["STEP_READ_TIMEOUT_SECONDS"] is adapter.STEP_READ_TIMEOUT_SECONDS

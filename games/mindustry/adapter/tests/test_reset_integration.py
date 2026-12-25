@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from bulwark_mindustry import benchmark, client, envelope, maps, server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS
 from bulwark_mindustry.client import BridgeClient
 
 from .conftest import RunningServer
@@ -28,7 +29,9 @@ MAP = server.DEFAULT_MAP
 def slow_bridge(mindustry_server: RunningServer) -> Iterator[BridgeClient]:
     """A connection with a read timeout long enough to step to the first wave, which leaves the
     launcher's map when the test ends."""
-    with BridgeClient.connect(mindustry_server.port, timeout=120) as connection:
+    with BridgeClient.connect(
+        mindustry_server.port, timeout=STEP_READ_TIMEOUT_SECONDS
+    ) as connection:
         try:
             yield connection
         finally:
@@ -411,7 +414,7 @@ def stop_while_two_projectors_heal(running: RunningServer, bridge: BridgeClient)
 def test_a_heal_the_old_game_had_waiting_is_not_given_to_the_next_one(
     fresh_server: RunningServer,
 ) -> None:
-    with BridgeClient.connect(fresh_server.port, timeout=120) as bridge:
+    with BridgeClient.connect(fresh_server.port, timeout=STEP_READ_TIMEOUT_SECONDS) as bridge:
         first = wall_beside_an_idle_projector(fresh_server, bridge)
         assert first == [MEND_WALL_HEALTH] * 5
         stop_while_two_projectors_heal(fresh_server, bridge)
