@@ -13,6 +13,23 @@ Type nothing: the benchmark stops the server when it ends.
 A step stops at a game over, so after the warm-up the benchmark turns the map's wave timer off
 from the server's console: no wave can take the core during the timed steps. A step that still
 runs fewer ticks than it asked for is refused, since its rate would be wrong.
+
+With an option, it times whole games instead, with their calls and waits:
+
+    python -m bulwark_mindustry.benchmark --scripted-game
+
+It plays the scripted agent's game on Maze at seed 0, 600 ticks per decision, through the core's
+run loop. Each play has a fresh server, and none is a warm-up. The time runs from the return of
+the bridge's `reset` call to the return of `run_episode`, so it holds every step, observe and
+action call, their waits, the agent's and the adapter's own work, the final observation and the
+score. The server's start and stop are left out, and the reset's seconds are printed on their own.
+A play's ticks are the final observation's `tick`.
+
+After the last play it prints each play, the median and the range, the share of the time in each
+kind of call, the lowest step-only rate of a play and the machine. It prints an error and no speed
+if a call fails, a play does not end in a game over with an outcome and a final observation, a play
+reaches MAX_GAME_TICKS, or two plays differ in their ticks or `waves_run`. An action the plugin
+refuses is part of the game: it is timed like any other call.
 """
 
 from __future__ import annotations
@@ -26,16 +43,22 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 
+from bulwark_core.loop import LoopSettings, run_episode
 from bulwark_mindustry import client, envelope, framing, server
+from bulwark_mindustry.adapter import STEP_READ_TIMEOUT_SECONDS, Bridge, MindustryAdapter
+from bulwark_mindustry.agents import ScriptedAgent
 from bulwark_mindustry.client import BridgeClient
+from bulwark_mindustry.scoring import MindustryScorer
 
 TICKS = 10_000
 """The ticks in each timed step."""
 
 RUNS = 9
-"""The timed steps, by default. The result is their median."""
+"""The timed steps, or the plays of a scripted game, by default. The result is their median."""
 
 WARMUP_TICKS = 2_000
 START_TIMEOUT_SECONDS = 180
@@ -46,9 +69,26 @@ SCRIPT_TIMEOUT_SECONDS = 30
 WAVES_OFF_SCRIPT = "Vars.state.rules.waveTimer = false"
 """Stops the wave countdown, so no enemies spawn while the benchmark steps."""
 
+GAME_MAP = "Maze"
+"""The map of a scripted game, the only one ScriptedAgent has a layout for."""
+
+GAME_SEED = 0
+GAME_STEP_TICKS = 600
+"""The ticks a scripted game asks for between two decisions."""
+
+MAX_GAME_TICKS = 120_000
+"""The cap on a scripted game. A play that asks for this many ticks is not a valid one."""
+
+ACTION_METHODS = ("place", "remove", "rotate")
+"""The bridge calls that count as actions in a scripted game's split."""
+
 
 class StepCutShortError(Exception):
     """A step ran fewer ticks than it asked for, so its rate would not be the server's speed."""
+
+
+class InvalidGameError(Exception):
+    """A play of the scripted game does not count, so the whole run gives no speed."""
 
 
 _LISTENING = re.compile(re.escape(client.LISTENING_LINE) + r"\S+:(\d+)")
@@ -241,21 +281,230 @@ def run_console_script(process: subprocess.Popen[str], log: list[str], script: s
     )
 
 
+@dataclass(frozen=True)
+class TimedCall:
+    """One bridge call: its method, its seconds, and the clock when it returned."""
+
+    method: str
+    seconds: float
+    returned_at: float
+
+
+class TimedBridge:
+    """Passes each call on to a bridge, and keeps how long it took."""
+
+    def __init__(self, bridge: Bridge) -> None:
+        self._bridge = bridge
+        self.calls: list[TimedCall] = []
+
+    def call(self, method: str, params: Mapping[str, Any] | None = None) -> Any:
+        start = time.perf_counter()
+        try:
+            return self._bridge.call(method, params)
+        finally:
+            # A call the plugin refuses takes time too, so it is kept like any other.
+            end = time.perf_counter()
+            self.calls.append(TimedCall(method, end - start, end))
+
+    def close(self) -> None:
+        self._bridge.close()
+
+
+@dataclass(frozen=True)
+class Play:
+    """One valid play of the scripted game. `calls` are the bridge calls after its reset."""
+
+    ticks: int
+    seconds: float
+    reset_seconds: float
+    waves_run: int | float
+    calls: tuple[TimedCall, ...]
+
+    @property
+    def rate(self) -> float:
+        """The play's ticks per second, with its calls and waits counted."""
+        return ticks_per_second(self.ticks, self.seconds)
+
+    @property
+    def step_rate(self) -> float:
+        """The play's ticks per second of the time in `step` calls alone."""
+        return ticks_per_second(self.ticks, seconds_in(self.calls, ("step",))[0])
+
+
+def seconds_in(calls: Sequence[TimedCall], methods: Sequence[str]) -> tuple[float, int]:
+    """Return the seconds spent in the calls of these methods, and how many calls there were."""
+    seconds = [call.seconds for call in calls if call.method in methods]
+    return sum(seconds), len(seconds)
+
+
+def split_at_reset(calls: Sequence[TimedCall]) -> tuple[TimedCall, tuple[TimedCall, ...]]:
+    """Return the reset call, and the calls after it. The calls before it are left out."""
+    at = [call.method for call in calls].index("reset")
+    return calls[at], tuple(calls[at + 1 :])
+
+
+def play_scripted_game(bridge: Bridge, number: int) -> Play:
+    """Play the scripted game once on a connected bridge, close the bridge, and return the play.
+
+    `number` names the play in an error. Raises InvalidGameError if the play does not count.
+    """
+    timed = TimedBridge(bridge)
+    with MindustryAdapter(timed) as adapter:
+        episode = run_episode(
+            adapter,
+            ScriptedAgent(),
+            scorer=MindustryScorer(),
+            map=GAME_MAP,
+            seed=GAME_SEED,
+            settings={},
+            loop=LoopSettings(steps_per_decision=GAME_STEP_TICKS, max_steps=MAX_GAME_TICKS),
+        )
+        stopped_at = time.perf_counter()
+    if episode.steps >= MAX_GAME_TICKS:
+        raise InvalidGameError(f"play {number} reached the cap of {MAX_GAME_TICKS:,} ticks")
+    if episode.outcome is None:
+        raise InvalidGameError(f"play {number} did not end in a game over with an outcome")
+    if episode.final_observation is None:
+        raise InvalidGameError(f"play {number} ended with no final observation")
+    final = client.parse_observation(
+        envelope.decode_json(episode.final_observation, "the final observation"),
+        with_episode=False,
+    )
+    reset, calls = split_at_reset(timed.calls)
+    return Play(
+        ticks=final.tick,
+        seconds=stopped_at - reset.returned_at,
+        reset_seconds=reset.seconds,
+        waves_run={score.name: score.value for score in episode.scores}["waves_run"],
+        calls=calls,
+    )
+
+
+def check_same_game(first: Play, play: Play, number: int) -> None:
+    """Raise InvalidGameError if play `number` ended at another tick or wave than play 1."""
+    if play.ticks != first.ticks or play.waves_run != first.waves_run:
+        raise InvalidGameError(
+            f"play {number} ended at tick {play.ticks:,} with waves_run {play.waves_run}, but "
+            f"play 1 ended at tick {first.ticks:,} with waves_run {first.waves_run}"
+        )
+
+
+def play_scripted_games(runs: int) -> list[Play]:
+    """Play the scripted game `runs` times, each on a fresh server, and return the plays."""
+    plays: list[Play] = []
+    for number in range(1, runs + 1):
+        process, log = _start(GAME_MAP)
+        try:
+            port = _wait_for_port(process, log)
+            play = play_scripted_game(
+                BridgeClient.connect(port, timeout=STEP_READ_TIMEOUT_SECONDS), number
+            )
+        finally:
+            _stop(process)
+        plays.append(play)
+        check_same_game(plays[0], play, number)
+    return plays
+
+
+def describe_plays(plays: Sequence[Play]) -> list[str]:
+    """Return the report on the plays, line by line."""
+    lines = [
+        f"play {number}: {play.ticks:,} ticks in {play.seconds:.2f} s, "
+        f"{play.rate:,.0f} ticks per second, reset {play.reset_seconds:.2f} s, "
+        f"waves_run {play.waves_run}"
+        for number, play in enumerate(plays, start=1)
+    ]
+    rates = [play.rate for play in plays]
+    seconds = [play.seconds for play in plays]
+    lines.append(
+        f"median of {len(plays)} plays of the scripted game on {GAME_MAP}, seed {GAME_SEED}, "
+        f"{GAME_STEP_TICKS} ticks per decision: {median_rate(rates):,.0f} ticks per second "
+        f"(range {min(rates):,.0f} to {max(rates):,.0f})"
+    )
+    lines.append(
+        f"median time of a play: {statistics.median(seconds):.2f} s "
+        f"(range {min(seconds):.2f} to {max(seconds):.2f})"
+    )
+    total = sum(seconds)
+    calls = [call for play in plays for call in play.calls]
+    rest = total
+    for name, methods in (
+        ("step", ("step",)),
+        ("observe", ("observe",)),
+        ("actions", ACTION_METHODS),
+    ):
+        spent, count = seconds_in(calls, methods)
+        rest -= spent
+        lines.append(f"time in {name}: {spent / total:.1%}, calls: {count:,}")
+    lines.append(f"time in everything else: {rest / total:.1%}")
+    rate, number = min((play.step_rate, number) for number, play in enumerate(plays, start=1))
+    slowest = plays[number - 1]
+    spent, count = seconds_in(slowest.calls, ("step",))
+    lines.append(
+        f"lowest step-only rate of a play: {rate:,.0f} ticks per second, in play {number} "
+        f"({slowest.ticks:,} ticks in {spent:.2f} s over {count:,} steps)"
+    )
+    return lines
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m bulwark_mindustry.benchmark",
         description="Measure the headless server's game ticks per second of wall-clock time.",
     )
-    parser.add_argument("--map", default=server.DEFAULT_MAP, help="a built-in map (%(default)s)")
-    parser.add_argument("--runs", type=int, default=RUNS, help="timed steps (%(default)s)")
+    # No default here, so a --map given with --scripted-game shows, whatever map it names.
+    parser.add_argument("--map", help=f"a built-in map ({server.DEFAULT_MAP})")
+    parser.add_argument(
+        "--runs", type=int, default=RUNS, help="timed steps, or plays of the game (%(default)s)"
+    )
+    parser.add_argument(
+        "--scripted-game",
+        action="store_true",
+        help=f"time whole games of the scripted agent on {GAME_MAP} instead",
+    )
     args = parser.parse_args(argv)
+    if args.scripted_game and args.map is not None:
+        parser.error(
+            f"--map can't be used with --scripted-game: the agent has a layout for {GAME_MAP} only"
+        )
+    if args.map is None:
+        args.map = GAME_MAP if args.scripted_game else server.DEFAULT_MAP
     if args.runs < 1:
         parser.error("--runs must be at least 1")
     return args
 
 
+_FAILURES = (
+    StepCutShortError,
+    InvalidGameError,
+    server.LauncherError,
+    OSError,
+    client.RemoteError,
+    client.ConnectionClosedError,
+    envelope.ProtocolError,
+    framing.FramingError,
+    framing.StreamEndedError,
+)
+"""What stops a measurement with an error message and no speed."""
+
+
+def time_scripted_game(runs: int) -> int:
+    """Play the scripted game `runs` times, print the report, and return the exit code."""
+    try:
+        plays = play_scripted_games(runs)
+    except _FAILURES as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    for line in describe_plays(plays):
+        print(line)
+    print(describe_machine())
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.scripted_game:
+        return time_scripted_game(args.runs)
     try:
         process, log = _start(args.map)
     except server.LauncherError as error:
@@ -267,16 +516,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.runs,
             after_warmup=lambda: run_console_script(process, log, WAVES_OFF_SCRIPT),
         )
-    except (
-        StepCutShortError,
-        server.LauncherError,
-        OSError,
-        client.RemoteError,
-        client.ConnectionClosedError,
-        envelope.ProtocolError,
-        framing.FramingError,
-        framing.StreamEndedError,
-    ) as error:
+    except _FAILURES as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     finally:

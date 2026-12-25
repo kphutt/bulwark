@@ -13,7 +13,7 @@ bulwark has two parts: a core shared by every game, and one pack per game.
 
 The first pack is for Mindustry, Anuke's open-source tower-defense and factory game. A small plugin runs on a Mindustry server with no graphics, called a headless server. Whenever the agent asks, it returns the game's state: units, enemy waves, buildings, resources and the health of the base the agent defends. It also applies the agent's commands: place, remove and rotate a block. A Python adapter talks to the plugin over a local socket. The [protocol reference](games/mindustry/protocol.md) lists every message.
 
-The game waits while the agent decides. Then it runs a set number of ticks, each a fixed 1/60 of a second of game time, and waits again. The plugin also removes the server's wait between ticks, so they run back to back. On the map Fork with the wave timer off and nothing built, one desktop CPU ran about 72,000 ticks per second. A busier map will probably be slower. The [proof results](docs/design/mindustry-bridge.md#proof-results) in the bridge doc give the method and limits.
+The game waits while the agent decides. Then it runs a set number of ticks, each a fixed 1/60 of a second of game time, and waits again. The plugin also removes the server's wait between ticks, so they run back to back. On the map Fork with the wave timer off and nothing built, one desktop CPU ran about 72,000 ticks per second. A whole game is slower. The scripted agent's game on Maze, at 600 ticks per decision, took about 7.8 seconds, or about 9,400 ticks per second, with its observations, actions and waits counted. The [proof results](docs/design/mindustry-bridge.md#proof-results) in the bridge doc give the method and limits.
 
 ## What a run gives you
 

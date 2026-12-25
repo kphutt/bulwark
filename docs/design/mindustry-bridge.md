@@ -400,9 +400,28 @@ With the frame wait removed, the headless server ran about 72,000 game ticks per
 mise exec -- uv run python -m bulwark_mindustry.benchmark
 ```
 
-The run added no units or buildings, and no enemies were on the map. A busier map will probably be slower.
+The run added no units or buildings, and no enemies were on the map.
 
-The benchmark turns the map's wave timer off after its warm-up step, and refuses a step that runs short, rather than report a wrong rate. A step stops at a game over, and on Fork the waves take the core within the 92,000 ticks a benchmark steps, so with the timer on the later steps would run short. So there is no figure with waves on: the benchmark cannot produce one, and the figure of about 46,000 ticks per second that an earlier version of this doc gave for it was taken before the pathfinder change and is dropped. A waves-on measurement needs a benchmark that stops before the game ends, and none is built.
+Without an option, the benchmark turns the map's wave timer off after its warm-up step, and refuses a step that runs short, rather than report a wrong rate. A step stops at a game over, and on Fork the waves take the core within the 92,000 ticks a benchmark steps, so with the timer on the later steps would run short. So bare steps have no figure with waves on. The figure of about 46,000 ticks per second that an earlier version of this doc gave for it was taken before the pathfinder change and is dropped.
+
+### A whole scripted game
+
+With `--scripted-game`, the benchmark times whole games with waves on. `ScriptedAgent` plays Maze at seed 0, at 600 ticks per decision, until it loses its core at tick 73,160, with 9 waves run. Nine plays, each on a fresh server, took a median of 7.82 s (7.80 to 7.87), which is 9,352 ticks per second (9,301 to 9,379). The time runs from the end of `reset` to the end of the run loop. It holds every step, observation and action, their waits, and the agent's and the adapter's own work. The server's start and the reset, about 0.3 s, are left out. It was measured on 2026-12-24, on the machine above. [Decision 0015](../decisions/0015-time-a-whole-scripted-game-on-maze.md) set the method before the run. The command:
+
+```
+mise exec -- uv run python -m bulwark_mindustry.benchmark --scripted-game
+```
+
+| Part of the time | Share | Calls in nine plays |
+|---|---|---|
+| `step` | 65.1% | 1,098 |
+| `observe` | 28.9% | 1,098 |
+| Actions (`place`, `remove`, `rotate`) | 5.6% | 243 |
+| Everything else | 0.5% | |
+
+`step` is the largest part, so it is the first place to look for speed. The shares hold the waits: a paused server serves a request at its next frame, so each call can wait about 1/60 s, and a step about twice that. Counting `step` time alone, the slowest play ran 14,269 ticks per second.
+
+This figure and the 72,000 are not a before and after. The 72,000 is Fork with waves off and nothing built, in 10,000-tick steps on a warmed-up server, on the code of 2026-11-29. This one is Maze with a scripted game, in 600-tick steps on fresh servers, on the code of 2026-12-24. The run does not separate the causes of the gap. It is also one agent on one map. Shorter steps mean more waits, and a slow agent, such as a language model, adds its own time. A recorded game takes a little longer.
 
 ## Proof results
 
@@ -412,7 +431,7 @@ The proof has three results. Each rests on a test or a measurement in this repo,
 |---|---|---|
 | One wave's full state comes out of the server | Done | `test_the_first_wave_brings_the_enemies_the_coming_list_named` in `test_bridge_integration.py` |
 | One turret is placed and the game builds it | Done | `test_a_turret_by_the_core_is_built_over_game_time_and_paid_for` in `test_place_integration.py` |
-| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps; waves on cannot be benchmarked). Seeding: the repeat check's runs repeat through five waves, and a run with drills, belts and routers through wave 2 | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py`, and `test_belts_integration.py` |
+| Speed is measured, and so is seeding | Done. Speed: about 72,000 ticks per second with the wave timer off (median of 27 steps), and about 9,400 over a whole scripted game with waves on, calls and waits counted (median of nine plays). Seeding: the repeat check's runs repeat through five waves, and a run with drills, belts and routers through wave 2 | [Measured speed](#measured-speed), [Does a seeded run repeat](#does-a-seeded-run-repeat), `test_two_runs_of_one_seed_match_at_every_step_through_five_waves` in `test_repeat_integration.py`, and `test_belts_integration.py` |
 
 ### One wave's full state
 
@@ -432,7 +451,7 @@ The plan is carried out by one builder unit, as [Who builds on a server with no 
 
 ### Speed and seeding
 
-- **Speed.** About 72,000 game ticks per second of wall-clock time with the wave timer off, the median of 27 timed steps from three benchmark runs (range 40,211 to 86,804). There is no waves-on figure, because the benchmark cannot run to the end of its steps with waves on. [Measured speed](#measured-speed) has the machine and the method.
+- **Speed.** About 72,000 game ticks per second of wall-clock time with the wave timer off, the median of 27 timed steps from three benchmark runs (range 40,211 to 86,804). A whole scripted game on Maze, with waves on and its calls and waits counted, ran at a median of 9,352 (range 9,301 to 9,379, nine plays). [Measured speed](#measured-speed) has the machine and the method.
 - **Seeding.** `reset` seeds the game's random sources, all but the few that [Seeding](#seeding) lists as out of reach, and every seeded run measured with the plugin's fixes repeats. Before the fix, in all 36 pairs of runs, the observations were the same until wave 1's ground units began to walk, and then they differed, because the ground pathfinder filled its flow fields on wall-clock time. The plugin now builds them on the game thread, once per tick, and every pair repeats. Five more causes turned up later, the last two after a game that left work for a tick that never came. A kind of run not yet measured may hold another. [Does a seeded run repeat](#does-a-seeded-run-repeat) has the measurements, the causes and the fixes.
 
 ### What the proof leaves open
