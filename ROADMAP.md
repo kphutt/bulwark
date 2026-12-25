@@ -18,9 +18,9 @@ What works today, and what comes next. Open work and the next step live in [bulw
 
 ## Still to build
 
-These are in no particular order, because the order isn't decided yet.
+The agent driven by a language model comes next, and the second game pack comes last. The order of the two between them isn't decided yet.
 
-- A command that runs an agent, records the run and prints its score.
 - A first agent driven by a language model.
+- A command that runs an agent, records the run and prints its score.
 - Richer observations and commands for Mindustry: enemy paths, a command that sets a block's options, and game facts such as block costs.
 - A second game pack. It will show how well the core works for another game. Code in the Mindustry pack that both packs need will move into the core.
